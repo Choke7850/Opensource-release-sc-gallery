@@ -670,3 +670,60 @@ export interface ZIPUploadSession {
   updated_at: string;
   completed_at?: string;
 }
+
+export type IssueReportSource = "manual" | "auto";
+export type IssueReportUrgency = "normal" | "urgent";
+export type IssueReportStatus = "open" | "investigating" | "resolved" | "dismissed";
+
+export interface IssueReportAttachment {
+  id: string;
+  report_id: string;
+  media_type: "image" | "video";
+  filename: string;
+  mime_type: string;
+  size_bytes: number;
+  media_url: string;
+  created_at: string;
+}
+
+export interface IssueReport {
+  id: string;
+  ticket_code: string;
+  source: IssueReportSource;
+  urgency: IssueReportUrgency;
+  category: string;
+  title: string;
+  description: string;
+  attachment_note: string;
+  page_url: string;
+  error_fingerprint?: string;
+  error_stack?: string;
+  status: IssueReportStatus;
+  reporter_user_id?: string;
+  reporter_name: string;
+  reporter_email?: string;
+  reporter_ip?: string;
+  user_agent?: string;
+  admin_note: string;
+  resolved_by?: string;
+  resolved_at?: string;
+  occurrence_count: number;
+  last_occurred_at: string;
+  created_at: string;
+  updated_at: string;
+  attachments: IssueReportAttachment[];
+}
+
+export interface IssueReportSummaryStats {
+  total: number;
+  open: number;
+  investigating: number;
+  resolved: number;
+  urgent_open: number;
+  auto_detected: number;
+}
+
+export interface IssueReportAdminList {
+  stats: IssueReportSummaryStats;
+  reports: IssueReport[];
+}

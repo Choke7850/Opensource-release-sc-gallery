@@ -21,6 +21,7 @@ import { ShieldAlert, Copy, LogIn, CheckCircle2, Send } from "lucide-react";
 import { AdaptiveSheet } from "@/components/ui/adaptive-sheet";
 import { useAuth } from "@/hooks/use-auth";
 import { apiFetch, ApiError } from "@/lib/api-client";
+import { validateReasonFast } from "@/lib/content-filter";
 import { APP_META } from "@/lib/app-meta";
 import { useToast } from "@/components/ui/toast-provider";
 import type { PhotoCard, TakedownReport } from "@/types/api";
@@ -56,6 +57,18 @@ export function TakedownModal({ photo, onClose }: TakedownModalProps) {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (submitting) return;
+    const trimmed = detail.trim();
+    if (trimmed.length > 0 || reason === "other") {
+      const check = validateReasonFast(trimmed, 10);
+      if (!check.valid) {
+        pushToast({
+          title: "ข้อความไม่ผ่านการตรวจสอบ",
+          description: check.error || "กรุณาระบุเหตุผลที่เหมาะสมอย่างน้อย 10 ตัวอักษร",
+          tone: "error",
+        });
+        return;
+      }
+    }
     setSubmitting(true);
     try {
       const res = await apiFetch<TakedownReport>("/api/v1/takedowns", {

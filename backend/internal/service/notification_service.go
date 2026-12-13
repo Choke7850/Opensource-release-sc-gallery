@@ -800,6 +800,121 @@ func (s *NotificationService) NotifyAnnouncementCreated(actor *domain.User, ann 
 	}()
 }
 
+// NotifyIssueReportSubmitted sends instant in-app notifications to all admins for manual, urgent, or auto-detected system issue reports.
+// For urgent reports, it also dispatches an immediate email to council/admin recipients.
+func (s *NotificationService) NotifyIssueReportSubmitted(rep *domain.IssueReport) {
+	if rep == nil {
+		return
+	}
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+
+		manageURL := s.adminURL("/admin/reports?highlight=" + rep.ID.String())
+		severity := "warning"
+		title := fmt.Sprintf("รายงานปัญหาใหม่ %s", rep.TicketCode)
+		if rep.Source == domain.IssueSourceAuto {
+			title = fmt.Sprintf("ตรวจพบข้อผิดพลาดอัตโนมัติ %s", rep.TicketCode)
+		} else if rep.Urgency == domain.IssueUrgencyUrgent {
+			severity = "urgent"
+			title = fmt.Sprintf("[ด่วน] รายงานปัญหาเร่งด่วน %s", rep.TicketCode)
+		}
+
+		msg := fmt.Sprintf("%s • ผู้แจ้ง: %s", rep.Title, rep.ReporterName)
+		if len(rep.Attachments) > 0 {
+			msg += fmt.Sprintf(" • แนบไฟล์ %d รายการ", len(rep.Attachments))
+		}
+		if len([]rune(msg)) > 240 {
+			msg = string([]rune(msg)[:240]) + "..."
+		}
+
+		_, err := s.notifs.Create(ctx, repository.CreateNotificationInput{
+			Audience:           "admins",
+			Kind:               "issue_report",
+			Severity:           severity,
+			Title:              title,
+			Message:            msg,
+			ActorName:          rep.ReporterName,
+			PrimaryActionLabel: "เปิดดูรายงานปัญหา",
+			PrimaryActionURL:   manageURL,
+			RefType:            "issue_report",
+			RefID:              rep.ID.String(),
+		})
+		if err != nil {
+			s.log.Warn("failed_creating_issue_report_notification", "error", err.Error())
+		}
+
+		if rep.Urgency == domain.IssueUrgencyUrgent {
+			recipients := s.collectAdminAndCouncilEmails(ctx)
+			if len(recipients) > 0 {
+				s.mailer.Enqueue(integrations.EmailMessage{
+					To:       recipients,
+					Subject:  fmt.Sprintf("[รายงานปัญหาด่วน %s] %s", rep.TicketCode, rep.Title),
+					Badge:    "รายงานปัญหาด่วน (Urgent)",
+					Accent:   "#e11d48",
+					Headline: fmt.Sprintf("มีรายงานปัญหาด่วน %s", rep.TicketCode),
+					Intro:    rep.Description,
+					Fields: []integrations.EmailField{
+						{Label: "หมายเลขเรื่อง", Value: rep.TicketCode},
+						{Label: "หัวข้อ", Value: rep.Title},
+						{Label: "ผู้แจ้ง", Value: rep.ReporterName},
+						{Label: "อีเมลผู้แจ้ง", Value: rep.ReporterEmail},
+						{Label: "หน้าเว็บที่พบปัญหา", Value: rep.PageURL},
+						{Label: "ไฟล์แนบ", Value: fmt.Sprintf("%d ไฟล์", len(rep.Attachments))},
+						{Label: "เวลาที่แจ้ง", Value: s.nowThai()},
+					},
+					Buttons: []integrations.EmailButton{
+						{Label: "เปิดจัดการรายงานปัญหาทันที", URL: manageURL, Primary: true},
+					},
+				})
+			}
+		}
+	}()
+}
+
+// NotifyIssueReportUpdated notifies a logged-in reporter when an admin updates their issue report status.
+func (s *NotificationService) NotifyIssueReportUpdated(rep *domain.IssueReport, adminName string) {
+	if rep == nil || rep.ReporterUserID == nil {
+		return
+	}
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+
+		statusThai := "กำลังตรวจสอบ"
+		sev := "info"
+		switch rep.Status {
+		case domain.IssueStatusResolved:
+			statusThai = "แก้ไขเรียบร้อยแล้ว"
+			sev = "success"
+		case domain.IssueStatusDismissed:
+			statusThai = "ปิดเรื่องแล้ว"
+			sev = "info"
+		}
+
+		msg := fmt.Sprintf("เรื่อง %s (%s) ถูกอัปเดตสถานะเป็น: %s", rep.TicketCode, rep.Title, statusThai)
+		if len(rep.AdminNote) > 0 {
+			msg += " • หมายเหตุแอดมิน: " + rep.AdminNote
+		}
+		_, err := s.notifs.Create(ctx, repository.CreateNotificationInput{
+			Audience:           "user",
+			TargetUserID:       rep.ReporterUserID,
+			Kind:               "issue_report_update",
+			Severity:           sev,
+			Title:              fmt.Sprintf("อัปเดตสถานะรายงานปัญหา %s", rep.TicketCode),
+			Message:            msg,
+			ActorName:          adminName,
+			PrimaryActionLabel: "เปิดหน้ารายงานปัญหา",
+			PrimaryActionURL:   s.publicURL("/report"),
+			RefType:            "issue_report",
+			RefID:              rep.ID.String(),
+		})
+		if err != nil {
+			s.log.Warn("failed_creating_issue_update_notification", "error", err.Error())
+		}
+	}()
+}
+
 // SendTestEmail synchronously tests Gmail SMTP delivery and reports exact errors to Super Admins.
 func (s *NotificationService) SendTestEmail(targetEmail, actorName string) error {
 	recipient := strings.ToLower(strings.TrimSpace(targetEmail))

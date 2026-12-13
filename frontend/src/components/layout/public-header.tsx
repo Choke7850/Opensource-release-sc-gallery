@@ -36,6 +36,7 @@ import {
   ScanFace,
   Code2,
   BookOpen,
+  Bug,
 } from "lucide-react";
 import { openAiFaceModal, openUiSettingsModal } from "@/lib/ui-preferences";
 import { useAuth } from "@/hooks/use-auth";
@@ -448,6 +449,16 @@ export function PublicHeader({
                         >
                           <Flag className="h-4 w-4 text-[var(--text-secondary)]" />
                           <span>คำร้องขอลบรูปของฉัน</span>
+                        </Link>
+                        <Link
+                          href="/report"
+                          onClick={() => setUserMenuOpen(false)}
+                          className="flex items-center justify-between rounded-xl px-3 py-2 text-xs font-medium text-[var(--text-primary)] transition-colors hover:bg-[var(--surface-subtle)]"
+                        >
+                          <span className="flex items-center gap-2">
+                            <Bug className="h-4 w-4 text-[var(--accent-rose)]" />
+                            <span>รายงานปัญหาระบบ / แจ้งด่วน</span>
+                          </span>
                         </Link>
                         <button
                           type="button"

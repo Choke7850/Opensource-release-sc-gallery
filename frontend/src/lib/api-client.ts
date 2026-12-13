@@ -91,6 +91,13 @@ export async function apiFetch<T>(
     } catch {
       // ignore non-JSON body
     }
+    if (res.status >= 500 && typeof window !== "undefined" && !path.includes("/api/v1/reports")) {
+      window.dispatchEvent(
+        new CustomEvent("scphoto:api-error", {
+          detail: { path, status: res.status, code, message: msg },
+        })
+      );
+    }
     throw new ApiError(res.status, code, msg, details);
   }
 

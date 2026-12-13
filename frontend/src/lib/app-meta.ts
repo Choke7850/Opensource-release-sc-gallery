@@ -23,7 +23,7 @@ export interface ReleaseNote {
 export const APP_META = {
   name: "SC Photo Gallery",
   thaiName: "ระบบคลังภาพกิจกรรม สภานักเรียนโรงเรียนของคุณ (Your School)",
-  version: "v2.5.0",
+  version: "v2.6.0",
   buildDate: "13 ธ.ค. 2569",
   developer: "สภาฝ่าย IT",
   organization: "คณะกรรมการสภานักเรียน โรงเรียนของคุณ (Your School)",
@@ -34,14 +34,14 @@ export const APP_META = {
   contactEmail: "contact@example.org",
   opensource: {
     repoUrl: "https://github.com/Choke7850/Opensource-release-sc-gallery",
-    releaseTag: "v2.5.0",
+    releaseTag: "v2.6.0",
     licenseName: "PolyForm Noncommercial License 1.0.0",
     licenseShort: "PolyForm Noncommercial 1.0.0",
     licenseUrl: "https://github.com/Choke7850/Opensource-release-sc-gallery/blob/main/LICENSE",
     authorName: "สุรยุทธ จันทาบุญ (Choke / Choke7850)",
     authorBrand: "ToolsCenter",
     authorEmail: "choke16614@gmail.com",
-    authorOrgEmail: "toolscenter.co@gmail.com",
+    authorOrgEmail: "noreply@example.org",
     authorWebsitePrimary: "https://www.toolscenter.co",
     authorWebsiteSecondary: "https://www.toolscenter.site",
     authorFastworkUrl: "https://fastwork.com/user/tool",
@@ -53,6 +53,17 @@ export const APP_META = {
     authorGithubHandle: "Choke7850",
   },
   releases: [
+    {
+      version: "v2.6.0",
+      date: "13 ธ.ค. 2569",
+      title: "ศูนย์รายงานปัญหาระบบ (/report) พร้อมแจ้งด่วนและแนบ 5 รูป + 1 วิดีโอ, ศูนย์จัดการรายงานฝั่งแอดมิน (/admin/reports), ระบบตรวจจับข้อผิดพลาดและ Auto-Report อัตโนมัติ และระบบกรองคำหยาบ/สแปม/โค้ด 2 ชั้น",
+      changes: [
+        "เพิ่มหน้ารายงานปัญหาระบบ (/report) พร้อมโหมด 'รายงานด่วน (Urgent)' ส่งแจ้งเตือนและอีเมลถึงแอดมินทันที: ไม่บังคับล็อกอินสำหรับรายงานข้อความทั่วไป และบังคับเข้าสู่ระบบเฉพาะการแนบรูปภาพ (สูงสุด 5 รูป) และวิดีโอ (1 คลิป) พร้อมช่องอธิบายหลักฐานอย่างละเอียด",
+        "เพิ่มหน้าจัดการรายงานปัญหาฝั่งผู้ดูแลระบบ (/admin/reports) ในแถบเมนูแอดมิน พร้อมสถิติภาพรวม ตัวกรองสถานะ/แหล่งที่มา/ความเร่งด่วน ดูรูปภาพและเล่นคลิปวิดีโอแบบสตรีมส่วนตัวเฉพาะแอดมิน อัปเดตสถานะพร้อมแจ้งเตือนกลับไปยังผู้แจ้ง",
+        "เพิ่มระบบตรวจสอบข้อผิดพลาดอัตโนมัติ (Auto Error Monitor) ตรวจจับ JS Runtime Error, Unhandled Rejection และ API 5xx ตลอดเวลา ส่ง Auto-Report เข้าระบบหลังบ้านพร้อมลดการส่งซ้ำ (Deduplication) และขึ้นป้ายแจ้งเตือนให้ผู้ใช้งานทราบ",
+        "ติดตั้งระบบกรองคำหยาบ คำลามก สแปมตัวเลข/สัญลักษณ์ การกดคีย์บอร์ดมั่ว และซอร์สโค้ด/สคริปต์ทุกภาษาแบบ 2 ชั้น (Dual-Layer Filter) ทั้งฝั่งหน้าเว็บ (Frontend) และฝั่งเซิร์ฟเวอร์ (Backend Go) ป้องกันการเลี่ยงตรวจผ่าน API",
+      ],
+    },
     {
       version: "v2.5.0",
       date: "13 ธ.ค. 2569",

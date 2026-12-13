@@ -7,6 +7,21 @@ All notable versions, features, UX improvements, security updates, and fixes for
 
 ---
 
+## [v2.6.0] — 2026-12-13
+### Added & Improved
+- **Public Issue Reporting Center (`/report`) & Urgent Reports (`000020_create_issue_reports.up.sql`)**:
+  - Dedicated public reporting portal supporting **Normal** and **Urgent (รายงานด่วน)** modes (urgent reports trigger instant admin bell + email alerts).
+  - Flexible authentication policy: **text-only general/urgent reports require NO login**, while **image (up to 5 photos, max 10 MB each) and video (up to 1 clip, max 50 MB) attachments require login + CSRF verification** plus magic-byte validation.
+  - Added dedicated attachment explanation input (`attachment_note`) and navigation touchpoints in the Header Profile menu, Desktop & Mobile Footer, PC Right-Click Context Menu, and `sitemap.xml`.
+- **Admin Issue Reports Portal (`/admin/reports`)**:
+  - Added Admin sidebar navigation item (`รายงานปัญหา`) and full management dashboard with summary counters, status/source/urgency/search filters, inline image viewer, HTML5 `<video controls>` player backed by private authenticated Range-supporting streams (`GET /api/v1/admin/reports/{id}/attachments/{attId}`), expandable stack traces, and status/admin-note updates that notify logged-in reporters.
+- **Continuous Automatic Error Detection & Auto-Report (`AutoErrorReporter`)**:
+  - Monitors uncaught `error`, `unhandledrejection`, and backend `5xx` API responses globally, deduplicates identical error fingerprints (client session throttle + 60-minute server occurrence counter), automatically files `AUTO-XXXXXX` reports to `POST /api/v1/reports/auto`, notifies admins, and informs the user via a non-intrusive toast.
+- **Dual-Layer Profanity, Spam, Gibberish & Code/Script Filter**:
+  - Enforced identical 7-rule filtering across **Layer 1 Frontend (`frontend/src/lib/content-filter.ts`)** and **Layer 2 Backend Go (`backend/internal/security/content_filter.go`)** covering minimum length, pure/dominant numbers, repeated symbols, consecutive repeated characters, multi-language code/script syntax (HTML, PHP, ASP/JSP, JS/TS, Python, C/C++, C#, Java, SQL, CSS, Shell), English/Thai keyboard mashing, and Thai/English profanity + obfuscated regex patterns on both `/report` and PDPA takedown requests.
+
+---
+
 ## [v2.5.0] — 2026-12-13
 ### Added & Improved
 - **AI Face-Lock Security, Update Quotas & Auto-Ban (`000019_face_security_and_limits.up.sql`)**:

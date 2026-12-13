@@ -22,6 +22,7 @@ import {
   Award,
   BookOpen,
   Bookmark,
+  Bug,
   Calendar,
   Code2,
   Copy,
@@ -295,6 +296,18 @@ export function PcContextMenu() {
           <Moon className="h-3.5 w-3.5 text-[var(--text-secondary)]" />
         )}
         <span>{isDark ? "สลับเป็นโหมดสว่าง" : "สลับเป็นโหมดมืด"}</span>
+      </button>
+
+      <button
+        type="button"
+        onClick={() => {
+          setMenu(null);
+          router.push("/report");
+        }}
+        className="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 font-medium text-[var(--accent-rose)] hover:bg-[var(--accent-rose-soft)]"
+      >
+        <Bug className="h-3.5 w-3.5" />
+        <span>รายงานปัญหาระบบ / แจ้งด่วน</span>
       </button>
 
       <button

@@ -6,11 +6,12 @@
 
 | File | Detailed Description & Key Symbols |
 | :--- | :--- |
-| [`api-client.ts`](./api-client.ts) | TypeScript/JS Module (99 lines). Exports: `ApiError`, `readCSRFCookie`, `ApiEnvelope`, `apiFetch`. |
-| [`app-meta.ts`](./app-meta.ts) | TypeScript/JS Module (366 lines). Exports: `ReleaseNote`, `APP_META`. |
+| [`api-client.ts`](./api-client.ts) | TypeScript/JS Module (106 lines). Exports: `ApiError`, `readCSRFCookie`, `ApiEnvelope`, `apiFetch`. |
+| [`app-meta.ts`](./app-meta.ts) | TypeScript/JS Module (377 lines). Exports: `ReleaseNote`, `APP_META`. |
 | [`blurhash-decoder.ts`](./blurhash-decoder.ts) | TypeScript/JS Module (49 lines). Exports: `decodeBlurHashToDataURL`. |
 | [`browser-detect.ts`](./browser-detect.ts) | TypeScript/JS Module (321 lines). Exports: `InAppBrowserId`, `DevicePlatform`, `InAppBrowserInfo`, `detectInAppBrowser`, `getCleanCurrentUrl`, `buildLineExternalUrl`, `buildAndroidChromeIntentUrl`, `buildIOSChromeUrl`, `buildIOSSafariUrl`, `BrowserMenuGuide` (+1 more). |
 | [`client-telemetry.ts`](./client-telemetry.ts) | TypeScript/JS Module (52 lines). Exports: `trackClientEvent`. |
+| [`content-filter.ts`](./content-filter.ts) | TypeScript/JS Module (166 lines). Exports: `PROFANITY_LIST`, `PROFANITY_REGEXES`, `validateReasonFast`. |
 | [`date-bkk.ts`](./date-bkk.ts) | TypeScript/JS Module (93 lines). Exports: `formatThaiDatePill`, `formatThaiDateTime`, `formatThaiShortDateTime`, `getThaiTimeSlotLabel`. |
 | [`filter-url.ts`](./filter-url.ts) | TypeScript/JS Module (149 lines). Exports: `ALL_EVENTS_SENTINEL`, `EMPTY_FILTER_STATE`, `resolveDefaultEventSlug`, `parseFiltersFromParams`, `buildURLQueryFromFilters`, `buildAPIPhotoQuery`, `countActiveSecondaryFilters`. |
 | [`gallery-session-cache.ts`](./gallery-session-cache.ts) | TypeScript/JS Module (128 lines). Exports: `GallerySessionSnapshot`, `saveGalleryMemorySnapshot`, `updateGalleryScrollY`, `loadGalleryMemorySnapshot`, `loadGalleryStorageMeta`, `getLastGalleryURL`. |

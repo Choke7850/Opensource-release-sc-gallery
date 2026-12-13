@@ -36,6 +36,7 @@ func New(
 	pubH *handler.PublicAuthHandler,
 	admH *handler.AdminUploadHandler,
 	faceH *handler.FaceHandler,
+	reportH *handler.IssueReportHandler,
 ) http.Handler {
 	r := chi.NewRouter()
 
@@ -93,6 +94,10 @@ func New(
 
 		// Smart Client Download Error Diagnostic Report (rate-limited + Same-Origin)
 		v1.With(errorReportRL.Middleware, middleware.RequireSameOrigin(cfg)).Post("/diagnostics/download-error", pubH.ReportDownloadError)
+
+		// Public System Issue Reports (text-only allows guest; images/video require login+CSRF inside handler) + Auto Error Monitor
+		v1.With(takedownRL.Middleware, middleware.RequireSameOrigin(cfg)).Post("/reports", reportH.SubmitManual)
+		v1.With(errorReportRL.Middleware, middleware.RequireSameOrigin(cfg)).Post("/reports/auto", reportH.SubmitAuto)
 
 		// Client UI Movement Beacon (page views, lightbox opens, story exports, zoom, shuffle — Same-Origin)
 		v1.With(galleryRL.Middleware, middleware.RequireSameOrigin(cfg)).Post("/telemetry/event", pubH.RecordClientTelemetryEvent)
@@ -193,6 +198,10 @@ func New(
 				onlyAdmin.Get("/takedowns", admH.ListAdminTakedowns)
 				onlyAdmin.Post("/takedowns/{id}/approve", admH.ApproveTakedown)
 				onlyAdmin.Post("/takedowns/{id}/reject", admH.RejectTakedown)
+
+				onlyAdmin.Get("/reports", reportH.ListAdmin)
+				onlyAdmin.Patch("/reports/{id}", reportH.UpdateAdmin)
+				onlyAdmin.Get("/reports/{id}/attachments/{attId}", reportH.ServeAttachment)
 
 				onlyAdmin.Get("/users", admH.ListUsers)
 				onlyAdmin.Post("/users", admH.InviteUser)

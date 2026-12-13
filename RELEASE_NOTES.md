@@ -1,28 +1,33 @@
-# Release Notes — SC Gallery `v2.5.0` (Public Source-Available Release)
+# Release Notes — SC Gallery `v2.6.0` (Public Source-Available Release)
 
 **Release Date:** 2026-12-13  
-**Tag:** `v2.5.0`  
+**Tag:** `v2.6.0`  
 **Author & Sole Copyright Holder:** Surayut Chanthabun (Choke / Choke7850) — ToolsCenter  
 **License:** PolyForm Noncommercial License 1.0.0 ([LICENSE](https://github.com/Choke7850/Opensource-release-sc-gallery/blob/main/LICENSE))
 
 ---
 
-## What's New in `v2.5.0`
+## What's New in `v2.6.0`
 
-### 1. AI Face-Lock Anti-Stalking Security, Quotas & Permanent Auto-Ban
-- **1 Account = 1 Owner Face (`000019_face_security_and_limits.up.sql`)**: Locks the first enrolled face vector as the account's permanent owner anchor (`anchor_embedding`), preventing unauthorized searches using other people's photos.
-- **Strict Face-Update Quotas**: Limits face photo updates to **1 change per 7 days (weekly)** and **2 changes per 30 days (monthly)**, with cooldown enforcement preserved even if a user deletes their biometric profile under PDPA.
-- **Identity Verification & Permanent Auto-Ban**: Every face update is verified against the owner's anchor face; non-self mismatches trigger warning strikes and **permanently suspend AI Face Search after 4 strikes** (Super Admin can review/unban via `POST /api/v1/admin/face/{userId}/unban`).
-- **Mandatory Policy Re-Consent (`2026-12-v2`) & Upgraded `/privacy`**: Existing consented users are automatically prompted to read and re-accept the upgraded PDPA & anti-stalking policy before continuing.
+### 1. Public Issue Reporting Portal (`/report`) & Urgent Alerts
+- **Normal & Urgent ("รายงานด่วน") Reporting**: Users can report bugs, loading issues, download issues, AI Face Search issues, or UI/UX problems directly from `/report`. Urgent reports immediately alert admins via both the in-app notification center and email.
+- **Flexible Authentication Policy**:
+  - **Text-only reports (general or urgent)**: **No login required** (Same-Origin + rate-limit protected).
+  - **Media attachments (up to 5 images + 1 video)**: **Login + CSRF required**, with strict server-side magic-byte MIME validation (JPEG/PNG/WebP/GIF up to 10 MB each; MP4/WebM/MOV up to 50 MB) and a dedicated explanation box (`attachment_note`) to clarify screenshots/clips.
+- **Private Media Storage**: Uploaded screenshots and videos are stored strictly outside public webroots and served only through authenticated admin streaming endpoints with HTTP Range seeking support.
 
-### 2. Interactive Animated User Manual (`/guide`)
-- Full step-by-step manual covering every feature of the platform.
-- Interactive **Mobile Touch Gestures** vs. **PC Keyboard & Mouse Shortcuts** switcher with live Framer Motion visual demos.
-- Accessible directly from the Public Footer, Profile Menu, and PC Right-Click Context Menu.
+### 2. Admin Issue Reports Dashboard (`/admin/reports`)
+- Added **รายงานปัญหา** to the Admin Portal navigation (`admin` and `super_admin`).
+- Displays live summary counters (Total, Open/Investigating, Urgent Open, Auto-Detected), multi-criteria filters, fullscreen image preview modal, inline `<video controls>` playback, expandable JS stack traces, and status/admin-note updates that send in-app notifications back to logged-in reporters.
 
-### 3. IG Story Card Studio (10 Templates + Interactive Stickers)
-- **10 Visual Templates**: Liquid Glass, Minimal Light, Editorial Dark, Polaroid with masking tape, 35mm Film Strip with amber date stamp, Pastel Pink, Pastel Sky, Sunset, Cyber Neon, and full Custom Color Mode.
-- **Interactive Sticker & Emoji Layer**: 20 cute emoji & badge stamps that users can drag freely on the live preview, scale, rotate, and bake directly into 1080x1920 PNG exports along with custom captions, corner radius, and borders.
+### 3. Continuous Automatic Error Detection & Auto-Report
+- Global client monitor (`AutoErrorReporter`) continuously watches uncaught runtime errors, unhandled promise rejections, and backend `5xx` API responses.
+- Automatically deduplicates identical fingerprints (client session throttle + 60-minute server occurrence counter), creates `AUTO-XXXXXX` reports in `/admin/reports`, alerts admins, and shows a clear notification toast to the user.
+
+### 4. Dual-Layer Profanity, Spam, Gibberish & Code/Script Filter
+- Enforced on **both Layer 1 (Frontend TypeScript)** and **Layer 2 (Backend Go)** so bypassing the UI is impossible:
+  - Blocks pure numbers / >50% digits, symbol-only & repeated punctuation, 5+ repeated consecutive characters, multi-language code/script snippets (HTML, PHP, JS/TS, Python, C/C++, C#, Java, SQL, CSS, Shell), English/Thai keyboard mashing, and Thai/English profanity + obfuscated leetspeak/spaced regexes.
+  - Active across both Issue Reports (`/report` / `POST /api/v1/reports`) and PDPA Takedown Requests.
 
 ---
 

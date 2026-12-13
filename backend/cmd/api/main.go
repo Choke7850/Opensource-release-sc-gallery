@@ -72,6 +72,7 @@ func main() {
 	activityLogRepo := repository.NewActivityLogRepo(pool)
 	zipUploadRepo := repository.NewZIPUploadRepo(pool)
 	engagementRepo := repository.NewEngagementRepo(pool)
+	issueReportRepo := repository.NewIssueReportRepo(pool)
 
 	// Storage & External Integrations
 	tieredFS := storage.NewTieredFS(cfg.MediaRoot, cfg.OriginalsRoot)
@@ -94,6 +95,7 @@ func main() {
 	faceRepo := repository.NewFaceRepo(pool)
 	faceSvc := service.NewFaceService(faceRepo, os.Getenv("FACE_SERVICE_URL"), cfg.GalleryImgHost, log)
 	faceSvc.Start(ctx)
+	issueReportSvc := service.NewIssueReportService(cfg, issueReportRepo, auditRepo, notifSvc, log)
 
 	// Periodic cleanup of expired sessions
 	go func() {
@@ -114,10 +116,11 @@ func main() {
 	pubH := handler.NewPublicAuthHandler(cfg, pool, authSvc, gallerySvc, opsSvc, teleSvc, eventAlbumRepo, photoRepo, userRepo, announcementRepo, takedownRepo, notificationRepo, engagementRepo)
 	admH := handler.NewAdminUploadHandler(cfg, opsSvc, gallerySvc, notifSvc, teleSvc, zipSvc, eventAlbumRepo, photoRepo, userRepo, takedownRepo, announcementRepo, jobRepo, auditRepo, notificationRepo)
 	faceH := handler.NewFaceHandler(faceSvc)
+	reportH := handler.NewIssueReportHandler(authSvc, issueReportSvc)
 
 	srv := &http.Server{
 		Addr:              fmt.Sprintf(":%d", cfg.APIPort),
-		Handler:           router.New(cfg, log, authSvc, teleSvc, pubH, admH, faceH),
+		Handler:           router.New(cfg, log, authSvc, teleSvc, pubH, admH, faceH, reportH),
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       180 * time.Second,
 		WriteTimeout:      600 * time.Second,

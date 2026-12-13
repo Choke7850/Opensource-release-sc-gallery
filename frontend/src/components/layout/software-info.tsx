@@ -17,7 +17,7 @@
 
 import { useState } from "react";
 import Link from "next/link";
-import { Mail, Info, ExternalLink, History, ShieldCheck, Code2, Scale, BookOpen } from "lucide-react";
+import { Mail, Info, ExternalLink, History, ShieldCheck, Code2, Scale, BookOpen, Bug } from "lucide-react";
 import { APP_META } from "@/lib/app-meta";
 import { AdaptiveSheet } from "@/components/ui/adaptive-sheet";
 import { GitHubIcon } from "@/components/layout/opensource-showcase";
@@ -274,6 +274,14 @@ export function PublicFooter({ hiddenOnDesktop = false }: { hiddenOnDesktop?: bo
             </Link>
 
             <Link
+              href="/report"
+              className="inline-flex h-9 items-center justify-center gap-1.5 rounded-full bg-[var(--accent-rose-soft)] px-3 text-[11px] font-semibold text-[var(--accent-rose)]"
+            >
+              <Bug className="h-3.5 w-3.5 shrink-0" />
+              <span className="truncate">รายงานปัญหา / ด่วน</span>
+            </Link>
+
+            <Link
               href="/privacy"
               className="inline-flex h-9 items-center justify-center gap-1.5 rounded-full bg-[var(--surface-subtle)] px-3 text-[11px] font-medium text-[var(--text-primary)]"
             >
@@ -360,6 +368,14 @@ export function PublicFooter({ hiddenOnDesktop = false }: { hiddenOnDesktop?: bo
                   <Mail className="h-3.5 w-3.5 text-[var(--accent-purple)]" />
                   <span>{APP_META.contactEmail}</span>
                 </a>
+
+                <Link
+                  href="/report"
+                  className="inline-flex h-8 items-center gap-1.5 rounded-full bg-[var(--accent-rose-soft)] px-3 text-[11px] font-semibold text-[var(--accent-rose)] transition-opacity hover:opacity-85"
+                >
+                  <Bug className="h-3.5 w-3.5" />
+                  <span>รายงานปัญหา</span>
+                </Link>
 
                 <Link
                   href="/guide"

@@ -6,7 +6,7 @@
 
 | File | Detailed Description & Key Symbols |
 | :--- | :--- |
-| [`takedown-modal.tsx`](./takedown-modal.tsx) | Next.js Client Component/Module (238 lines). Exports: `TakedownModal`. |
+| [`takedown-modal.tsx`](./takedown-modal.tsx) | Next.js Client Component/Module (251 lines). Exports: `TakedownModal`. |
 
 ---
 

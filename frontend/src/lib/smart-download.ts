@@ -177,7 +177,7 @@ export async function smartDownloadSinglePhoto(params: {
 
     const filename =
       parseFilenameFromHeader(res.headers.get("Content-Disposition")) ||
-      `SCGALLERY-${params.shortCode}.jpg`;
+      `NONWIT-${params.shortCode}.jpg`;
     triggerBrowserSave(blob, filename);
     return { ok: true, filename };
   } catch (err) {

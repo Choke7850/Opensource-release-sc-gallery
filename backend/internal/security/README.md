@@ -8,6 +8,7 @@
 | :--- | :--- |
 | [`compare.go`](./compare.go) | Go source (72 lines). Key exported types/functions: `SecureEqual`, `SecureEqualFold`, `SecureEqualBytes`, `SecureContainsFold`, `HasSecureDomainSuffix`. |
 | [`compare_test.go`](./compare_test.go) | Go source (59 lines). Key exported types/functions: `TestSecureEqualAndContains`, `TestSafeJoinPreventsTraversal`. |
+| [`content_filter.go`](./content_filter.go) | Go source (213 lines). Key exported types/functions: `ContentValidationResult`, `ValidateTextFast`, `ValidateShortField`. |
 | [`pathguard.go`](./pathguard.go) | Go source (71 lines). Key exported types/functions: `GenerateShortCode`, `SafeJoin`, `ValidateShardedRelPath`. |
 | [`token.go`](./token.go) | Go source (51 lines). Key exported types/functions: `RandomToken`, `HashToken`, `PKCEChallengeS256`. |
 

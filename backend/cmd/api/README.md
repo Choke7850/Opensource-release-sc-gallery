@@ -6,7 +6,7 @@
 
 | File | Detailed Description & Key Symbols |
 | :--- | :--- |
-| [`main.go`](./main.go) | Go source (146 lines). |
+| [`main.go`](./main.go) | Go source (149 lines). |
 
 ---
 

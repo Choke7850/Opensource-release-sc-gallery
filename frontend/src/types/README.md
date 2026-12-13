@@ -6,7 +6,7 @@
 
 | File | Detailed Description & Key Symbols |
 | :--- | :--- |
-| [`api.ts`](./api.ts) | TypeScript/JS Module (673 lines). Exports: `UserRole`, `isAdminRole`, `isStaffRole`, `ROLE_LABELS_TH`, `SortOrder`, `OrientationFilter`, `AnnouncementLevel`, `User`, `PublicConfig`, `EventSummary` (+44 more). |
+| [`api.ts`](./api.ts) | TypeScript/JS Module (730 lines). Exports: `UserRole`, `isAdminRole`, `isStaffRole`, `ROLE_LABELS_TH`, `SortOrder`, `OrientationFilter`, `AnnouncementLevel`, `User`, `PublicConfig`, `EventSummary` (+51 more). |
 
 ---
 

@@ -285,7 +285,7 @@ func (s *GalleryDownloadService) StreamBulkZIP(ctx context.Context, w http.Respo
 		}()
 	}
 
-	zipName := fmt.Sprintf("SCGALLERY-GALLERY-%s-%dphotos-%s.zip", time.Now().Format("20060102-1504"), len(records), randomDownloadSuffix(5))
+	zipName := fmt.Sprintf("NONWIT-GALLERY-%s-%dphotos-%s.zip", time.Now().Format("20060102-1504"), len(records), randomDownloadSuffix(5))
 	w.Header().Set("Content-Type", "application/zip")
 	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s"`, zipName))
 	w.Header().Set("Cache-Control", "no-store, private")
@@ -355,7 +355,7 @@ func buildCleanDownloadName(eventSlug, shortCode, originalPath string) string {
 	if ext == "" {
 		ext = ".jpg"
 	}
-	return fmt.Sprintf("SCGALLERY-%s-%s-%s%s", cleanEvent, strings.ToUpper(shortCode), randomDownloadSuffix(5), ext)
+	return fmt.Sprintf("NONWIT-%s-%s-%s%s", cleanEvent, strings.ToUpper(shortCode), randomDownloadSuffix(5), ext)
 }
 
 func randomDownloadSuffix(n int) string {

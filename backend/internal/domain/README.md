@@ -9,6 +9,7 @@
 | [`activity_log.go`](./activity_log.go) | Go source (158 lines). Key exported types/functions: `SystemActivityLog`, `ActivityLogFilter`, `TrackedUserSummary`, `EndpointMetric`, `BreakdownItem`, `StatusCodeBreakdown`, `LogBackupRun`, `LogRetentionSummary`, `RangeAnalytics`. |
 | [`errors.go`](./errors.go) | Go source (60 lines). Key exported types/functions: `AppError`, `Error`, `NewError`, `AsAppError`. |
 | [`face.go`](./face.go) | Go source (112 lines). Key exported types/functions: `PhotoFaceRecord`, `UserFaceConsent`, `UserFaceSecurity`, `FaceServiceStatus`, `FaceSearchMatch`, `FaceSearchResponse`. |
+| [`issue_report.go`](./issue_report.go) | Go source (100 lines). Key exported types/functions: `IssueReportAttachment`, `IssueReport`, `IssueReportSummaryStats`, `IssueReportAdminList`. |
 | [`models.go`](./models.go) | Go source (427 lines). Key exported types/functions: `Rank`, `Valid`, `User`, `SchoolStudent`, `Session`, `EventSummary`, `AlbumSummary`, `EventDetail`, `RefBrief`, `PhotographerBrief` (+16 more). |
 | [`pagination.go`](./pagination.go) | Go source (59 lines). Key exported types/functions: `Cursor`, `EncodeCursor`, `DecodeCursor`. |
 | [`telemetry.go`](./telemetry.go) | Go source (215 lines). Key exported types/functions: `CongestionSettings`, `DefaultCongestionSettings`, `PublicTrafficStatus`, `WorkerTelemetry`, `SystemLiveMetrics`, `TrafficBucket`, `TrafficSummaryTotals`, `HealthSamplePoint`, `TopDownloadedPhoto`, `AdminTelemetryOverview`. |

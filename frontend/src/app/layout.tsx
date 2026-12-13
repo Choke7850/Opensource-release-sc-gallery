@@ -25,6 +25,7 @@ import { InAppBrowserGuard } from "@/components/layout/in-app-browser-guard";
 import { ClientActivityTracker } from "@/components/layout/client-activity-tracker";
 import { AiFaceDock } from "@/components/face/ai-face-dock";
 import { PcContextMenu } from "@/components/layout/pc-context-menu";
+import { AutoErrorReporter } from "@/components/layout/auto-error-reporter";
 import "@/styles/globals.css";
 
 const inter = Inter({
@@ -238,6 +239,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
             />
             <AuthProvider>
               <ToastProvider>
+                <AutoErrorReporter />
                 {children}
                 <AiFaceDock />
                 <PcContextMenu />

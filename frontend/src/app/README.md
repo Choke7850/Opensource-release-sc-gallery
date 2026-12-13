@@ -15,16 +15,17 @@
 | [`my-reports/`](./my-reports/README.md) | Authenticated member portal (`/my-reports`) for tracking submitted PDPA photo takedown requests and resolution status. |
 | [`p/`](./p/README.md) | Dynamic photo detail route namespace (`/p/[shortCode]`). |
 | [`privacy/`](./privacy/README.md) | Comprehensive Thai PDPA Privacy Policy page (`/privacy`) detailing event photography, EXIF stripping, AI biometric consent (Section 26), minor protection (Section 20), 90-day security logs, cookies, and takedown procedures. |
+| [`report/`](./report/README.md) | Submodule `report` |
 | [`wrapped/`](./wrapped/README.md) | Interactive 5-slide personal Year-End Wrapped experience (`/wrapped`) with downloadable 9:16 IG Story summary card. |
 
 ## Files & Detailed Responsibilities
 
 | File | Detailed Description & Key Symbols |
 | :--- | :--- |
-| [`layout.tsx`](./layout.tsx) | TypeScript/JS Module (252 lines). Exports: `metadata`, `viewport`, `RootLayout`. |
+| [`layout.tsx`](./layout.tsx) | TypeScript/JS Module (254 lines). Exports: `metadata`, `viewport`, `RootLayout`. |
 | [`page.tsx`](./page.tsx) | TypeScript/JS Module (143 lines). Exports: `dynamic`, `HomePage`. |
 | [`robots.ts`](./robots.ts) | TypeScript/JS Module (80 lines). Exports: `robots`. |
-| [`sitemap.ts`](./sitemap.ts) | TypeScript/JS Module (53 lines). Exports: `sitemap`. |
+| [`sitemap.ts`](./sitemap.ts) | TypeScript/JS Module (59 lines). Exports: `sitemap`. |
 
 ---
 

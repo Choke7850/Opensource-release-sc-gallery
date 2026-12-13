@@ -173,6 +173,15 @@ func (s *UploadTakedownAdminService) SubmitTakedown(ctx context.Context, actor *
 		return nil, domain.NewError(http.StatusBadRequest, "INVALID_REASON", "กรุณาเลือกเหตุผลที่ถูกต้อง", nil)
 	}
 
+	trimmedDetail := strings.TrimSpace(detail)
+	if trimmedDetail != "" {
+		if res := security.ValidateTextFast(trimmedDetail, 10, false); !res.Valid {
+			return nil, domain.NewError(http.StatusBadRequest, "INVALID_REASON_CONTENT", res.Error, nil)
+		}
+	} else if cat == "other" {
+		return nil, domain.NewError(http.StatusBadRequest, "REASON_DETAIL_REQUIRED", "กรุณาระบุเหตุผลเพิ่มเติมอย่างน้อย 10 ตัวอักษร", nil)
+	}
+
 	photo, err := s.photos.FindByIDOrShortCode(ctx, photoIDOrCode)
 	if err != nil {
 		return nil, err
@@ -181,7 +190,7 @@ func (s *UploadTakedownAdminService) SubmitTakedown(ctx context.Context, actor *
 		return nil, domain.ErrNotFound
 	}
 
-	report, err := s.takedowns.Create(ctx, photo.ID, actor.ID, actor.Email, cat, strings.TrimSpace(detail))
+	report, err := s.takedowns.Create(ctx, photo.ID, actor.ID, actor.Email, cat, trimmedDetail)
 	if err != nil {
 		return nil, err
 	}

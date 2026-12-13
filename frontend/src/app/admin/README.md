@@ -14,6 +14,7 @@
 | [`jobs/`](./jobs/README.md) | Super Admin background media worker job queue monitor with individual and bulk retry actions. |
 | [`opensource/`](./opensource/README.md) | Submodule `opensource` |
 | [`photos/`](./photos/README.md) | Admin photo catalog browser supporting search, visibility moderation, metadata edits, and soft/hard deletion. |
+| [`reports/`](./reports/README.md) | Submodule `reports` |
 | [`takedowns/`](./takedowns/README.md) | Admin moderation queue for reviewing, approving, or rejecting PDPA photo takedown requests. |
 | [`upload/`](./upload/README.md) | Photographer & Super Admin uploader supporting multi-file drag-and-drop image batches and unlimited resumable chunked `.ZIP` uploads (PC & mobile compatible). |
 | [`users/`](./users/README.md) | Admin directory for managing user accounts, RBAC roles, departments, nicknames, and photographer Instagram credits. |

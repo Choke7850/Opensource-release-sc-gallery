@@ -7,14 +7,15 @@
 | File | Detailed Description & Key Symbols |
 | :--- | :--- |
 | [`announcement-banner.tsx`](./announcement-banner.tsx) | Next.js Client Component/Module (189 lines). Exports: `AnnouncementBanner`. |
+| [`auto-error-reporter.tsx`](./auto-error-reporter.tsx) | Next.js Client Component/Module (210 lines). Exports: `AutoErrorReporter`. |
 | [`back-to-gallery-link.tsx`](./back-to-gallery-link.tsx) | Next.js Client Component/Module (45 lines). Exports: `BackToGalleryLink`. |
 | [`client-activity-tracker.tsx`](./client-activity-tracker.tsx) | Next.js Client Component/Module (49 lines). Exports: `ClientActivityTracker`. |
 | [`dither-backdrop.tsx`](./dither-backdrop.tsx) | Next.js Client Component/Module (73 lines). Exports: `DitherBackdrop`. |
 | [`in-app-browser-guard.tsx`](./in-app-browser-guard.tsx) | Next.js Client Component/Module (353 lines). Exports: `InAppBrowserGuard`. |
 | [`opensource-showcase.tsx`](./opensource-showcase.tsx) | Next.js Client Component/Module (386 lines). Exports: `GitHubIcon`, `OpenSourceLicenseContent`, `AdminOpenSourceBox`. |
-| [`pc-context-menu.tsx`](./pc-context-menu.tsx) | Next.js Client Component/Module (338 lines). Exports: `PcContextMenu`. |
-| [`public-header.tsx`](./public-header.tsx) | Next.js Client Component/Module (640 lines). Exports: `PublicHeader`. |
-| [`software-info.tsx`](./software-info.tsx) | Next.js Client Component/Module (490 lines). Exports: `SoftwareInfoSheet`, `PublicFooter`, `AdminSoftwareCard`. |
+| [`pc-context-menu.tsx`](./pc-context-menu.tsx) | Next.js Client Component/Module (351 lines). Exports: `PcContextMenu`. |
+| [`public-header.tsx`](./public-header.tsx) | Next.js Client Component/Module (651 lines). Exports: `PublicHeader`. |
+| [`software-info.tsx`](./software-info.tsx) | Next.js Client Component/Module (506 lines). Exports: `SoftwareInfoSheet`, `PublicFooter`, `AdminSoftwareCard`. |
 | [`traffic-alert-banner.tsx`](./traffic-alert-banner.tsx) | Next.js Client Component/Module (110 lines). Exports: `TrafficAlertBanner`. |
 | [`viewport-edge-blur.tsx`](./viewport-edge-blur.tsx) | Next.js Client Component/Module (83 lines). Exports: `ViewportEdgeBlur`. |
 

@@ -234,7 +234,197 @@ func (r *FaceRepo) GetUserProfile(ctx context.Context, userID uuid.UUID) ([]floa
 	return DecodeEmbedding(raw), &updatedAt, nil
 }
 
-func (r *FaceRepo) RevokeConsentAndDeleteProfile(ctx context.Context, userID uuid.UUID) error {
+func (r *FaceRepo) GetUserSecurity(ctx context.Context, userID uuid.UUID) (*domain.UserFaceSecurity, error) {
+	var sec domain.UserFaceSecurity
+	var raw []byte
+	err := r.pool.QueryRow(ctx, `
+		SELECT user_id, anchor_embedding, mismatch_strikes, is_permanently_banned, banned_at, ban_reason, last_changed_at
+		FROM user_face_security
+		WHERE user_id = $1
+	`, userID).Scan(
+		&sec.UserID, &raw, &sec.MismatchStrikes, &sec.IsPermanentlyBanned,
+		&sec.BannedAt, &sec.BanReason, &sec.LastChangedAt,
+	)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return &domain.UserFaceSecurity{UserID: userID}, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if len(raw) == domain.FaceEmbeddingDim*4 {
+		sec.AnchorEmbedding = DecodeEmbedding(raw)
+	}
+	return &sec, nil
+}
+
+func (r *FaceRepo) UpsertAnchorAndProfile(ctx context.Context, userID uuid.UUID, embedding []float32, detScore float32, setAnchor bool, eventType, ip string, similarity float32) error {
+	tx, err := r.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	enc := EncodeEmbedding(embedding)
+	if _, err := tx.Exec(ctx, `
+		INSERT INTO user_face_profiles (user_id, embedding, det_score, updated_at)
+		VALUES ($1, $2, $3, NOW())
+		ON CONFLICT (user_id) DO UPDATE
+		SET embedding = EXCLUDED.embedding,
+		    det_score = EXCLUDED.det_score,
+		    updated_at = NOW()
+	`, userID, enc, detScore); err != nil {
+		return err
+	}
+
+	if setAnchor {
+		if _, err := tx.Exec(ctx, `
+			INSERT INTO user_face_security (user_id, anchor_embedding, last_changed_at, updated_at)
+			VALUES ($1, $2, NOW(), NOW())
+			ON CONFLICT (user_id) DO UPDATE
+			SET anchor_embedding = COALESCE(user_face_security.anchor_embedding, EXCLUDED.anchor_embedding),
+			    last_changed_at = NOW(),
+			    updated_at = NOW()
+		`, userID, enc); err != nil {
+			return err
+		}
+	} else {
+		if _, err := tx.Exec(ctx, `
+			INSERT INTO user_face_security (user_id, last_changed_at, updated_at)
+			VALUES ($1, NOW(), NOW())
+			ON CONFLICT (user_id) DO UPDATE
+			SET last_changed_at = NOW(),
+			    updated_at = NOW()
+		`, userID); err != nil {
+			return err
+		}
+	}
+
+	if _, err := tx.Exec(ctx, `
+		INSERT INTO user_face_change_logs (user_id, event_type, similarity, ip_address)
+		VALUES ($1, $2, $3, $4)
+	`, userID, eventType, similarity, ip); err != nil {
+		return err
+	}
+
+	return tx.Commit(ctx)
+}
+
+func (r *FaceRepo) RecordMismatchStrike(ctx context.Context, userID uuid.UUID, similarity float32, ip string) (strikes int, banned bool, err error) {
+	tx, err := r.pool.Begin(ctx)
+	if err != nil {
+		return 0, false, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	err = tx.QueryRow(ctx, `
+		INSERT INTO user_face_security (user_id, mismatch_strikes, updated_at)
+		VALUES ($1, 1, NOW())
+		ON CONFLICT (user_id) DO UPDATE
+		SET mismatch_strikes = user_face_security.mismatch_strikes + 1,
+		    updated_at = NOW()
+		RETURNING mismatch_strikes
+	`, userID).Scan(&strikes)
+	if err != nil {
+		return 0, false, err
+	}
+
+	if _, err := tx.Exec(ctx, `
+		INSERT INTO user_face_change_logs (user_id, event_type, similarity, ip_address)
+		VALUES ($1, 'mismatch_strike', $2, $3)
+	`, userID, similarity, ip); err != nil {
+		return 0, false, err
+	}
+
+	if strikes >= domain.FaceMaxMismatchStrikes {
+		banned = true
+		if _, err := tx.Exec(ctx, `
+			UPDATE user_face_security
+			SET is_permanently_banned = TRUE,
+			    banned_at = NOW(),
+			    ban_reason = 'auto_mismatch_limit_exceeded',
+			    updated_at = NOW()
+			WHERE user_id = $1
+		`, userID); err != nil {
+			return strikes, false, err
+		}
+		if _, err := tx.Exec(ctx, `
+			INSERT INTO user_face_change_logs (user_id, event_type, similarity, ip_address)
+			VALUES ($1, 'auto_ban', $2, $3)
+		`, userID, similarity, ip); err != nil {
+			return strikes, false, err
+		}
+	}
+
+	if err := tx.Commit(ctx); err != nil {
+		return strikes, banned, err
+	}
+	return strikes, banned, nil
+}
+
+func (r *FaceRepo) GetFaceQuotaUsage(ctx context.Context, userID uuid.UUID) (changes7d int, changes30d int, nextChangeAt *time.Time, err error) {
+	// Count 'update_ok' plus any re-enroll after a previous PDPA deletion so deleting cannot bypass cooldowns
+	var oldest7d, oldest30d *time.Time
+	err = r.pool.QueryRow(ctx, `
+		SELECT
+			COUNT(*) FILTER (WHERE event_type IN ('update_ok', 'reenroll') AND created_at > NOW() - INTERVAL '7 days') AS c7,
+			COUNT(*) FILTER (WHERE event_type IN ('update_ok', 'reenroll') AND created_at > NOW() - INTERVAL '30 days') AS c30,
+			MIN(created_at) FILTER (WHERE event_type IN ('update_ok', 'reenroll') AND created_at > NOW() - INTERVAL '7 days') AS o7,
+			MIN(created_at) FILTER (WHERE event_type IN ('update_ok', 'reenroll') AND created_at > NOW() - INTERVAL '30 days') AS o30
+		FROM user_face_change_logs
+		WHERE user_id = $1
+	`, userID).Scan(&changes7d, &changes30d, &oldest7d, &oldest30d)
+	if err != nil {
+		return 0, 0, nil, err
+	}
+	if changes30d >= domain.FaceMaxChangesPer30Days && oldest30d != nil {
+		t := oldest30d.Add(30 * 24 * time.Hour)
+		nextChangeAt = &t
+	} else if changes7d >= domain.FaceMaxChangesPer7Days && oldest7d != nil {
+		t := oldest7d.Add(7 * 24 * time.Hour)
+		nextChangeAt = &t
+	}
+	return changes7d, changes30d, nextChangeAt, nil
+}
+
+func (r *FaceRepo) HasPriorEnrollment(ctx context.Context, userID uuid.UUID) (bool, error) {
+	var exists bool
+	err := r.pool.QueryRow(ctx, `
+		SELECT EXISTS(
+			SELECT 1 FROM user_face_change_logs
+			WHERE user_id = $1 AND event_type IN ('enroll', 'reenroll', 'pdpa_delete')
+		)
+	`, userID).Scan(&exists)
+	return exists, err
+}
+
+func (r *FaceRepo) AdminUnbanAndReset(ctx context.Context, userID uuid.UUID, ip string) error {
+	tx, err := r.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	if _, err := tx.Exec(ctx, `
+		UPDATE user_face_security
+		SET mismatch_strikes = 0,
+		    is_permanently_banned = FALSE,
+		    banned_at = NULL,
+		    ban_reason = '',
+		    updated_at = NOW()
+		WHERE user_id = $1
+	`, userID); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, `
+		INSERT INTO user_face_change_logs (user_id, event_type, similarity, ip_address)
+		VALUES ($1, 'admin_unban', 0, $2)
+	`, userID, ip); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
+}
+
+func (r *FaceRepo) RevokeConsentAndDeleteProfile(ctx context.Context, userID uuid.UUID, ip string) error {
 	tx, err := r.pool.Begin(ctx)
 	if err != nil {
 		return err
@@ -244,11 +434,26 @@ func (r *FaceRepo) RevokeConsentAndDeleteProfile(ctx context.Context, userID uui
 	if _, err := tx.Exec(ctx, `DELETE FROM user_face_profiles WHERE user_id = $1`, userID); err != nil {
 		return err
 	}
+	// Clear biometric anchor vector under PDPA while keeping non-biometric abuse/quota records intact
+	if _, err := tx.Exec(ctx, `
+		UPDATE user_face_security
+		SET anchor_embedding = NULL,
+		    updated_at = NOW()
+		WHERE user_id = $1
+	`, userID); err != nil {
+		return err
+	}
 	if _, err := tx.Exec(ctx, `
 		UPDATE user_face_consents
 		SET revoked_at = NOW()
 		WHERE user_id = $1 AND revoked_at IS NULL
 	`, userID); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, `
+		INSERT INTO user_face_change_logs (user_id, event_type, similarity, ip_address)
+		VALUES ($1, 'pdpa_delete', 0, $2)
+	`, userID, ip); err != nil {
 		return err
 	}
 	return tx.Commit(ctx)

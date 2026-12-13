@@ -222,6 +222,7 @@ func New(
 				superAdmin.Get("/telemetry/backups", admH.ListTelemetryBackups)
 				superAdmin.Post("/telemetry/backups/run", admH.RunTelemetryBackupNow)
 				superAdmin.Get("/telemetry/backups/{id}/download", admH.DownloadTelemetryBackup)
+				superAdmin.Post("/face/{userId}/unban", faceH.AdminUnban)
 			})
 		})
 	})

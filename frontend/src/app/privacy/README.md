@@ -6,7 +6,7 @@
 
 | File | Detailed Description & Key Symbols |
 | :--- | :--- |
-| [`page.tsx`](./page.tsx) | Next.js Client Component/Module (278 lines). Exports: `PrivacyPolicyPage`. |
+| [`page.tsx`](./page.tsx) | Next.js Client Component/Module (277 lines). Exports: `PrivacyPolicyPage`. |
 
 ---
 

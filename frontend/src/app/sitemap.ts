@@ -31,6 +31,12 @@ export default function sitemap(): MetadataRoute.Sitemap {
       priority: 0.9,
     },
     {
+      url: "https://gallery.example.org/guide",
+      lastModified: now,
+      changeFrequency: "weekly",
+      priority: 0.8,
+    },
+    {
       url: "https://gallery.example.org/privacy",
       lastModified: now,
       changeFrequency: "monthly",

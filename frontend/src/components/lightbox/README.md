@@ -7,7 +7,7 @@
 | File | Detailed Description & Key Symbols |
 | :--- | :--- |
 | [`lightbox-viewer.tsx`](./lightbox-viewer.tsx) | Next.js Client Component/Module (1537 lines). Exports: `LightboxViewer`. |
-| [`story-share-sheet.tsx`](./story-share-sheet.tsx) | Next.js Client Component/Module (387 lines). Exports: `StoryShareSheet`. |
+| [`story-share-sheet.tsx`](./story-share-sheet.tsx) | Next.js Client Component/Module (815 lines). Exports: `StoryShareSheet`. |
 
 ---
 

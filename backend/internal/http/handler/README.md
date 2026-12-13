@@ -7,7 +7,7 @@
 | File | Detailed Description & Key Symbols |
 | :--- | :--- |
 | [`admin_upload_handler.go`](./admin_upload_handler.go) | Go source (1324 lines). Key exported types/functions: `AdminUploadHandler`, `NewAdminUploadHandler`, `UploadPhoto`, `UploadStatus`, `ListMyPhotos`, `DashboardStats`, `ListAllEvents`, `CreateEvent`, `UpdateEvent`, `DeleteEvent` (+42 more). |
-| [`face_handler.go`](./face_handler.go) | Go source (168 lines). Key exported types/functions: `FaceHandler`, `NewFaceHandler`, `Status`, `AcceptConsent`, `SearchBySelfie`, `MyPhotos`, `DeleteProfile`. |
+| [`face_handler.go`](./face_handler.go) | Go source (186 lines). Key exported types/functions: `FaceHandler`, `NewFaceHandler`, `Status`, `AcceptConsent`, `SearchBySelfie`, `MyPhotos`, `DeleteProfile`, `AdminUnban`. |
 | [`public_auth_handler.go`](./public_auth_handler.go) | Go source (1043 lines). Key exported types/functions: `PublicAuthHandler`, `NewPublicAuthHandler`, `Health`, `PublicConfig`, `PublicTrafficStatus`, `GoogleLogin`, `GoogleCallback`, `Me`, `SessionStatus`, `Logout` (+28 more). |
 
 ---

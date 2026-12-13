@@ -23,7 +23,7 @@ export interface ReleaseNote {
 export const APP_META = {
   name: "SC Photo Gallery",
   thaiName: "ระบบคลังภาพกิจกรรม สภานักเรียนโรงเรียนของคุณ (Your School)",
-  version: "v2.3.5",
+  version: "v2.5.0",
   buildDate: "13 ธ.ค. 2569",
   developer: "สภาฝ่าย IT",
   organization: "คณะกรรมการสภานักเรียน โรงเรียนของคุณ (Your School)",
@@ -34,7 +34,7 @@ export const APP_META = {
   contactEmail: "contact@example.org",
   opensource: {
     repoUrl: "https://github.com/Choke7850/Opensource-release-sc-gallery",
-    releaseTag: "v2.3.5",
+    releaseTag: "v2.5.0",
     licenseName: "PolyForm Noncommercial License 1.0.0",
     licenseShort: "PolyForm Noncommercial 1.0.0",
     licenseUrl: "https://github.com/Choke7850/Opensource-release-sc-gallery/blob/main/LICENSE",
@@ -53,6 +53,17 @@ export const APP_META = {
     authorGithubHandle: "Choke7850",
   },
   releases: [
+    {
+      version: "v2.5.0",
+      date: "13 ธ.ค. 2569",
+      title: "ระบบ AI Face-Lock ป้องกันใช้รูปผู้อื่น (จำกัดโควตาและแบนอัตโนมัติ), อัปเดตนโยบาย PDPA v2 พร้อมบังคับยืนยันใหม่, คู่มือการใช้งานพร้อมแอนิเมชัน (/guide) และ IG Story Studio 10 เทมเพลต + สติกเกอร์ลากวาง",
+      changes: [
+        "เพิ่มระบบความปลอดภัย AI Face-Lock (1 บัญชี = 1 ใบหน้าเจ้าของบัญชีเท่านั้น): จดจำใบหน้าแรกเป็นใบหน้าหลัก, จำกัดการเปลี่ยนรูปใบหน้าได้ไม่เกิน 1 ครั้ง/สัปดาห์ และ 2 ครั้ง/30 วัน และหากตรวจพบการนำภาพบุคคลอื่นมาใช้งานครบ 4 ครั้ง ระบบจะแบนสิทธิ์ AI ของบัญชีนั้นถาวรโดยอัตโนมัติ",
+        "อัปเกรดนโยบายความเป็นส่วนตัว (/privacy) และปรับเวอร์ชันความยินยอมเป็น 2026-12-v2 บังคับให้ผู้ใช้เดิมทุกคนอ่านและกดยอมรับเงื่อนไขความปลอดภัยฉบับใหม่ก่อนใช้งานต่อ",
+        "เพิ่มหน้าคู่มือการใช้งานอย่างละเอียด (/guide) พร้อมแอนิเมชันสาธิตท่าทางนิ้วบนมือถือ คีย์ลัดบนคอมพิวเตอร์ (PC) และวิธีใช้ครบทุกฟีเจอร์",
+        "อัปเกรด IG Story Card Studio เป็น 10 เทมเพลต พร้อมโหมดปรับแต่งสี/แคปชัน/มุมโค้งเอง และสติกเกอร์/อิโมจิลากวาง ย่อ-ขยาย-หมุนได้อิสระบนการ์ด 9:16",
+      ],
+    },
     {
       version: "v2.3.5",
       date: "13 ธ.ค. 2569",

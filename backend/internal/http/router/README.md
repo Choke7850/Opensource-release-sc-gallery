@@ -6,7 +6,7 @@
 
 | File | Detailed Description & Key Symbols |
 | :--- | :--- |
-| [`router.go`](./router.go) | Go source (231 lines). Key exported types/functions: `New`. |
+| [`router.go`](./router.go) | Go source (232 lines). Key exported types/functions: `New`. |
 
 ---
 

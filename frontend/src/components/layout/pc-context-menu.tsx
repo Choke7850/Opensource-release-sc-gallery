@@ -20,6 +20,7 @@ import { usePathname, useRouter } from "next/navigation";
 import { useTheme } from "next-themes";
 import {
   Award,
+  BookOpen,
   Bookmark,
   Calendar,
   Code2,
@@ -294,6 +295,18 @@ export function PcContextMenu() {
           <Moon className="h-3.5 w-3.5 text-[var(--text-secondary)]" />
         )}
         <span>{isDark ? "สลับเป็นโหมดสว่าง" : "สลับเป็นโหมดมืด"}</span>
+      </button>
+
+      <button
+        type="button"
+        onClick={() => {
+          setMenu(null);
+          router.push("/guide");
+        }}
+        className="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 font-medium text-[var(--text-primary)] hover:bg-[var(--surface-subtle)]"
+      >
+        <BookOpen className="h-3.5 w-3.5 text-[var(--accent-purple)]" />
+        <span>คู่มือการใช้งาน & คีย์ลัด</span>
       </button>
 
       <button

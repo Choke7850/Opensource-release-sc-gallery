@@ -1,32 +1,33 @@
-# Release Notes — SC Gallery `v2.3.5` (Public Source-Available Release)
+# Release Notes — SC Gallery `v2.5.0` (Public Source-Available Release)
 
 **Release Date:** 2026-12-13  
-**Tag:** `v2.3.5`  
+**Tag:** `v2.5.0`  
 **Author & Sole Copyright Holder:** Surayut Chanthabun (Choke / Choke7850) — ToolsCenter  
 **License:** PolyForm Noncommercial License 1.0.0 ([LICENSE](https://github.com/Choke7850/Opensource-release-sc-gallery/blob/main/LICENSE))
 
 ---
 
-## What's New & Fixed in `v2.3.5`
+## What's New in `v2.5.0`
 
-- **Fixed Duplicate Toast Notifications**: Eliminated double toast popups caused by simultaneous Desktop and Mobile `NotificationBell` polling via global notification ID deduplication and `ToastProvider` message deduplication.
-- **Public `/license` & Admin `/admin/opensource` Pages**: Added built-in Open-Source & License showcase pages, direct GitHub links across the footer, profile dropdown, PC right-click context menu, and an Admin Dashboard Open-Source card.
-- **Direct License Attribution**: Linked all license badges directly to this repository's official `LICENSE` file (`PolyForm Noncommercial License 1.0.0`).
+### 1. AI Face-Lock Anti-Stalking Security, Quotas & Permanent Auto-Ban
+- **1 Account = 1 Owner Face (`000019_face_security_and_limits.up.sql`)**: Locks the first enrolled face vector as the account's permanent owner anchor (`anchor_embedding`), preventing unauthorized searches using other people's photos.
+- **Strict Face-Update Quotas**: Limits face photo updates to **1 change per 7 days (weekly)** and **2 changes per 30 days (monthly)**, with cooldown enforcement preserved even if a user deletes their biometric profile under PDPA.
+- **Identity Verification & Permanent Auto-Ban**: Every face update is verified against the owner's anchor face; non-self mismatches trigger warning strikes and **permanently suspend AI Face Search after 4 strikes** (Super Admin can review/unban via `POST /api/v1/admin/face/{userId}/unban`).
+- **Mandatory Policy Re-Consent (`2026-12-v2`) & Upgraded `/privacy`**: Existing consented users are automatically prompted to read and re-accept the upgraded PDPA & anti-stalking policy before continuing.
 
-## Full Platform Highlights Included
-1. **AI Face Search (PDPA Opt-In)** — InsightFace (`buffalo_l`) microservice with optional CUDA acceleration and automatic CPU fallback, RAM-only selfie extraction, explicit Age 13+ & Biometric consent gate, and 1-click deletion.
-2. **Freely Draggable Spring-Animated AI Dock & UI Preferences** — Drag anywhere with edge-snap physics, show/hide toggle, button sizing, and website-wide font scaling.
-3. **Smart PC Right-Click Context Menu** — Photo actions (Download Original, Open Full Page, Copy Link) + global quick navigation anywhere on desktop.
-4. **Year-End Wrapped, Shuffle Mode, Trending & 9:16 IG Story Cards** — Zero-dependency QR code story cards and 5-slide personal recaps.
-5. **Event Drop Alerts, Scroll Persistence & End-of-Gallery Event Picker** — Coming Soon subscriptions, automatic scroll restoration, and inline multi-event continuation.
-6. **Unlimited Resumable `.ZIP` Uploader (PC & Mobile)** — 32 MB chunked uploads with mobile iOS/Android file-picker support.
-7. **8-Range `/admin/health` Observability & 90-Day Auto-Backed-Up Logs** — Interactive SVG charts (`1h` to `30d`), separated Total Requests chart, live AI indexing monitor, responsive mobile card views, and compressed `.jsonl.gz` + SHA-256 backups.
-8. **Complete PDPA & SEO Architecture** — Automated GPS/EXIF stripping, self-service takedown tickets, detailed `/privacy`, and full JSON-LD structured data.
+### 2. Interactive Animated User Manual (`/guide`)
+- Full step-by-step manual covering every feature of the platform.
+- Interactive **Mobile Touch Gestures** vs. **PC Keyboard & Mouse Shortcuts** switcher with live Framer Motion visual demos.
+- Accessible directly from the Public Footer, Profile Menu, and PC Right-Click Context Menu.
+
+### 3. IG Story Card Studio (10 Templates + Interactive Stickers)
+- **10 Visual Templates**: Liquid Glass, Minimal Light, Editorial Dark, Polaroid with masking tape, 35mm Film Strip with amber date stamp, Pastel Pink, Pastel Sky, Sunset, Cyber Neon, and full Custom Color Mode.
+- **Interactive Sticker & Emoji Layer**: 20 cute emoji & badge stamps that users can drag freely on the live preview, scale, rotate, and bake directly into 1080x1920 PNG exports along with custom captions, corner radius, and borders.
 
 ---
 
 ## Author & Commercial Licensing
-Free for personal, school, educational, and non-profit use. Commercial use requires a separate written license:
+Free for personal, school, educational, and non-profit use. Commercial use requires a separate written license from the sole copyright holder:
 
 - **Email:** `choke16614@gmail.com` | `toolscenter.co@gmail.com`
 - **Web:** [www.toolscenter.co](https://www.toolscenter.co) | [www.toolscenter.site](https://www.toolscenter.site)

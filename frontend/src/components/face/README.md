@@ -7,7 +7,7 @@
 | File | Detailed Description & Key Symbols |
 | :--- | :--- |
 | [`ai-face-dock.tsx`](./ai-face-dock.tsx) | Next.js Client Component/Module (328 lines). Exports: `AiFaceDock`. |
-| [`face-search-modal.tsx`](./face-search-modal.tsx) | Next.js Client Component/Module (602 lines). Exports: `FaceServiceStatus`, `FaceSearchMatch`, `FaceSearchResponse`, `FaceSearchModal`. |
+| [`face-search-modal.tsx`](./face-search-modal.tsx) | Next.js Client Component/Module (696 lines). Exports: `FaceServiceStatus`, `FaceSearchMatch`, `FaceSearchResponse`, `FaceSearchModal`. |
 
 ---
 

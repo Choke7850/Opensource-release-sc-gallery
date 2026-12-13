@@ -7,6 +7,22 @@ All notable versions, features, UX improvements, security updates, and fixes for
 
 ---
 
+## [v2.5.0] — 2026-12-13
+### Added & Improved
+- **AI Face-Lock Security, Update Quotas & Auto-Ban (`000019_face_security_and_limits.up.sql`)**:
+  - Enforced strict **1 Account = 1 Owner Face (Face-Lock)** using an account anchor embedding (`user_face_security`).
+  - Added strict face-update quotas: maximum **1 face change per 7 days** and **2 face changes per 30 days** (`user_face_change_logs`), preserved even across PDPA biometric deletion to prevent cooldown bypass.
+  - Added anti-stalking identity verification comparing uploaded face updates against the account's anchor face: mismatches increment a strike counter and **permanently ban AI access at 4 strikes** (with Super Admin unban API `POST /api/v1/admin/face/{userId}/unban`).
+  - Bumped consent policy to **`2026-12-v2`**, forcing existing consented users to review and accept the updated security & PDPA terms (`/privacy`).
+- **Interactive Animated User Manual (`/guide`)**:
+  - Added a comprehensive user manual page with live Framer Motion demonstrations for **Mobile Touch Gestures** and **PC Keyboard/Mouse Shortcuts**, plus step-by-step instructions for every feature.
+  - Added direct `/guide` links in the footer, profile dropdown, PC right-click context menu, and `sitemap.xml`.
+- **IG Story Card Studio (v2.4.0–v2.4.1)**:
+  - Expanded story templates from 3 to **10 curated styles** (Liquid Glass, Minimal Light, Editorial Dark, Polaroid, 35mm Film Strip, Pastel Pink, Pastel Sky, Golden Sunset, Cyber Neon, and Custom Color Mode).
+  - Added **20 draggable, resizable, rotatable stickers & emoji stamps**, custom caption input, corner radius / white border toggles, and `z-[90]` overlay stacking above `LightboxViewer`.
+
+---
+
 ## [v2.3.5] — 2026-12-13
 ### Fixed
 - **Duplicate Toast Notification Bug**: Fixed an issue where new announcement/upload toast notifications appeared twice simultaneously when both Desktop and Mobile `NotificationBell` components were mounted in the responsive DOM. Added module-level `GLOBAL_TOASTED_NOTIF_IDS` deduplication in `notification-bell.tsx` and 4-second content deduplication in `toast-provider.tsx`.

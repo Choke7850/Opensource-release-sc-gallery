@@ -17,7 +17,7 @@
 
 import { useState } from "react";
 import Link from "next/link";
-import { Mail, Info, ExternalLink, History, ShieldCheck, Code2, Scale } from "lucide-react";
+import { Mail, Info, ExternalLink, History, ShieldCheck, Code2, Scale, BookOpen } from "lucide-react";
 import { APP_META } from "@/lib/app-meta";
 import { AdaptiveSheet } from "@/components/ui/adaptive-sheet";
 import { GitHubIcon } from "@/components/layout/opensource-showcase";
@@ -266,6 +266,14 @@ export function PublicFooter({ hiddenOnDesktop = false }: { hiddenOnDesktop?: bo
             </a>
 
             <Link
+              href="/guide"
+              className="inline-flex h-9 items-center justify-center gap-1.5 rounded-full bg-[var(--surface-subtle)] px-3 text-[11px] font-medium text-[var(--text-primary)]"
+            >
+              <BookOpen className="h-3.5 w-3.5 shrink-0 text-[var(--accent-purple)]" />
+              <span className="truncate">คู่มือการใช้งาน</span>
+            </Link>
+
+            <Link
               href="/privacy"
               className="inline-flex h-9 items-center justify-center gap-1.5 rounded-full bg-[var(--surface-subtle)] px-3 text-[11px] font-medium text-[var(--text-primary)]"
             >
@@ -352,6 +360,14 @@ export function PublicFooter({ hiddenOnDesktop = false }: { hiddenOnDesktop?: bo
                   <Mail className="h-3.5 w-3.5 text-[var(--accent-purple)]" />
                   <span>{APP_META.contactEmail}</span>
                 </a>
+
+                <Link
+                  href="/guide"
+                  className="inline-flex h-8 items-center gap-1.5 rounded-full bg-[var(--surface-subtle)] px-3 text-[11px] font-medium text-[var(--text-primary)] transition-colors hover:bg-[var(--surface-hover)]"
+                >
+                  <BookOpen className="h-3.5 w-3.5 text-[var(--accent-purple)]" />
+                  <span>คู่มือใช้งาน</span>
+                </Link>
 
                 <Link
                   href="/privacy"

@@ -18,6 +18,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import {
+  AlertTriangle,
+  Ban,
   Camera,
   CheckCircle2,
   Download,
@@ -25,6 +27,7 @@ import {
   Loader2,
   Lock,
   ScanFace,
+  ShieldAlert,
   ShieldCheck,
   Sparkles,
   Trash2,
@@ -32,6 +35,7 @@ import {
   X,
 } from "lucide-react";
 import { apiFetch, readCSRFCookie } from "@/lib/api-client";
+import { formatThaiDateTime } from "@/lib/date-bkk";
 import { useAuth } from "@/hooks/use-auth";
 import { useToast } from "@/components/ui/toast-provider";
 import type { PhotoCard } from "@/types/api";
@@ -45,9 +49,19 @@ export interface FaceServiceStatus {
   total_faces: number;
   policy_version: string;
   has_consent: boolean;
+  needs_reconsent?: boolean;
   consent_accepted_at?: string;
   has_saved_profile: boolean;
   profile_updated_at?: string;
+  is_banned?: boolean;
+  ban_reason?: string;
+  mismatch_strikes?: number;
+  max_strikes?: number;
+  changes_last_7d?: number;
+  max_changes_7d?: number;
+  changes_last_30d?: number;
+  max_changes_30d?: number;
+  next_change_at?: string;
 }
 
 export interface FaceSearchMatch {
@@ -80,13 +94,13 @@ export function FaceSearchModal({ open, onClose }: FaceSearchModalProps) {
   const [status, setStatus] = useState<FaceServiceStatus | null>(null);
   const [loadingStatus, setLoadingStatus] = useState(false);
 
-  // Consent checkboxes
+  // 3 explicit PDPA + Anti-Stalking Face-Lock consent checkboxes
   const [age13Checked, setAge13Checked] = useState(false);
   const [biometricChecked, setBiometricChecked] = useState(false);
+  const [antiAbuseChecked, setAntiAbuseChecked] = useState(false);
   const [submittingConsent, setSubmittingConsent] = useState(false);
 
   // Search state
-  const [saveProfile, setSaveProfile] = useState(false);
   const [searching, setSearching] = useState(false);
   const [deletingProfile, setDeletingProfile] = useState(false);
   const [previewSrc, setPreviewSrc] = useState<string | null>(null);
@@ -122,7 +136,7 @@ export function FaceSearchModal({ open, onClose }: FaceSearchModalProps) {
   }, [open, onClose]);
 
   const handleAcceptConsent = async () => {
-    if (!age13Checked || !biometricChecked) return;
+    if (!age13Checked || !biometricChecked || !antiAbuseChecked) return;
     setSubmittingConsent(true);
     setErrorMsg(null);
     try {
@@ -136,7 +150,7 @@ export function FaceSearchModal({ open, onClose }: FaceSearchModalProps) {
         }),
       });
       pushToast({
-        title: "บันทึกความยินยอมเรียบร้อยแล้ว",
+        title: "บันทึกความยินยอมฉบับใหม่แล้ว",
         description: "คุณสามารถใช้งานระบบค้นหารูปตัวเองด้วย AI ได้ทันที",
         tone: "success",
       });
@@ -159,7 +173,7 @@ export function FaceSearchModal({ open, onClose }: FaceSearchModalProps) {
     try {
       const form = new FormData();
       form.append("file", file);
-      form.append("save_profile", saveProfile ? "true" : "false");
+      form.append("save_profile", "true");
 
       const csrf = readCSRFCookie();
       const resp = await fetch("/api/v1/face/search", {
@@ -175,14 +189,12 @@ export function FaceSearchModal({ open, onClose }: FaceSearchModalProps) {
       }
       const data = json.data as FaceSearchResponse;
       setResult(data);
-      if (data.profile_saved) {
-        void fetchStatus();
-      }
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : "เกิดข้อผิดพลาดในการค้นหา");
     } finally {
       setSearching(false);
       URL.revokeObjectURL(objectUrl);
+      void fetchStatus();
     }
   };
 
@@ -210,6 +222,7 @@ export function FaceSearchModal({ open, onClose }: FaceSearchModalProps) {
       setPreviewSrc(null);
       setAge13Checked(false);
       setBiometricChecked(false);
+      setAntiAbuseChecked(false);
       pushToast({
         title: "ลบข้อมูลใบหน้าและถอนความยินยอมแล้ว",
         description: "ระบบได้ลบค่าเวกเตอร์ใบหน้าออกจากฐานข้อมูลเรียบร้อยแล้ว",
@@ -230,6 +243,14 @@ export function FaceSearchModal({ open, onClose }: FaceSearchModalProps) {
       ? Math.min(100, Math.round((status.indexed_photos / status.total_photos) * 100))
       : 0;
 
+  const max7d = status?.max_changes_7d ?? 1;
+  const max30d = status?.max_changes_30d ?? 2;
+  const maxStrikes = status?.max_strikes ?? 4;
+  const c7 = status?.changes_last_7d ?? 0;
+  const c30 = status?.changes_last_30d ?? 0;
+  const strikes = status?.mismatch_strikes ?? 0;
+  const quotaBlocked = Boolean(status?.has_saved_profile && (c7 >= max7d || c30 >= max30d));
+
   return (
     <div
       className="fixed inset-0 z-50 flex items-end justify-center bg-black/70 p-0 backdrop-blur-sm sm:items-center sm:p-4"
@@ -248,15 +269,15 @@ export function FaceSearchModal({ open, onClose }: FaceSearchModalProps) {
             <div>
               <div className="flex items-center gap-2">
                 <h2 className="text-sm font-semibold text-[var(--text-primary)] sm:text-base">
-                  ค้นหารูปตัวเองด้วย AI
+                  ค้นหารูปตัวเองด้วย AI (Face-Lock)
                 </h2>
                 <span className="inline-flex items-center gap-1 rounded-full bg-[var(--accent-purple-soft)] px-2 py-0.5 text-[10px] font-semibold text-[var(--accent-purple)]">
                   <Sparkles className="h-2.5 w-2.5" />
-                  BETA
+                  1 บัญชี = 1 ใบหน้า
                 </span>
               </div>
               <p className="text-[11px] text-[var(--text-secondary)]">
-                ประมวลผลภายในโรงเรียนเท่านั้น ไม่เก็บรูปเซลฟี่ต้นฉบับ ปลอดภัยตาม PDPA
+                เฉพาะใบหน้าเจ้าของบัญชีเท่านั้น ไม่เก็บรูปเซลฟี่ต้นฉบับ ปลอดภัยตาม PDPA
               </p>
             </div>
           </div>
@@ -295,12 +316,13 @@ export function FaceSearchModal({ open, onClose }: FaceSearchModalProps) {
           )}
 
           {errorMsg && (
-            <div className="rounded-2xl border border-red-500/30 bg-red-500/10 px-4 py-3 text-xs text-red-400">
-              {errorMsg}
+            <div className="flex items-start gap-2.5 rounded-2xl border border-red-500/35 bg-red-500/10 px-4 py-3 text-xs leading-relaxed text-red-400">
+              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+              <span>{errorMsg}</span>
             </div>
           )}
 
-          {/* Gate 1: Must login with @school.example.edu */}
+          {/* Gate 1: Auth */}
           {authLoading || loadingStatus ? (
             <div className="flex flex-col items-center justify-center py-12 text-xs text-[var(--text-secondary)]">
               <Loader2 className="h-6 w-6 animate-spin text-[var(--accent-purple)]" />
@@ -316,7 +338,7 @@ export function FaceSearchModal({ open, onClose }: FaceSearchModalProps) {
               </h3>
               <p className="mx-auto mt-1.5 max-w-md text-xs leading-relaxed text-[var(--text-secondary)]">
                 เพื่อคุ้มครองความเป็นส่วนตัวของนักเรียนตาม พ.ร.บ. คุ้มครองข้อมูลส่วนบุคคล (PDPA)
-                ระบบค้นหาด้วยใบหน้าจำกัดการใช้งานเฉพาะนักเรียนและบุคลากรของโรงเรียนเท่านั้น
+                และป้องกันการนำภาพบุคคลอื่นมาค้นหา ระบบจำกัดสิทธิ์เฉพาะบัญชีโรงเรียนแบบ 1 บัญชีต่อ 1 ใบหน้าเท่านั้น
               </p>
               <a
                 href="/api/v1/auth/google/login?return_to=/"
@@ -325,18 +347,44 @@ export function FaceSearchModal({ open, onClose }: FaceSearchModalProps) {
                 <span>เข้าสู่ระบบด้วยบัญชี @school.example.edu</span>
               </a>
             </div>
+          ) : status?.is_banned ? (
+            /* Gate 2: Permanently Banned Screen */
+            <div className="rounded-2xl border border-red-500/35 bg-red-500/10 p-6 text-center">
+              <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-red-500/20 text-red-400">
+                <Ban className="h-6 w-6" />
+              </div>
+              <h3 className="mt-3 text-sm font-semibold text-red-400">
+                บัญชีนี้ถูกระงับสิทธิ์ระบบ AI ค้นหาใบหน้าถาวร
+              </h3>
+              <p className="mx-auto mt-1.5 max-w-md text-xs leading-relaxed text-[var(--text-secondary)]">
+                ระบบตรวจพบการนำภาพใบหน้าที่ไม่ตรงกับเจ้าของบัญชีมาใช้งานเกินกำหนด ({strikes}/{maxStrikes} ครั้ง)
+                เพื่อคุ้มครองความเป็นส่วนตัวของนักเรียนทุกคน บัญชีนี้จึงไม่สามารถใช้งานระบบค้นหาด้วยใบหน้าได้อีก
+                หากเชื่อว่าเกิดข้อผิดพลาด กรุณาติดต่อสภาฝ่าย IT พร้อมยืนยันตัวตน
+              </p>
+            </div>
           ) : !status?.has_consent ? (
-            /* Gate 2: Strict PDPA + Age >= 13 Consent */
+            /* Gate 3: Strict PDPA + Anti-Stalking Re-Consent (v2) */
             <div className="space-y-4 rounded-2xl border border-[var(--hairline)] bg-[var(--surface-subtle)] p-5">
+              {status?.needs_reconsent && (
+                <div className="flex items-start gap-2.5 rounded-xl border border-amber-500/35 bg-amber-500/10 p-3 text-xs leading-relaxed text-amber-300">
+                  <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0" />
+                  <div>
+                    <p className="font-semibold">มีการอัปเดตนโยบายความปลอดภัยระบบ AI ({status.policy_version})</p>
+                    <p className="mt-0.5 text-[11px] opacity-90">
+                      ระบบได้เพิ่มมาตรการล็อกใบหน้าเจ้าของบัญชี (Face-Lock), จำกัดการเปลี่ยนรูป และแบนถาวรหากใช้รูปผู้อื่น กรุณาอ่านและกดยอมรับฉบับใหม่ก่อนใช้งานต่อ
+                    </p>
+                  </div>
+                </div>
+              )}
+
               <div className="flex items-start gap-3">
                 <ShieldCheck className="mt-0.5 h-5 w-5 shrink-0 text-[var(--accent-purple)]" />
                 <div>
                   <h3 className="text-sm font-semibold text-[var(--text-primary)]">
-                    การยืนยันอายุและความยินยอมด้านข้อมูลชีวภาพ (PDPA)
+                    การยืนยันอายุ ความยินยอมข้อมูลชีวภาพ และกฎการใช้งาน (PDPA {status?.policy_version})
                   </h3>
                   <p className="mt-1 text-xs leading-relaxed text-[var(--text-secondary)]">
-                    ก่อนใช้งานระบบค้นหารูปตัวเองด้วย AI กรุณาอ่านและยืนยันเงื่อนไขด้านล่างให้ครบถ้วน
-                    (ท่านสามารถอ่านฉบับเต็มได้ที่{" "}
+                    กรุณาอ่านและยืนยันเงื่อนไขทั้ง 3 ข้อให้ครบถ้วน (อ่านฉบับเต็มได้ที่{" "}
                     <Link
                       href="/privacy"
                       onClick={onClose}
@@ -349,7 +397,7 @@ export function FaceSearchModal({ open, onClose }: FaceSearchModalProps) {
                 </div>
               </div>
 
-              <div className="space-y-3">
+              <div className="space-y-2.5">
                 <label className="flex cursor-pointer items-start gap-3 rounded-xl border border-[var(--hairline)] bg-[var(--surface)] p-3.5 text-xs leading-relaxed text-[var(--text-secondary)]">
                   <input
                     type="checkbox"
@@ -362,7 +410,7 @@ export function FaceSearchModal({ open, onClose }: FaceSearchModalProps) {
                       1. ยืนยันอายุตั้งแต่ 13 ปีบริบูรณ์ขึ้นไปและการรับรู้ของผู้ปกครอง:
                     </strong>{" "}
                     ข้าพเจ้ายืนยันว่ามีอายุตั้งแต่ 13 ปีบริบูรณ์ขึ้นไป เป็นนักเรียนหรือบุคลากรของโรงเรียนของคุณ (Your School)
-                    และในกรณีที่อายุต่ำกว่า 20 ปีบริบูรณ์ ได้แจ้งและได้รับอนุญาตจากผู้ปกครองในการใช้งานฟีเจอร์นี้แล้ว
+                    และหากอายุต่ำกว่า 20 ปีบริบูรณ์ ได้แจ้งและได้รับอนุญาตจากผู้ปกครองในการใช้งานฟีเจอร์นี้แล้ว
                   </span>
                 </label>
 
@@ -375,17 +423,35 @@ export function FaceSearchModal({ open, onClose }: FaceSearchModalProps) {
                   />
                   <span>
                     <strong className="text-[var(--text-primary)]">
-                      2. ความยินยอมในการประมวลผลข้อมูลใบหน้า (มาตรา 26 PDPA):
+                      2. ความยินยอมข้อมูลชีวภาพ (มาตรา 26 PDPA):
                     </strong>{" "}
-                    ข้าพเจ้ายินยอมให้ระบบแปลงภาพใบหน้าของข้าพเจ้าเป็นค่าเวกเตอร์ทางคณิตศาสตร์เพื่อค้นหารูปภาพของตนเองภายในคลังภาพโรงเรียนเท่านั้น
-                    โดยระบบไม่เก็บรูปเซลฟี่ต้นฉบับ ไม่ส่งข้อมูลออกนอกเซิร์ฟเวอร์โรงเรียน และข้าพเจ้าสามารถกดลบข้อมูลและถอนความยินยอมได้ทันทีทุกเมื่อ
+                    ข้าพเจ้ายินยอมให้ระบบแปลงภาพใบหน้าของข้าพเจ้าเป็นรหัสเวกเตอร์ทางคณิตศาสตร์เพื่อค้นหารูปภาพของตนเองภายในคลังภาพโรงเรียนเท่านั้น
+                    โดยระบบไม่เก็บรูปเซลฟี่ต้นฉบับ ไม่ส่งข้อมูลออกนอกโรงเรียน และสามารถกดลบเวกเตอร์ใบหน้าได้ทุกเมื่อ
+                  </span>
+                </label>
+
+                <label className="flex cursor-pointer items-start gap-3 rounded-xl border border-amber-500/30 bg-[var(--surface)] p-3.5 text-xs leading-relaxed text-[var(--text-secondary)]">
+                  <input
+                    type="checkbox"
+                    checked={antiAbuseChecked}
+                    onChange={(e) => setAntiAbuseChecked(e.target.checked)}
+                    className="mt-0.5 h-4 w-4 shrink-0 accent-[var(--accent-purple)]"
+                  />
+                  <span>
+                    <strong className="text-[var(--text-primary)]">
+                      3. กฎ Face-Lock (ต้องใช้ใบหน้าของตนเองเท่านั้น):
+                    </strong>{" "}
+                    ข้าพเจ้ารับทราบว่าระบบจะจดจำใบหน้าแรกเป็นใบหน้าหลักของบัญชี เปลี่ยนรูปใบหน้าได้ไม่เกิน{" "}
+                    <strong className="text-[var(--text-primary)]">1 ครั้งต่อสัปดาห์ และ 2 ครั้งต่อ 30 วัน</strong>{" "}
+                    และหากระบบตรวจพบการนำภาพใบหน้าบุคคลอื่นมาใช้งานเกิน{" "}
+                    <strong className="text-red-400">4 ครั้ง บัญชีจะถูกแบนจากระบบ AI ถาวรทันที</strong>
                   </span>
                 </label>
               </div>
 
               <button
                 type="button"
-                disabled={!age13Checked || !biometricChecked || submittingConsent}
+                disabled={!age13Checked || !biometricChecked || !antiAbuseChecked || submittingConsent}
                 onClick={() => void handleAcceptConsent()}
                 className="inline-flex h-11 w-full items-center justify-center gap-2 rounded-full bg-[var(--accent-purple)] px-6 text-xs font-semibold text-white transition-opacity disabled:cursor-not-allowed disabled:opacity-45 hover:bg-[var(--accent-purple-hover)]"
               >
@@ -394,51 +460,72 @@ export function FaceSearchModal({ open, onClose }: FaceSearchModalProps) {
                 ) : (
                   <CheckCircle2 className="h-4 w-4" />
                 )}
-                <span>ยืนยันและเริ่มใช้งานค้นหารูปด้วย AI</span>
+                <span>ยอมรับเงื่อนไขฉบับใหม่และเริ่มใช้งาน AI</span>
               </button>
             </div>
           ) : (
-            /* Main AI Face Search Workspace */
+            /* Main Face-Locked AI Search Workspace */
             <div className="space-y-4">
-              {/* Saved Profile Quick Action */}
+              {/* Security & Quota Status Strip */}
+              <div className="tabular-nums grid grid-cols-3 gap-2 rounded-2xl border border-[var(--hairline)] bg-[var(--surface-subtle)] p-3 text-center text-[11px]">
+                <div>
+                  <p className="text-[10px] text-[var(--text-muted)]">เปลี่ยนรูปสัปดาห์นี้</p>
+                  <p className="mt-0.5 font-semibold text-[var(--text-primary)]">
+                    {c7} / {max7d} ครั้ง
+                  </p>
+                </div>
+                <div>
+                  <p className="text-[10px] text-[var(--text-muted)]">เปลี่ยนรูป 30 วันล่าสุด</p>
+                  <p className="mt-0.5 font-semibold text-[var(--text-primary)]">
+                    {c30} / {max30d} ครั้ง
+                  </p>
+                </div>
+                <div>
+                  <p className="text-[10px] text-[var(--text-muted)]">เตือนใช้รูปผิดคน</p>
+                  <p className={`mt-0.5 font-semibold ${strikes > 0 ? "text-amber-400" : "text-emerald-400"}`}>
+                    {strikes} / {maxStrikes} ครั้ง
+                  </p>
+                </div>
+              </div>
+
+              {/* Saved Owner Face Primary Search */}
               {status.has_saved_profile && (
-                <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[var(--accent-purple)]/30 bg-[var(--accent-purple-soft)] p-4">
+                <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[var(--accent-purple)]/35 bg-[var(--accent-purple-soft)] p-4">
                   <div className="flex items-center gap-2.5">
                     <CheckCircle2 className="h-5 w-5 shrink-0 text-[var(--accent-purple)]" />
                     <div>
                       <p className="text-xs font-semibold text-[var(--text-primary)]">
-                        บันทึกโปรไฟล์ใบหน้ากับบัญชีแล้ว
+                        ผูกใบหน้าเจ้าของบัญชีเรียบร้อยแล้ว (Face-Locked)
                       </p>
                       <p className="text-[11px] text-[var(--text-secondary)]">
-                        กดค้นหารูปของคุณทั้งหมดได้ทันทีโดยไม่ต้องส่งรูปซ้ำ
+                        กดค้นหารูปของคุณทั้งหมดในคลังได้ทันที ไม่จำกัดจำนวนครั้งในการค้นหา
                       </p>
                     </div>
                   </div>
-                  <div className="flex flex-wrap items-center gap-2">
-                    <button
-                      type="button"
-                      disabled={searching}
-                      onClick={() => void handleSearchSavedProfile()}
-                      className="inline-flex h-9 items-center gap-1.5 rounded-full bg-[var(--accent-purple)] px-4 text-xs font-semibold text-white hover:bg-[var(--accent-purple-hover)] disabled:opacity-50"
-                    >
-                      {searching ? (
-                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                      ) : (
-                        <ScanFace className="h-3.5 w-3.5" />
-                      )}
-                      <span>ค้นหารูปของฉันทันที</span>
-                    </button>
-                  </div>
+                  <button
+                    type="button"
+                    disabled={searching}
+                    onClick={() => void handleSearchSavedProfile()}
+                    className="inline-flex h-10 items-center gap-1.5 rounded-full bg-[var(--accent-purple)] px-5 text-xs font-semibold text-white hover:bg-[var(--accent-purple-hover)] disabled:opacity-50"
+                  >
+                    {searching ? (
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                    ) : (
+                      <ScanFace className="h-4 w-4" />
+                    )}
+                    <span>ค้นหารูปของฉันทันที</span>
+                  </button>
                 </div>
               )}
 
-              {/* Selfie Upload / Camera Box */}
+              {/* Initial Enroll OR Quota-Limited Owner Face Update */}
               <div className="rounded-2xl border border-dashed border-[var(--hairline)] bg-[var(--surface-subtle)] p-5 text-center">
                 <input
                   id="scphoto-face-selfie-input"
                   ref={fileInputRef}
                   type="file"
                   accept="image/*"
+                  disabled={quotaBlocked || searching}
                   onChange={(e) => {
                     const f = e.target.files?.[0];
                     e.target.value = "";
@@ -451,45 +538,52 @@ export function FaceSearchModal({ open, onClose }: FaceSearchModalProps) {
                   <div className="flex flex-col items-center py-4">
                     <div className="relative h-20 w-20 overflow-hidden rounded-2xl border-2 border-[var(--accent-purple)]">
                       {/* eslint-disable-next-line @next/next/no-img-element */}
-                      <img src={previewSrc} alt="กำลังวิเคราะห์" className="h-full w-full object-cover" />
+                      <img src={previewSrc} alt="กำลังตรวจสอบใบหน้า" className="h-full w-full object-cover" />
                     </div>
                     <div className="mt-3 flex items-center gap-2 text-xs font-medium text-[var(--text-primary)]">
                       <Loader2 className="h-4 w-4 animate-spin text-[var(--accent-purple)]" />
-                      <span>AI กำลังสแกนและค้นหารูปของคุณในคลังภาพ...</span>
+                      <span>AI กำลังตรวจสอบอัตลักษณ์และค้นหารูปของคุณ...</span>
                     </div>
+                  </div>
+                ) : quotaBlocked ? (
+                  <div className="py-2 text-xs text-[var(--text-secondary)]">
+                    <p className="font-semibold text-[var(--text-primary)]">
+                      ครบโควตาการเปลี่ยนรูปใบหน้าชั่วคราวแล้ว
+                    </p>
+                    <p className="mt-1 text-[11px]">
+                      จำกัดการเปลี่ยนรูปสัปดาห์ละ 1 ครั้ง และเดือนละไม่เกิน 2 ครั้ง
+                      {status.next_change_at
+                        ? ` • เปลี่ยนรูปได้อีกครั้งหลัง ${formatThaiDateTime(status.next_change_at)}`
+                        : ""}
+                    </p>
+                    <p className="mt-1 text-[11px] text-[var(--accent-purple-text)]">
+                      คุณยังสามารถกดปุ่ม &ldquo;ค้นหารูปของฉันทันที&rdquo; ด้านบนได้ตามปกติครับ
+                    </p>
                   </div>
                 ) : (
                   <>
-                    <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-[var(--accent-purple-soft)] text-[var(--accent-purple)]">
-                      <Camera className="h-6 w-6" />
+                    <div className="mx-auto flex h-11 w-11 items-center justify-center rounded-2xl bg-[var(--accent-purple-soft)] text-[var(--accent-purple)]">
+                      <Camera className="h-5 w-5" />
                     </div>
-                    <h3 className="mt-3 text-sm font-semibold text-[var(--text-primary)]">
-                      อัปโหลดรูปหน้าตรง หรือถ่ายเซลฟี่เพื่อค้นหา
+                    <h3 className="mt-2.5 text-sm font-semibold text-[var(--text-primary)]">
+                      {status.has_saved_profile
+                        ? "อัปเดตรูปใบหน้าตัวเองใหม่ (ต้องเป็นใบหน้าเจ้าของบัญชีเดิม)"
+                        : "ลงทะเบียนใบหน้าเจ้าของบัญชีครั้งแรกเพื่อเริ่มค้นหา"}
                     </h3>
                     <p className="mx-auto mt-1 max-w-md text-[11px] leading-relaxed text-[var(--text-secondary)]">
-                      แนะนำให้ใช้รูปที่เห็นใบหน้าชัดเจน แสงเพียงพอ ไม่ใส่หน้ากากอนามัย •
-                      รูปที่อัปโหลดจะถูกประมวลผลในหน่วยความจำและลบทิ้งทันที
+                      ใช้รูปหน้าตรงของตนเองที่แสงชัด ไม่ใส่หน้ากาก • รูปเซลฟี่จะถูกลบทิ้งทันทีหลังประมวลผล
+                      และห้ามใช้รูปบุคคลอื่น (ฝ่าฝืนครบ 4 ครั้งแบนสิทธิ์ AI ถาวร)
                     </p>
-
-                    <div className="mt-3 flex justify-center">
-                      <label className="inline-flex cursor-pointer items-center gap-2 rounded-full border border-[var(--hairline)] bg-[var(--surface)] px-3.5 py-1.5 text-[11px] text-[var(--text-secondary)]">
-                        <input
-                          type="checkbox"
-                          checked={saveProfile}
-                          onChange={(e) => setSaveProfile(e.target.checked)}
-                          className="h-3.5 w-3.5 accent-[var(--accent-purple)]"
-                        />
-                        <span>บันทึกเวกเตอร์ใบหน้าไว้กับบัญชี (ครั้งหน้าไม่ต้องอัปโหลดใหม่)</span>
-                      </label>
-                    </div>
 
                     <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
                       <label
                         htmlFor="scphoto-face-selfie-input"
-                        className="inline-flex h-11 cursor-pointer items-center gap-2 rounded-full bg-[var(--accent-purple)] px-6 text-xs font-semibold text-white shadow-sm hover:bg-[var(--accent-purple-hover)]"
+                        className="inline-flex h-10 cursor-pointer items-center gap-2 rounded-full bg-[var(--accent-purple)] px-5 text-xs font-semibold text-white shadow-sm hover:bg-[var(--accent-purple-hover)]"
                       >
                         <Upload className="h-4 w-4" />
-                        <span>เลือกรูปใบหน้า / ถ่ายเซลฟี่</span>
+                        <span>
+                          {status.has_saved_profile ? "อัปเดตรูปใบหน้าของฉัน" : "อัปโหลดใบหน้าของฉัน / ถ่ายเซลฟี่"}
+                        </span>
                       </label>
                     </div>
                   </>
@@ -510,7 +604,7 @@ export function FaceSearchModal({ open, onClose }: FaceSearchModalProps) {
 
                   {result.matches.length === 0 ? (
                     <div className="rounded-2xl border border-[var(--hairline)] bg-[var(--surface-subtle)] p-6 text-center text-xs text-[var(--text-secondary)]">
-                      ยังไม่พบรูปที่ตรงกับใบหน้าในชุดที่สแกนแล้ว ลองใช้รูปหน้าตรงที่มีแสงชัดขึ้น หรือรอระบบสแกนภาพใหม่เพิ่มอีกสักครู่ครับ
+                      ยังไม่พบรูปที่ตรงกับใบหน้าในชุดที่สแกนแล้ว ลองรอระบบสแกนภาพใหม่เพิ่มเติมครับ
                     </div>
                   ) : (
                     <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3">

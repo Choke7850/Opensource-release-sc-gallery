@@ -17,22 +17,96 @@ import type { PhotoCard } from "@/types/api";
 import { formatThaiDateTime } from "@/lib/date-bkk";
 import { generateQrMatrix } from "@/lib/qr-matrix";
 
-export type StoryTemplateId = "glass" | "editorial" | "fullbleed";
+export type StoryTemplateId =
+  | "glass"
+  | "editorial"
+  | "fullbleed"
+  | "polaroid"
+  | "film"
+  | "pastel_pink"
+  | "pastel_sky"
+  | "sunset"
+  | "cyber"
+  | "custom";
+
+export interface StorySticker {
+  id: string;
+  kind: "emoji" | "badge";
+  content: string;
+  bg?: string;
+  color?: string;
+  /** Normalized 0..1 position on 1080x1920 card */
+  x: number;
+  y: number;
+  /** Scale multiplier (default 1) */
+  scale: number;
+  /** Rotation in degrees (-45..45) */
+  rotation: number;
+}
 
 export interface StoryCardOptions {
   template: StoryTemplateId;
   showPhotographer: boolean;
   showQrCode: boolean;
   showShortCode: boolean;
+  customCaption?: string;
+  customBgFrom?: string;
+  customBgTo?: string;
+  customAccent?: string;
+  customLightText?: boolean;
+  photoRadius?: number;
+  photoBorder?: boolean;
+  stickers?: StorySticker[];
 }
 
 export const STORY_WIDTH = 1080;
 export const STORY_HEIGHT = 1920;
 
-export const STORY_TEMPLATES: { id: StoryTemplateId; label: string; desc: string }[] = [
-  { id: "glass", label: "กระจกม่วง", desc: "พื้นหลังเบลอสไตล์ Liquid Glass" },
-  { id: "editorial", label: "คลีนสว่าง", desc: "กรอบการ์ดขาวมินิมอลอ่านชัด" },
-  { id: "fullbleed", label: "เต็มจอมืด", desc: "เน้นภาพใหญ่เต็มตาโทนเข้ม" },
+export const STORY_TEMPLATES: {
+  id: StoryTemplateId;
+  label: string;
+  desc: string;
+  swatch: string;
+}[] = [
+  { id: "glass", label: "กระจกม่วง", desc: "พื้นหลังเบลอสไตล์ Liquid Glass", swatch: "linear-gradient(135deg,#4c1d95,#1e1b4b)" },
+  { id: "editorial", label: "คลีนสว่าง", desc: "กรอบการ์ดขาวมินิมอลอ่านชัด", swatch: "linear-gradient(135deg,#ffffff,#e4e4e7)" },
+  { id: "fullbleed", label: "เต็มจอมืด", desc: "เน้นภาพใหญ่เต็มตาโทนเข้ม", swatch: "linear-gradient(135deg,#18181b,#09090b)" },
+  { id: "polaroid", label: "โพลารอยด์", desc: "กรอบขาวสไตล์ฟิล์มโพลารอยด์", swatch: "linear-gradient(135deg,#fef3c7,#f5f5f4)" },
+  { id: "film", label: "ฟิล์ม 35mm", desc: "ขอบฟิล์มรูหนามเตยพร้อมวันที่ส้ม", swatch: "linear-gradient(135deg,#27272a,#f59e0b)" },
+  { id: "pastel_pink", label: "พาสเทลชมพู", desc: "โทนชมพูซากุระละมุนน่ารัก", swatch: "linear-gradient(135deg,#fbcfe8,#fde68a)" },
+  { id: "pastel_sky", label: "พาสเทลฟ้า", desc: "โทนฟ้า-ม่วงลาเวนเดอร์สดใส", swatch: "linear-gradient(135deg,#bae6fd,#ddd6fe)" },
+  { id: "sunset", label: "ซันเซ็ตส้ม", desc: "โทนพระอาทิตย์ตกอบอุ่น", swatch: "linear-gradient(135deg,#fb923c,#ec4899)" },
+  { id: "cyber", label: "นีออนไซเบอร์", desc: "กริดมืดขอบแสงนีออนสุดเท่", swatch: "linear-gradient(135deg,#06b6d4,#7c3aed)" },
+  { id: "custom", label: "ปรับแต่งเอง", desc: "เลือกสีพื้นหลังและกรอบเองอิสระ", swatch: "conic-gradient(#7c3aed,#ec4899,#f59e0b,#10b981,#3b82f6,#7c3aed)" },
+];
+
+export const STICKER_PRESETS: {
+  kind: "emoji" | "badge";
+  content: string;
+  label: string;
+  bg?: string;
+  color?: string;
+}[] = [
+  { kind: "emoji", content: "\u2728", label: "Sparkles" },
+  { kind: "emoji", content: "\u{1F49C}", label: "Purple Heart" },
+  { kind: "emoji", content: "\u{1F525}", label: "Fire" },
+  { kind: "emoji", content: "\u{1F380}", label: "Ribbon" },
+  { kind: "emoji", content: "\u{1F451}", label: "Crown" },
+  { kind: "emoji", content: "\u{1F4F8}", label: "Camera" },
+  { kind: "emoji", content: "\u{1F3C6}", label: "Trophy" },
+  { kind: "emoji", content: "\u{1F338}", label: "Blossom" },
+  { kind: "emoji", content: "\u{1F98B}", label: "Butterfly" },
+  { kind: "emoji", content: "\u{1F308}", label: "Rainbow" },
+  { kind: "emoji", content: "\u{1F389}", label: "Party" },
+  { kind: "emoji", content: "\u{1F60E}", label: "Cool" },
+  { kind: "emoji", content: "\u{1FAF6}", label: "Heart Hands" },
+  { kind: "emoji", content: "\u2B50", label: "Star" },
+  { kind: "badge", content: "MEMORIES", label: "MEMORIES", bg: "#7c3aed", color: "#ffffff" },
+  { kind: "badge", content: "BEST DAY", label: "BEST DAY", bg: "#ec4899", color: "#ffffff" },
+  { kind: "badge", content: "SCGALLERY 2569", label: "SCGALLERY", bg: "#111827", color: "#fde047" },
+  { kind: "badge", content: "CORE MEMORY", label: "CORE", bg: "#ffffff", color: "#18181b" },
+  { kind: "badge", content: "SPORT DAY", label: "SPORT DAY", bg: "#f97316", color: "#ffffff" },
+  { kind: "badge", content: "VIBE CHECK", label: "VIBE", bg: "#06b6d4", color: "#09090b" },
 ];
 
 async function loadImageViaCorsFetch(url: string): Promise<HTMLImageElement> {
@@ -528,7 +602,7 @@ export async function renderStoryCardCanvas(
     ctx.textAlign = "center";
     ctx.fillText("gallery.example.org", STORY_WIDTH / 2, 1834);
     ctx.textAlign = "left";
-  } else {
+  } else if (options.template === "fullbleed") {
     // Full-Bleed Dark Editorial Template
     drawBlurredBackdrop(ctx, img, STORY_WIDTH, STORY_HEIGHT, 0.32);
 
@@ -618,6 +692,309 @@ export async function renderStoryCardCanvas(
     ctx.fillStyle = "rgba(255,255,255,0.6)";
     ctx.font = `500 22px ${fontStack}`;
     ctx.fillText("สภานักเรียนโรงเรียนของคุณ (Your School)  •  @your_organization_ig", pad, 1852);
+  } else {
+    // =========================================================================
+    // EXTENDED STUDIO TEMPLATES (polaroid, film, pastel_pink, pastel_sky, sunset, cyber, custom)
+    // =========================================================================
+    const tpl = options.template;
+    let bgFrom = "#fbcfe8";
+    let bgTo = "#fde68a";
+    let accent = "#ec4899";
+    let isDarkBg = false;
+    let frameBg = "#ffffff";
+    let textPrimary = "#18181b";
+    let textSecondary = "#52525b";
+
+    if (tpl === "polaroid") {
+      bgFrom = "#f5f5f4";
+      bgTo = "#e7e5e4";
+      accent = "#7c3aed";
+      isDarkBg = false;
+    } else if (tpl === "film") {
+      bgFrom = "#121215";
+      bgTo = "#09090b";
+      accent = "#f59e0b";
+      isDarkBg = true;
+      frameBg = "#18181b";
+      textPrimary = "#fafafa";
+      textSecondary = "#a1a1aa";
+    } else if (tpl === "pastel_sky") {
+      bgFrom = "#bae6fd";
+      bgTo = "#ddd6fe";
+      accent = "#6366f1";
+      isDarkBg = false;
+    } else if (tpl === "sunset") {
+      bgFrom = "#fb923c";
+      bgTo = "#db2777";
+      accent = "#fef08a";
+      isDarkBg = true;
+      frameBg = "rgba(24,24,27,0.48)";
+      textPrimary = "#ffffff";
+      textSecondary = "rgba(255,255,255,0.85)";
+    } else if (tpl === "cyber") {
+      bgFrom = "#09090f";
+      bgTo = "#1e1b4b";
+      accent = "#22d3ee";
+      isDarkBg = true;
+      frameBg = "rgba(15,23,42,0.78)";
+      textPrimary = "#f8fafc";
+      textSecondary = "#94a3b8";
+    } else if (tpl === "custom") {
+      bgFrom = options.customBgFrom || "#4c1d95";
+      bgTo = options.customBgTo || "#0f172a";
+      accent = options.customAccent || "#a855f7";
+      isDarkBg = options.customLightText !== false;
+      frameBg = isDarkBg ? "rgba(15,15,24,0.68)" : "rgba(255,255,255,0.92)";
+      textPrimary = isDarkBg ? "#ffffff" : "#18181b";
+      textSecondary = isDarkBg ? "rgba(255,255,255,0.78)" : "#52525b";
+    }
+
+    // Background Gradient
+    const grad = ctx.createLinearGradient(0, 0, STORY_WIDTH, STORY_HEIGHT);
+    grad.addColorStop(0, bgFrom);
+    grad.addColorStop(1, bgTo);
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, STORY_WIDTH, STORY_HEIGHT);
+
+    // Special decor for Cyber grid
+    if (tpl === "cyber") {
+      ctx.strokeStyle = "rgba(34,211,238,0.12)";
+      ctx.lineWidth = 2;
+      for (let gx = 0; gx <= STORY_WIDTH; gx += 72) {
+        ctx.beginPath();
+        ctx.moveTo(gx, 0);
+        ctx.lineTo(gx, STORY_HEIGHT);
+        ctx.stroke();
+      }
+      for (let gy = 0; gy <= STORY_HEIGHT; gy += 72) {
+        ctx.beginPath();
+        ctx.moveTo(0, gy);
+        ctx.lineTo(STORY_WIDTH, gy);
+        ctx.stroke();
+      }
+    }
+
+    // Special decor for 35mm Film sprocket holes
+    if (tpl === "film") {
+      ctx.fillStyle = "#27272a";
+      for (let sy = 56; sy < STORY_HEIGHT - 40; sy += 96) {
+        roundedRectPath(ctx, 24, sy, 34, 52, 8);
+        ctx.fill();
+        roundedRectPath(ctx, STORY_WIDTH - 58, sy, 34, 52, 8);
+        ctx.fill();
+      }
+    }
+
+    // Top Header
+    const padX = tpl === "film" ? 92 : 68;
+    drawCircularLogo(ctx, logo, padX, 74, 68, isDarkBg ? "rgba(255,255,255,0.28)" : "rgba(0,0,0,0.12)");
+    ctx.fillStyle = textPrimary;
+    ctx.font = `700 28px ${fontStack}`;
+    ctx.fillText("SCGALLERY SC GALLERY", padX + 86, 104);
+    ctx.fillStyle = textSecondary;
+    ctx.font = `500 21px ${fontStack}`;
+    ctx.fillText("สภานักเรียนโรงเรียนของคุณ (Your School)", padX + 86, 134);
+
+    if (options.showShortCode) {
+      const code = `#${photo.short_code}`;
+      ctx.font = `600 22px ${fontStack}`;
+      const cw = ctx.measureText(code).width + 38;
+      roundedRectPath(ctx, STORY_WIDTH - padX - cw, 82, cw, 48, 24);
+      ctx.fillStyle = isDarkBg ? "rgba(255,255,255,0.14)" : "rgba(0,0,0,0.08)";
+      ctx.fill();
+      ctx.fillStyle = textPrimary;
+      ctx.fillText(code, STORY_WIDTH - padX - cw + 19, 114);
+    }
+
+    // Main Photo Frame
+    const cardX = padX;
+    const cardY = 186;
+    const cardW = STORY_WIDTH - padX * 2;
+    const cardH = tpl === "polaroid" ? 1180 : 1120;
+    const radius = typeof options.photoRadius === "number" ? options.photoRadius : tpl === "polaroid" ? 16 : 36;
+
+    // Polaroid outer white paper frame
+    if (tpl === "polaroid") {
+      ctx.save();
+      ctx.shadowColor = "rgba(0,0,0,0.18)";
+      ctx.shadowBlur = 48;
+      ctx.shadowOffsetY = 20;
+      roundedRectPath(ctx, cardX - 18, cardY - 18, cardW + 36, cardH + 170, 22);
+      ctx.fillStyle = "#ffffff";
+      ctx.fill();
+      ctx.restore();
+      // Cute translucent masking tape at top center
+      ctx.save();
+      ctx.translate(STORY_WIDTH / 2, cardY - 18);
+      ctx.rotate(-0.04);
+      ctx.fillStyle = "rgba(253, 224, 71, 0.55)";
+      ctx.fillRect(-110, -24, 220, 48);
+      ctx.restore();
+    }
+
+    ctx.save();
+    ctx.shadowColor = tpl === "cyber" ? "rgba(34,211,238,0.35)" : "rgba(0,0,0,0.28)";
+    ctx.shadowBlur = tpl === "cyber" ? 44 : 36;
+    ctx.shadowOffsetY = 16;
+    roundedRectPath(ctx, cardX, cardY, cardW, cardH, radius);
+    ctx.fillStyle = "#0a0a0d";
+    ctx.fill();
+    ctx.restore();
+
+    ctx.save();
+    roundedRectPath(ctx, cardX, cardY, cardW, cardH, radius);
+    ctx.clip();
+    const imgScale = Math.max(cardW / img.naturalWidth, cardH / img.naturalHeight);
+    const drawW = img.naturalWidth * imgScale;
+    const drawH = img.naturalHeight * imgScale;
+    ctx.drawImage(img, cardX + (cardW - drawW) / 2, cardY + (cardH - drawH) / 2, drawW, drawH);
+    ctx.restore();
+
+    if (options.photoBorder || tpl === "cyber") {
+      roundedRectPath(ctx, cardX, cardY, cardW, cardH, radius);
+      ctx.strokeStyle = tpl === "cyber" ? "#22d3ee" : "#ffffff";
+      ctx.lineWidth = tpl === "cyber" ? 6 : 10;
+      ctx.stroke();
+    }
+
+    // Retro 35mm Amber Date Stamp on bottom-right of photo
+    if (tpl === "film") {
+      ctx.save();
+      ctx.fillStyle = "#fb923c";
+      ctx.shadowColor = "rgba(251,146,60,0.75)";
+      ctx.shadowBlur = 12;
+      ctx.font = `700 32px monospace`;
+      ctx.textAlign = "right";
+      ctx.fillText(dateText, cardX + cardW - 28, cardY + cardH - 30);
+      ctx.restore();
+      ctx.textAlign = "left";
+    }
+
+    // Metadata Footer Card
+    const metaY = tpl === "polaroid" ? cardY + cardH + 188 : cardY + cardH + 46;
+    const metaH = tpl === "polaroid" ? 290 : 340;
+    roundedRectPath(ctx, cardX, metaY, cardW, metaH, 32);
+    ctx.fillStyle = frameBg;
+    ctx.fill();
+
+    const qrSize = 176;
+    const innerPad = 36;
+    const textMaxW = options.showQrCode ? cardW - innerPad * 2 - qrSize - 32 : cardW - innerPad * 2;
+
+    // Event Pill
+    ctx.font = `700 22px ${fontStack}`;
+    const evLabel = truncateText(ctx, photo.event.title, textMaxW - 36);
+    const evW = ctx.measureText(evLabel).width + 36;
+    roundedRectPath(ctx, cardX + innerPad, metaY + 34, evW, 42, 21);
+    ctx.fillStyle = accent;
+    ctx.fill();
+    ctx.fillStyle = tpl === "sunset" || tpl === "cyber" ? "#09090b" : "#ffffff";
+    ctx.fillText(evLabel, cardX + innerPad + 18, metaY + 62);
+
+    ctx.fillStyle = textPrimary;
+    ctx.font = `700 38px ${fontStack}`;
+    ctx.fillText(truncateText(ctx, photo.album.title, textMaxW), cardX + innerPad, metaY + 124);
+
+    ctx.fillStyle = textSecondary;
+    ctx.font = `500 22px ${fontStack}`;
+    ctx.fillText(truncateText(ctx, dateText, textMaxW), cardX + innerPad, metaY + 162);
+
+    if (options.showPhotographer) {
+      ctx.fillStyle = textPrimary;
+      ctx.font = `600 24px ${fontStack}`;
+      const credit = igHandle
+        ? `Photo by ${photo.photographer.display_name} (${igHandle})`
+        : `Photo by ${photo.photographer.display_name}`;
+      ctx.fillText(truncateText(ctx, credit, textMaxW), cardX + innerPad, metaY + 214);
+    }
+
+    if (options.showQrCode) {
+      const qrX = cardX + cardW - innerPad - qrSize;
+      const qrY = metaY + (metaH - qrSize) / 2 - 10;
+      drawQrBox(ctx, shareUrl, qrX, qrY, qrSize, "#111116", "#ffffff", 20);
+      ctx.fillStyle = textSecondary;
+      ctx.font = `500 18px ${fontStack}`;
+      ctx.textAlign = "center";
+      ctx.fillText("สแกนดูรูปเต็ม", qrX + qrSize / 2, qrY + qrSize + 26);
+      ctx.textAlign = "left";
+    }
+
+    ctx.fillStyle = textSecondary;
+    ctx.font = `500 21px ${fontStack}`;
+    ctx.textAlign = "center";
+    ctx.fillText("gallery.example.org  •  IG @your_organization_ig", STORY_WIDTH / 2, 1868);
+    ctx.textAlign = "left";
+  }
+
+  // =========================================================================
+  // OPTIONAL CUSTOM CAPTION PILL
+  // =========================================================================
+  const caption = (options.customCaption || "").trim();
+  if (caption) {
+    ctx.save();
+    ctx.font = `700 34px ${fontStack}`;
+    const safeCap = truncateText(ctx, caption, STORY_WIDTH - 180);
+    const tw = ctx.measureText(safeCap).width;
+    const pillW = tw + 64;
+    const pillH = 74;
+    const px = (STORY_WIDTH - pillW) / 2;
+    const py = 1320;
+    ctx.shadowColor = "rgba(0,0,0,0.32)";
+    ctx.shadowBlur = 24;
+    ctx.shadowOffsetY = 8;
+    roundedRectPath(ctx, px, py, pillW, pillH, 37);
+    ctx.fillStyle = "rgba(17, 17, 22, 0.84)";
+    ctx.fill();
+    ctx.strokeStyle = "rgba(255,255,255,0.22)";
+    ctx.lineWidth = 2;
+    ctx.stroke();
+    ctx.fillStyle = "#ffffff";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText(safeCap, STORY_WIDTH / 2, py + pillH / 2 + 2);
+    ctx.restore();
+  }
+
+  // =========================================================================
+  // INTERACTIVE STICKERS & EMOJI STAMPS LAYER
+  // =========================================================================
+  if (options.stickers && options.stickers.length > 0) {
+    for (const st of options.stickers) {
+      ctx.save();
+      const sx = st.x * STORY_WIDTH;
+      const sy = st.y * STORY_HEIGHT;
+      ctx.translate(sx, sy);
+      ctx.rotate((st.rotation * Math.PI) / 180);
+      ctx.scale(st.scale, st.scale);
+
+      if (st.kind === "emoji") {
+        ctx.shadowColor = "rgba(0,0,0,0.28)";
+        ctx.shadowBlur = 16;
+        ctx.shadowOffsetY = 6;
+        ctx.font = `108px "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", sans-serif`;
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText(st.content, 0, 0);
+      } else {
+        ctx.font = `800 34px ${fontStack}`;
+        const bw = ctx.measureText(st.content).width + 54;
+        const bh = 68;
+        ctx.shadowColor = "rgba(0,0,0,0.28)";
+        ctx.shadowBlur = 20;
+        ctx.shadowOffsetY = 8;
+        roundedRectPath(ctx, -bw / 2, -bh / 2, bw, bh, 34);
+        ctx.fillStyle = st.bg || "#7c3aed";
+        ctx.fill();
+        ctx.strokeStyle = "rgba(255,255,255,0.35)";
+        ctx.lineWidth = 3;
+        ctx.stroke();
+        ctx.fillStyle = st.color || "#ffffff";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText(st.content, 0, 2);
+      }
+      ctx.restore();
+    }
   }
 
   return canvas;

@@ -35,6 +35,7 @@ import {
   Award,
   ScanFace,
   Code2,
+  BookOpen,
 } from "lucide-react";
 import { openAiFaceModal, openUiSettingsModal } from "@/lib/ui-preferences";
 import { useAuth } from "@/hooks/use-auth";
@@ -459,6 +460,14 @@ export function PublicHeader({
                           <SlidersHorizontal className="h-4 w-4 text-[var(--text-secondary)]" />
                           <span>ตั้งค่าการแสดงผล & ปุ่มลอย</span>
                         </button>
+                        <Link
+                          href="/guide"
+                          onClick={() => setUserMenuOpen(false)}
+                          className="flex items-center gap-2 rounded-xl px-3 py-2 text-xs font-medium text-[var(--text-primary)] transition-colors hover:bg-[var(--surface-subtle)]"
+                        >
+                          <BookOpen className="h-4 w-4 text-[var(--accent-purple)]" />
+                          <span>คู่มือการใช้งาน & คีย์ลัด</span>
+                        </Link>
                         <Link
                           href="/license"
                           onClick={() => setUserMenuOpen(false)}

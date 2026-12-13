@@ -21,8 +21,15 @@ import (
 	"github.com/google/uuid"
 )
 
-const FacePolicyVersion = "2026-12-v1"
+// Bump policy version to force explicit re-consent under Face-Lock, quota & anti-abuse rules.
+const FacePolicyVersion = "2026-12-v2"
 const FaceEmbeddingDim = 512
+
+const (
+	FaceMaxChangesPer7Days  = 1
+	FaceMaxChangesPer30Days = 2
+	FaceMaxMismatchStrikes  = 4
+)
 
 type PhotoFaceRecord struct {
 	ID        int64     `json:"id"`
@@ -49,6 +56,16 @@ type UserFaceConsent struct {
 	RevokedAt            *time.Time `json:"revoked_at,omitempty"`
 }
 
+type UserFaceSecurity struct {
+	UserID              uuid.UUID  `json:"user_id"`
+	AnchorEmbedding     []float32  `json:"-"`
+	MismatchStrikes     int        `json:"mismatch_strikes"`
+	IsPermanentlyBanned bool       `json:"is_permanently_banned"`
+	BannedAt            *time.Time `json:"banned_at,omitempty"`
+	BanReason           string     `json:"ban_reason,omitempty"`
+	LastChangedAt       *time.Time `json:"last_changed_at,omitempty"`
+}
+
 type FaceServiceStatus struct {
 	Available       bool       `json:"available"`
 	Provider        string     `json:"provider"`
@@ -58,9 +75,21 @@ type FaceServiceStatus struct {
 	TotalFaces      int64      `json:"total_faces"`
 	PolicyVersion   string     `json:"policy_version"`
 	HasConsent      bool       `json:"has_consent"`
+	NeedsReconsent  bool       `json:"needs_reconsent"`
 	ConsentAccepted *time.Time `json:"consent_accepted_at,omitempty"`
 	HasSavedProfile bool       `json:"has_saved_profile"`
 	ProfileUpdated  *time.Time `json:"profile_updated_at,omitempty"`
+
+	// Anti-Stalking Face-Lock & Quota Status
+	IsBanned        bool       `json:"is_banned"`
+	BanReason       string     `json:"ban_reason,omitempty"`
+	MismatchStrikes int        `json:"mismatch_strikes"`
+	MaxStrikes      int        `json:"max_strikes"`
+	ChangesLast7d   int        `json:"changes_last_7d"`
+	MaxChanges7d    int        `json:"max_changes_7d"`
+	ChangesLast30d  int        `json:"changes_last_30d"`
+	MaxChanges30d   int        `json:"max_changes_30d"`
+	NextChangeAt    *time.Time `json:"next_change_at,omitempty"`
 }
 
 type FaceSearchMatch struct {

@@ -22,6 +22,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 
 	"github.com/Choke7850/sc-gallery-oss/internal/domain"
@@ -122,7 +123,7 @@ func (h *FaceHandler) SearchBySelfie(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	res, err := h.faceSvc.SearchBySelfie(r.Context(), user.ID, header.Filename, data, saveProfile, threshold)
+	res, err := h.faceSvc.SearchBySelfie(r.Context(), user.ID, header.Filename, data, saveProfile, threshold, middleware.GetClientIP(r.Context()))
 	if err != nil {
 		httpserver.WriteError(w, r, err)
 		return
@@ -156,12 +157,29 @@ func (h *FaceHandler) DeleteProfile(w http.ResponseWriter, r *http.Request) {
 		httpserver.WriteError(w, r, domain.ErrUnauthorized)
 		return
 	}
-	if err := h.faceSvc.RevokeAndDeleteProfile(r.Context(), user.ID); err != nil {
+	if err := h.faceSvc.RevokeAndDeleteProfile(r.Context(), user.ID, middleware.GetClientIP(r.Context())); err != nil {
 		httpserver.WriteError(w, r, err)
 		return
 	}
 	httpserver.WriteJSON(w, r, http.StatusOK, map[string]any{
 		"deleted": true,
 		"message": "ลบข้อมูลใบหน้าและถอนความยินยอมเรียบร้อยแล้ว",
+	})
+}
+
+func (h *FaceHandler) AdminUnban(w http.ResponseWriter, r *http.Request) {
+	rawID := chi.URLParam(r, "userId")
+	targetID, err := uuid.Parse(rawID)
+	if err != nil {
+		httpserver.WriteError(w, r, domain.NewError(http.StatusBadRequest, "INVALID_USER_ID", "รหัสผู้ใช้งานไม่ถูกต้อง", nil))
+		return
+	}
+	if err := h.faceSvc.AdminUnban(r.Context(), targetID, middleware.GetClientIP(r.Context())); err != nil {
+		httpserver.WriteError(w, r, err)
+		return
+	}
+	httpserver.WriteJSON(w, r, http.StatusOK, map[string]any{
+		"unbanned": true,
+		"message":  "ปลดระงับสิทธิ์ AI ค้นหาใบหน้าและรีเซ็ตการเตือนเรียบร้อยแล้ว",
 	})
 }

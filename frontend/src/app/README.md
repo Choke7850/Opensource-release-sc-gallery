@@ -10,6 +10,7 @@
 | [`api/`](./api/README.md) | Next.js internal route handlers (such as frontend container liveness health check). |
 | [`events/`](./events/README.md) | Public Events directory (`/events`) showing active events, photo counts, and Coming Soon events with 1-click Event Drop Alert subscriptions. |
 | [`favorites/`](./favorites/README.md) | Authenticated member personal collection (`/favorites`) displaying saved favorites, liked photos, and personal activity history. |
+| [`guide/`](./guide/README.md) | Submodule `guide` |
 | [`license/`](./license/README.md) | Submodule `license` |
 | [`my-reports/`](./my-reports/README.md) | Authenticated member portal (`/my-reports`) for tracking submitted PDPA photo takedown requests and resolution status. |
 | [`p/`](./p/README.md) | Dynamic photo detail route namespace (`/p/[shortCode]`). |
@@ -23,7 +24,7 @@
 | [`layout.tsx`](./layout.tsx) | TypeScript/JS Module (252 lines). Exports: `metadata`, `viewport`, `RootLayout`. |
 | [`page.tsx`](./page.tsx) | TypeScript/JS Module (143 lines). Exports: `dynamic`, `HomePage`. |
 | [`robots.ts`](./robots.ts) | TypeScript/JS Module (80 lines). Exports: `robots`. |
-| [`sitemap.ts`](./sitemap.ts) | TypeScript/JS Module (47 lines). Exports: `sitemap`. |
+| [`sitemap.ts`](./sitemap.ts) | TypeScript/JS Module (53 lines). Exports: `sitemap`. |
 
 ---
 

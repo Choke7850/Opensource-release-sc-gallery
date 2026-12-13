@@ -6,7 +6,7 @@
 
 | File | Detailed Description & Key Symbols |
 | :--- | :--- |
-| [`page.tsx`](./page.tsx) | Next.js Client Component/Module (373 lines). Exports: `AdminUploadPage`. |
+| [`page.tsx`](./page.tsx) | Next.js Client Component/Module (318 lines). Exports: `AdminUploadPage`. |
 
 ---
 

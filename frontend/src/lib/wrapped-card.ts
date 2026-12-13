@@ -183,7 +183,7 @@ export async function renderWrappedStoryCanvas(stats: UserWrappedStats): Promise
 
   ctx.fillStyle = "#c4b5fd";
   ctx.font = `700 28px ${fontStack}`;
-  ctx.fillText(`NONWIT WRAPPED ${stats.year_be}`, 168, 108);
+  ctx.fillText(`YEAR-END WRAPPED ${stats.year_be}`, 168, 108);
   ctx.fillStyle = "rgba(255,255,255,0.7)";
   ctx.font = `500 22px ${fontStack}`;
   ctx.fillText("สรุปความทรงจำคลังภาพ สภานักเรียนโรงเรียนของคุณ (Your School)", 168, 142);

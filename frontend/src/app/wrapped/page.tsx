@@ -169,7 +169,7 @@ export default function SchoolWrappedPage() {
           1.0
         );
       });
-      const filename = `NONWIT-WRAPPED-${stats.year_be}.png`;
+      const filename = `SCHOOL-WRAPPED-${stats.year_be}.png`;
       const file = new File([blob], filename, { type: "image/png" });
 
       if (

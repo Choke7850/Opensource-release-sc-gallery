@@ -7,6 +7,18 @@ All notable versions, features, UX improvements, security updates, and fixes for
 
 ---
 
+## [v2.7.1] — 2026-12-14
+### Added & Improved
+- **Pre-Upload Photo Staging Preview & Review Studio (`/admin/upload`)**:
+  - Added `UploadStagingPreview` (`frontend/src/components/admin/upload-staging-preview.tsx`) so photographers and admins can visually inspect selected photos in a responsive thumbnail grid before confirming upload instead of sending immediately on selection.
+  - Supports full-size pre-upload lightbox inspection (`ArrowLeft`/`ArrowRight`, `Delete` to remove, `Esc` to close), 1-click single removal, multi-select bulk removal, 1-click Undo restoration, adding extra files via button or drag-and-drop with duplicate skipping, client-side size (`95 MB`) & format (`JPEG/PNG/HEIC`) pre-validation, quota feedback, pagination for large batches, and a sticky confirmation summary bar.
+### Fixed
+- **Back-to-Gallery Button Stuck on `/favorites` (and `/events`, `/wrapped`, `/p/[shortCode]`)**:
+  - Fixed a Next.js App Router unmount timing bug in `GalleryClient` where the cleanup effect persisted the newly navigated pathname (e.g., `/favorites`) into `sessionStorage` (`scphoto_gallery_last_url_v1`), causing `BackToGalleryLink` to link back to `/favorites` itself.
+  - Added strict `isValidGalleryURL` (`/` or `/?...`) validation across `gallery-client.tsx`, `gallery-session-cache.ts` (auto-clearing corrupted cached values), and `back-to-gallery-link.tsx`.
+
+---
+
 ## [v2.7.0] — 2026-12-13
 ### Added & Improved
 - **Local Multilingual Vision AI (`google/siglip-base-patch16-256-multilingual`) — Auto-Categorization & Hybrid Thai/English Search (`000021_create_photo_vision_ai.up.sql`)**:

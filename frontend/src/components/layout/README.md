@@ -8,7 +8,7 @@
 | :--- | :--- |
 | [`announcement-banner.tsx`](./announcement-banner.tsx) | Next.js Client Component/Module (189 lines). Exports: `AnnouncementBanner`. |
 | [`auto-error-reporter.tsx`](./auto-error-reporter.tsx) | Next.js Client Component/Module (210 lines). Exports: `AutoErrorReporter`. |
-| [`back-to-gallery-link.tsx`](./back-to-gallery-link.tsx) | Next.js Client Component/Module (45 lines). Exports: `BackToGalleryLink`. |
+| [`back-to-gallery-link.tsx`](./back-to-gallery-link.tsx) | Next.js Client Component/Module (46 lines). Exports: `BackToGalleryLink`. |
 | [`client-activity-tracker.tsx`](./client-activity-tracker.tsx) | Next.js Client Component/Module (49 lines). Exports: `ClientActivityTracker`. |
 | [`dither-backdrop.tsx`](./dither-backdrop.tsx) | Next.js Client Component/Module (73 lines). Exports: `DitherBackdrop`. |
 | [`in-app-browser-guard.tsx`](./in-app-browser-guard.tsx) | Next.js Client Component/Module (353 lines). Exports: `InAppBrowserGuard`. |

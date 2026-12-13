@@ -61,7 +61,7 @@ export function MultiSelectDock({
     if (selectedIds.length === 0 || downloading) return;
     setDownloading(true);
     try {
-      const fallbackFilename = `NONWIT-GALLERY-${selectedIds.length}photos-${randomZipSuffix()}.zip`;
+      const fallbackFilename = `SCHOOL-GALLERY-${selectedIds.length}photos-${randomZipSuffix()}.zip`;
       const result = await smartDownloadBulkZIP({
         photoIds: selectedIds,
         fallbackFilename,

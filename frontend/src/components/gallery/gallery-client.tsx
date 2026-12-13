@@ -344,6 +344,7 @@ export function GalleryClient({ initialData }: { initialData?: GalleryClientInit
   // Continuously persist memory + sessionStorage snapshot so switching pages/tabs resumes at exact spot
   useEffect(() => {
     if (loadingInitial || photos.length === 0 || typeof window === "undefined") return;
+    if (window.location.pathname !== "/") return;
     const url = window.location.pathname + window.location.search;
     saveGalleryMemorySnapshot({
       queryKey: currentQueryKey,
@@ -363,6 +364,7 @@ export function GalleryClient({ initialData }: { initialData?: GalleryClientInit
     let timer: number | null = null;
     const persistNow = () => {
       if (loadingInitial || photos.length === 0) return;
+      if (window.location.pathname !== "/") return;
       const url = window.location.pathname + window.location.search;
       updateGalleryScrollY(currentQueryKey, url, window.scrollY, photos.length);
     };

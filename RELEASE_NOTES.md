@@ -1,28 +1,26 @@
-# Release Notes — SC Gallery `v2.7.0` (Public Source-Available Release)
+# Release Notes — SC Gallery `v2.7.1` (Public Source-Available Release)
 
-**Release Date:** 2026-12-13  
-**Tag:** `v2.7.0`  
+**Release Date:** 2026-12-14  
+**Tag:** `v2.7.1`  
 **Author & Sole Copyright Holder:** Surayut Chanthabun (Choke / Choke7850) — ToolsCenter  
 **License:** PolyForm Noncommercial License 1.0.0 ([LICENSE](https://github.com/Choke7850/Opensource-release-sc-gallery/blob/main/LICENSE))
 
 ---
 
-## What's New in `v2.7.0`
+## What's New in `v2.7.1`
 
-### 1. Local Multilingual Semantic Vision AI (Auto-Tagging & Natural-Language Search)
-- **100% On-Premise Multilingual SigLIP (`google/siglip-base-patch16-256-multilingual`)**: Runs locally with GPU acceleration (and CPU fallback) alongside InsightFace, natively understanding **Thai & English** queries.
-- **Automatic Context Analysis & Categorization (`000021_create_photo_vision_ai.up.sql`)**: Automatically classifies newly uploaded photos and incrementally backfills unindexed gallery photos with a Primary Category, top Thai context tags + confidence scores, scene summary, dominant lighting tone, and 768-dim semantic embeddings.
-- **Hybrid AI + Keyword Search**: Searching natural phrases in the gallery search bar combines SQL keyword matching with ultra-fast in-memory semantic cosine similarity + tag boosting, plus a new **AI Context Category** filter inside the Filter Panel.
-- **Admin Vision AI Portal (`/admin/ai`) & `/admin/health` Status Card**: Admins can monitor indexing progress, filter photos by AI category/status, inspect context tags, manually edit/curate tags, and trigger single-photo or backlog rescans.
+### 1. Pre-Upload Photo Staging Preview & Editing (`/admin/upload`)
+- **Visual Review Before Upload (`UploadStagingPreview`)**: Selecting or dropping images in the Batch Uploader now stages them into an interactive preview grid instead of uploading immediately.
+- **Full-Size Pre-Upload Lightbox**: Click any staged thumbnail to inspect sharpness at full size with keyboard navigation (`ArrowLeft` / `ArrowRight`), `Delete` to remove directly from preview, and `Esc` to close.
+- **Flexible Editing & Safety**:
+  - 1-click remove per photo, multi-select bulk remove, clear all, and 1-click **Undo** to restore accidentally removed items.
+  - Drag-and-drop or click **"Add More"** anytime before confirming (with automatic duplicate skipping).
+  - Pre-upload validation flags oversized (`> 95 MB`) or unsupported files with a 1-click **"Remove Problematic Files"** button, plus graceful fallback cards for `.HEIC` files on browsers without native HEIC rendering.
+  - Automatic pagination for large batches (`> 36` photos), `beforeunload` protection, and a sticky confirmation bar summarizing photo count, total size, destination event/album, and photographer credit.
 
-### 2. Chunked Video Uploads for Issue Reports (Up to 300 MB & 7 Minutes)
-- Upgraded `/report` video attachments to **16 MB chunked uploads** (`init` / `chunks` / `complete`) supporting clips up to **300 MB** and **7 minutes (420 seconds)** smoothly through Cloudflare's 100 MB per-request cap, with live progress feedback and magic-byte verification.
-
-### 3. Separated Public vs. Admin Online Visitor Metrics
-- `TelemetryService` and `/admin/health` now track `active_public_visitors` and `active_admin_visitors` independently so staff activity in the Admin Portal never inflates public online counts or public congestion thresholds.
-
-### 4. Bug Fix
-- Fixed duplicate sidebar rendering on `/admin/reports` caused by a redundant `<AdminShell>` wrapper.
+### 2. Bug Fix — Back-to-Gallery Button on `/favorites`
+- Fixed an issue where clicking the back button on `/favorites` (as well as `/events`, `/wrapped`, and `/p/[shortCode]`) failed to return to the gallery because `GalleryClient`'s unmount cleanup saved the destination pathname into `sessionStorage` during Next.js App Router transitions.
+- Guarded gallery session persistence to `/` only, added strict `isValidGalleryURL` checks (`/` or `/?...`), and auto-cleared any previously corrupted `sessionStorage` entry.
 
 ---
 

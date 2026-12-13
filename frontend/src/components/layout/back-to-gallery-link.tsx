@@ -17,7 +17,7 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
-import { getLastGalleryURL } from "@/lib/gallery-session-cache";
+import { getLastGalleryURL, isValidGalleryURL } from "@/lib/gallery-session-cache";
 
 interface BackToGalleryLinkProps {
   className?: string;
@@ -33,7 +33,8 @@ export function BackToGalleryLink({
   const [href, setHref] = useState("/");
 
   useEffect(() => {
-    setHref(getLastGalleryURL());
+    const last = getLastGalleryURL();
+    setHref(isValidGalleryURL(last) ? last : "/");
   }, []);
 
   return (

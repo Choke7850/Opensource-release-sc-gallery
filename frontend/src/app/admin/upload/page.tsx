@@ -15,7 +15,7 @@
  * ==============================================================================
  */
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { UploadCloud, FolderPlus, Camera, ExternalLink, Search, FileArchive } from "lucide-react";
 import Link from "next/link";
 import { apiFetch } from "@/lib/api-client";
@@ -23,6 +23,7 @@ import { useAuth } from "@/hooks/use-auth";
 import { useUploadManager } from "@/hooks/use-upload-manager";
 import { useToast } from "@/components/ui/toast-provider";
 import { ZipResumableUploader } from "@/components/admin/zip-resumable-uploader";
+import { UploadStagingPreview } from "@/components/admin/upload-staging-preview";
 import { isAdminRole, type AlbumSummary, type EventSummary, type PhotographerBrief } from "@/types/api";
 
 const STANDARD_MAX_BATCH = 20;
@@ -48,8 +49,6 @@ export default function AdminUploadPage() {
   const [albumId, setAlbumId] = useState("");
   const [photographerId, setPhotographerId] = useState("");
   const [uploadTab, setUploadTab] = useState<"photos" | "zip">("photos");
-  const [dragging, setDragging] = useState(false);
-  const inputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     if (user) setPhotographerId(user.id);
@@ -97,48 +96,30 @@ export default function AdminUploadPage() {
   }, [photographers, photogFilter]);
 
   const selectedPhotographer = photographers.find((p) => p.id === photographerId);
+  const selectedEvent = events.find((ev) => ev.id === eventId);
+  const selectedAlbum = albums.find((al) => al.id === albumId);
 
-  const handleFiles = (fileList: FileList | null) => {
-    if (!fileList || fileList.length === 0) return;
-    if (!eventId || !albumId) {
+  const handleConfirmUpload = useCallback(
+    (files: File[]) => {
+      if (files.length === 0) return;
+      if (!eventId || !albumId) {
+        pushToast({
+          title: "กรุณาเลือกอีเวนต์และอัลบั้มก่อนอัปโหลด",
+          tone: "error",
+        });
+        return;
+      }
+      enqueueFiles(files, { eventId, albumId, photographerId });
       pushToast({
-        title: "กรุณาเลือกอีเวนต์และอัลบั้มก่อนอัปโหลด",
-        tone: "error",
+        title: `เพิ่ม ${files.length} ไฟล์เข้าคิวอัปโหลดแล้ว`,
+        description: selectedPhotographer
+          ? `เครดิตช่างภาพ: ${selectedPhotographer.display_name}${selectedPhotographer.instagram_handle ? ` (${selectedPhotographer.instagram_handle})` : ""}`
+          : "รองรับการอัปโหลดพร้อมกันหลายคน สามารถสลับไปหน้าอื่นได้",
+        tone: "success",
       });
-      return;
-    }
-    const arr = Array.from(fileList);
-    if (!isSuperAdmin) {
-      if (arr.length > STANDARD_MAX_BATCH) {
-        pushToast({
-          title: `อัปโหลดได้ไม่เกินครั้งละ ${STANDARD_MAX_BATCH} รูป`,
-          description: `คุณเลือกมา ${arr.length} รูป กรุณาเลือกไม่เกิน ${STANDARD_MAX_BATCH} รูปต่อครั้ง`,
-          tone: "error",
-        });
-        return;
-      }
-      if (activeQueueCount + arr.length > STANDARD_MAX_BATCH) {
-        const remaining = Math.max(0, STANDARD_MAX_BATCH - activeQueueCount);
-        pushToast({
-          title: `เกินเพดานคิวอัปโหลด ${STANDARD_MAX_BATCH} รูปต่อครั้ง`,
-          description:
-            remaining > 0
-              ? `กำลังอัปโหลดค้างอยู่ ${activeQueueCount} รูป เพิ่มได้อีกไม่เกิน ${remaining} รูปในตอนนี้`
-              : `กำลังอัปโหลดอยู่ครบ ${STANDARD_MAX_BATCH} รูปแล้ว กรุณารอให้ชุดปัจจุบันอัปโหลดเสร็จก่อน`,
-          tone: "error",
-        });
-        return;
-      }
-    }
-    enqueueFiles(arr, { eventId, albumId, photographerId });
-    pushToast({
-      title: `เพิ่ม ${arr.length} ไฟล์เข้าคิวอัปโหลดแล้ว`,
-      description: selectedPhotographer
-        ? `เครดิตช่างภาพ: ${selectedPhotographer.display_name}${selectedPhotographer.instagram_handle ? ` (${selectedPhotographer.instagram_handle})` : ""}`
-        : "รองรับการอัปโหลดพร้อมกันหลายคน สามารถสลับไปหน้าอื่นได้",
-      tone: "success",
-    });
-  };
+    },
+    [eventId, albumId, photographerId, enqueueFiles, pushToast, selectedPhotographer]
+  );
 
   return (
     <div className="mx-auto max-w-4xl space-y-6">
@@ -310,63 +291,27 @@ export default function AdminUploadPage() {
         </div>
       )}
 
-      {/* Drag & Drop + Mobile Photo Library Zone OR Super Admin Resumable ZIP Uploader */}
-      {isSuperAdmin && uploadTab === "zip" ? (
+      {/* Drag & Drop + Pre-Upload Preview Studio OR Super Admin Resumable ZIP Uploader */}
+      {isSuperAdmin && uploadTab === "zip" && (
         <ZipResumableUploader
           eventId={eventId}
           albumId={albumId}
           photographerId={photographerId}
         />
-      ) : (
-      <div
-        onDragOver={(e) => {
-          e.preventDefault();
-          setDragging(true);
-        }}
-        onDragLeave={() => setDragging(false)}
-        onDrop={(e) => {
-          e.preventDefault();
-          setDragging(false);
-          handleFiles(e.dataTransfer.files);
-        }}
-        onClick={() => inputRef.current?.click()}
-        className={`flex cursor-pointer flex-col items-center justify-center rounded-3xl border-2 border-dashed p-12 text-center transition-colors ${
-          dragging
-            ? "border-[var(--accent-purple)] bg-[var(--accent-purple-soft)]"
-            : "border-[var(--hairline)] bg-[var(--surface)] hover:border-[var(--accent-purple)]/60"
-        }`}
-      >
-        <input
-          ref={inputRef}
-          type="file"
-          multiple
-          accept="image/jpeg,image/png,image/heic,image/heif,.jpg,.jpeg,.png,.heic"
-          onChange={(e) => {
-            handleFiles(e.target.files);
-            e.target.value = "";
-          }}
-          className="hidden"
-        />
-        <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-[var(--accent-purple-soft)] text-[var(--accent-purple)]">
-          <UploadCloud className="h-7 w-7" />
-        </div>
-        <h2 className="mt-4 text-sm font-semibold text-[var(--text-primary)]">
-          ลากไฟล์รูปมาวางที่นี่ หรือคลิกเพื่อเลือกหลายรูปพร้อมกัน
-        </h2>
-        <p className="mt-1 text-xs text-[var(--text-secondary)]">
-          {isSuperAdmin
-            ? "สิทธิ์แอดมินระดับสูง: อัปโหลดได้ไม่จำกัดจำนวนต่อครั้ง (ไม่เกิน 95 MB ต่อไฟล์) ระบบจะตรวจสอบ Magic Bytes, ตัดภาพซ้ำ SHA-256 และล้าง GPS อัตโนมัติ"
-            : `อัปโหลดได้ไม่เกินครั้งละ ${STANDARD_MAX_BATCH} รูป (ไม่เกิน 95 MB ต่อไฟล์) ระบบจะตรวจสอบ Magic Bytes, ตัดภาพซ้ำ SHA-256 และล้าง GPS อัตโนมัติ`}
-        </p>
-        {!isSuperAdmin && (
-          <span className="tabular-nums mt-3 inline-flex items-center rounded-full bg-[var(--accent-purple-soft)] px-3 py-1 text-[11px] font-semibold text-[var(--accent-purple-text)]">
-            {activeQueueCount > 0
-              ? `กำลังส่งในคิว ${activeQueueCount}/${STANDARD_MAX_BATCH} รูป (เพิ่มได้อีก ${Math.max(0, STANDARD_MAX_BATCH - activeQueueCount)} รูป)`
-              : `จำกัดสูงสุด ${STANDARD_MAX_BATCH} รูปต่อครั้ง`}
-          </span>
-        )}
-      </div>
       )}
+      <div className={isSuperAdmin && uploadTab === "zip" ? "hidden" : ""}>
+        <UploadStagingPreview
+          eventId={eventId}
+          albumId={albumId}
+          eventTitle={selectedEvent?.title}
+          albumTitle={selectedAlbum?.title}
+          photographerLabel={selectedPhotographer?.display_name}
+          isSuperAdmin={isSuperAdmin}
+          activeQueueCount={activeQueueCount}
+          standardMaxBatch={STANDARD_MAX_BATCH}
+          onConfirmUpload={handleConfirmUpload}
+        />
+      </div>
     </div>
   );
 }

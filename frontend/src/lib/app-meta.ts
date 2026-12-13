@@ -23,8 +23,8 @@ export interface ReleaseNote {
 export const APP_META = {
   name: "SC Photo Gallery",
   thaiName: "ระบบคลังภาพกิจกรรม สภานักเรียนโรงเรียนของคุณ (Your School)",
-  version: "v2.7.0",
-  buildDate: "13 ธ.ค. 2569",
+  version: "v2.7.1",
+  buildDate: "14 ธ.ค. 2569",
   developer: "สภาฝ่าย IT",
   organization: "คณะกรรมการสภานักเรียน โรงเรียนของคุณ (Your School)",
   officialInstagramUrl: "https://www.instagram.com/your_organization_ig",
@@ -34,7 +34,7 @@ export const APP_META = {
   contactEmail: "contact@example.org",
   opensource: {
     repoUrl: "https://github.com/Choke7850/Opensource-release-sc-gallery",
-    releaseTag: "v2.7.0",
+    releaseTag: "v2.7.1",
     licenseName: "PolyForm Noncommercial License 1.0.0",
     licenseShort: "PolyForm Noncommercial 1.0.0",
     licenseUrl: "https://github.com/Choke7850/Opensource-release-sc-gallery/blob/main/LICENSE",
@@ -53,6 +53,15 @@ export const APP_META = {
     authorGithubHandle: "Choke7850",
   },
   releases: [
+    {
+      version: "v2.7.1",
+      date: "14 ธ.ค. 2569",
+      title: "แสดงภาพตัวอย่างและคัดออกก่อนกดยืนยันอัปโหลดใน Batch Uploader + แก้บัคปุ่มย้อนกลับหน้ารายการโปรด (/favorites)",
+      changes: [
+        "อัปเกรดหน้าอัปโหลดชุดภาพ (/admin/upload) ให้แสดงตารางภาพตัวอย่างพร้อมดูภาพขยายเต็มจอ ลบทีละรูป เลือกลบหลายรูป กู้คืนรายการที่เพิ่งลบ และตรวจขนาด/ประเภทไฟล์ก่อนกดยืนยันอัปโหลด",
+        "แก้ไขบัคปุ่มย้อนกลับ (BackToGalleryLink) บนหน้า /favorites (รวมถึง /events, /wrapped และ /p/...) กดกลับหน้าแกลเลอรี่ไม่ได้ เนื่องจากค่า URL ล่าสุดใน sessionStorage ถูกเขียนทับเป็นเส้นทางปลายทางระหว่างเปลี่ยนหน้า",
+      ],
+    },
     {
       version: "v2.7.0",
       date: "13 ธ.ค. 2569",

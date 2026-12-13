@@ -8,6 +8,7 @@
 | :--- | :--- |
 | [`admin-shell.tsx`](./admin-shell.tsx) | Next.js Client Component/Module (547 lines). Exports: `AdminShell`. |
 | [`telemetry-charts.tsx`](./telemetry-charts.tsx) | Next.js Client Component/Module (342 lines). Exports: `ChartSeriesDef`, `MultiSeriesAreaChart`, `HorizontalBreakdownList`. |
+| [`upload-staging-preview.tsx`](./upload-staging-preview.tsx) | Next.js Client Component/Module (1195 lines). Exports: `StagedPhotoIssue`, `StagedPhotoItem`, `UploadStagingPreviewProps`, `UploadStagingPreview`. |
 | [`zip-resumable-uploader.tsx`](./zip-resumable-uploader.tsx) | Next.js Client Component/Module (943 lines). Exports: `ZipResumableUploader`. |
 
 ---

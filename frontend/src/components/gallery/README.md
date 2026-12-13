@@ -8,7 +8,7 @@
 | :--- | :--- |
 | [`display-settings-sheet.tsx`](./display-settings-sheet.tsx) | Next.js Client Component/Module (210 lines). Exports: `GRID_SCALE_STEPS`, `GridScale`, `DisplaySettingsSheet`. |
 | [`end-of-gallery-picker.tsx`](./end-of-gallery-picker.tsx) | Next.js Client Component/Module (180 lines). Exports: `EndOfGalleryPicker`. |
-| [`gallery-client.tsx`](./gallery-client.tsx) | Next.js Client Component/Module (965 lines). Exports: `GalleryClientInitialData`, `GalleryClient`. |
+| [`gallery-client.tsx`](./gallery-client.tsx) | Next.js Client Component/Module (967 lines). Exports: `GalleryClientInitialData`, `GalleryClient`. |
 | [`multi-select-dock.tsx`](./multi-select-dock.tsx) | Next.js Client Component/Module (170 lines). Exports: `MultiSelectDock`. |
 | [`photo-card.tsx`](./photo-card.tsx) | Next.js Client Component/Module (240 lines). Exports: `PhotoCard`. |
 | [`trending-strip.tsx`](./trending-strip.tsx) | Next.js Client Component/Module (199 lines). Exports: `TrendingStrip`. |

@@ -39,6 +39,11 @@ const STORAGE_KEY = "scphoto_gallery_pos_v1";
 const LAST_URL_KEY = "scphoto_gallery_last_url_v1";
 const MAX_AGE_MS = 30 * 60 * 1000; // 30 minutes
 
+export function isValidGalleryURL(u: string | null | undefined): u is string {
+  if (!u) return false;
+  return u === "/" || u.startsWith("/?");
+}
+
 // Module-level memory cache survives all Next.js App Router client navigations instantaneously
 const memoryCache = new Map<string, GallerySessionSnapshot>();
 
@@ -93,7 +98,7 @@ function saveGalleryStorageMeta(meta: PersistedMeta): void {
       .sort((a, b) => b[1].savedAt - a[1].savedAt)
       .slice(0, 12);
     window.sessionStorage.setItem(STORAGE_KEY, JSON.stringify(Object.fromEntries(entries)));
-    if (meta.url) {
+    if (isValidGalleryURL(meta.url)) {
       window.sessionStorage.setItem(LAST_URL_KEY, meta.url);
     }
   } catch {
@@ -119,7 +124,8 @@ export function getLastGalleryURL(): string {
   if (typeof window === "undefined") return "/";
   try {
     const u = window.sessionStorage.getItem(LAST_URL_KEY);
-    if (u && u.startsWith("/")) return u;
+    if (isValidGalleryURL(u)) return u;
+    if (u) window.sessionStorage.removeItem(LAST_URL_KEY);
   } catch {
     // ignore
   }

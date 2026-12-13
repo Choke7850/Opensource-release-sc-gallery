@@ -11,9 +11,10 @@
 | [`client-activity-tracker.tsx`](./client-activity-tracker.tsx) | Next.js Client Component/Module (49 lines). Exports: `ClientActivityTracker`. |
 | [`dither-backdrop.tsx`](./dither-backdrop.tsx) | Next.js Client Component/Module (73 lines). Exports: `DitherBackdrop`. |
 | [`in-app-browser-guard.tsx`](./in-app-browser-guard.tsx) | Next.js Client Component/Module (353 lines). Exports: `InAppBrowserGuard`. |
-| [`pc-context-menu.tsx`](./pc-context-menu.tsx) | Next.js Client Component/Module (312 lines). Exports: `PcContextMenu`. |
-| [`public-header.tsx`](./public-header.tsx) | Next.js Client Component/Module (617 lines). Exports: `PublicHeader`. |
-| [`software-info.tsx`](./software-info.tsx) | Next.js Client Component/Module (398 lines). Exports: `SoftwareInfoSheet`, `PublicFooter`, `AdminSoftwareCard`. |
+| [`opensource-showcase.tsx`](./opensource-showcase.tsx) | Next.js Client Component/Module (386 lines). Exports: `GitHubIcon`, `OpenSourceLicenseContent`, `AdminOpenSourceBox`. |
+| [`pc-context-menu.tsx`](./pc-context-menu.tsx) | Next.js Client Component/Module (325 lines). Exports: `PcContextMenu`. |
+| [`public-header.tsx`](./public-header.tsx) | Next.js Client Component/Module (631 lines). Exports: `PublicHeader`. |
+| [`software-info.tsx`](./software-info.tsx) | Next.js Client Component/Module (474 lines). Exports: `SoftwareInfoSheet`, `PublicFooter`, `AdminSoftwareCard`. |
 | [`traffic-alert-banner.tsx`](./traffic-alert-banner.tsx) | Next.js Client Component/Module (110 lines). Exports: `TrafficAlertBanner`. |
 | [`viewport-edge-blur.tsx`](./viewport-edge-blur.tsx) | Next.js Client Component/Module (83 lines). Exports: `ViewportEdgeBlur`. |
 

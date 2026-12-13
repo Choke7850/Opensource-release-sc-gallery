@@ -7,6 +7,14 @@ All notable versions, features, UX improvements, security updates, and fixes for
 
 ---
 
+## [v2.3.5] — 2026-12-13
+### Fixed
+- **Duplicate Toast Notification Bug**: Fixed an issue where new announcement/upload toast notifications appeared twice simultaneously when both Desktop and Mobile `NotificationBell` components were mounted in the responsive DOM. Added module-level `GLOBAL_TOASTED_NOTIF_IDS` deduplication in `notification-bell.tsx` and 4-second content deduplication in `toast-provider.tsx`.
+### Added
+- **Dedicated Public `/license` & Admin `/admin/opensource` Pages**: Added full Open-Source & PolyForm Noncommercial License 1.0.0 pages, GitHub touchpoints in footer/profile/right-click menus, and an Admin Overview Open-Source card pointing directly to the repository's `LICENSE` file.
+
+---
+
 ## [v2.3.3] — 2026-12-13 (Public Source-Available Release)
 ### Added
 - **Comprehensive SEO & Structured Data**: Added rich multilingual metadata, OpenGraph/Twitter Card definitions, canonical URL configuration, and `JSON-LD` (`WebSite`, `Organization`, `SearchAction`) schema in `frontend/src/app/layout.tsx`.

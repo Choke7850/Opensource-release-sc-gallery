@@ -12,6 +12,7 @@
 | [`guide/`](./guide/README.md) | Built-in operational handbook and upload workflow guide for photographers and council admins. |
 | [`health/`](./health/README.md) | Super Admin Observability Command Center featuring 8-range interactive SVG charts (`1h` to `30d`), live AI Face Engine indexing card, endpoint metrics, real-time User/Admin Activity Tracker, 90-Day Log Explorer with mobile card views, automated backup manager, and traffic congestion controls. |
 | [`jobs/`](./jobs/README.md) | Super Admin background media worker job queue monitor with individual and bulk retry actions. |
+| [`opensource/`](./opensource/README.md) | Submodule `opensource` |
 | [`photos/`](./photos/README.md) | Admin photo catalog browser supporting search, visibility moderation, metadata edits, and soft/hard deletion. |
 | [`takedowns/`](./takedowns/README.md) | Admin moderation queue for reviewing, approving, or rejecting PDPA photo takedown requests. |
 | [`upload/`](./upload/README.md) | Photographer & Super Admin uploader supporting multi-file drag-and-drop image batches and unlimited resumable chunked `.ZIP` uploads (PC & mobile compatible). |
@@ -22,7 +23,7 @@
 | File | Detailed Description & Key Symbols |
 | :--- | :--- |
 | [`layout.tsx`](./layout.tsx) | TypeScript/JS Module (26 lines). Exports: `AdminLayout`. |
-| [`page.tsx`](./page.tsx) | Next.js Client Component/Module (314 lines). Exports: `AdminDashboardPage`. |
+| [`page.tsx`](./page.tsx) | Next.js Client Component/Module (317 lines). Exports: `AdminDashboardPage`. |
 
 ---
 

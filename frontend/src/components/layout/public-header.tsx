@@ -34,6 +34,7 @@ import {
   Bookmark,
   Award,
   ScanFace,
+  Code2,
 } from "lucide-react";
 import { openAiFaceModal, openUiSettingsModal } from "@/lib/ui-preferences";
 import { useAuth } from "@/hooks/use-auth";
@@ -458,6 +459,19 @@ export function PublicHeader({
                           <SlidersHorizontal className="h-4 w-4 text-[var(--text-secondary)]" />
                           <span>ตั้งค่าการแสดงผล & ปุ่มลอย</span>
                         </button>
+                        <Link
+                          href="/license"
+                          onClick={() => setUserMenuOpen(false)}
+                          className="flex items-center justify-between rounded-xl px-3 py-2 text-xs font-medium text-[var(--text-primary)] transition-colors hover:bg-[var(--surface-subtle)]"
+                        >
+                          <span className="flex items-center gap-2">
+                            <Code2 className="h-4 w-4 text-[var(--accent-purple)]" />
+                            <span>Open-Source & สัญญาอนุญาต</span>
+                          </span>
+                          <span className="rounded-full bg-[var(--surface-subtle)] px-1.5 py-0.5 text-[9px] font-semibold text-[var(--text-secondary)]">
+                            GitHub
+                          </span>
+                        </Link>
                         <button
                           type="button"
                           onClick={() => {

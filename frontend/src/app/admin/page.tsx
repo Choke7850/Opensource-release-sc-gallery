@@ -34,6 +34,7 @@ import { apiFetch } from "@/lib/api-client";
 import { formatBytes, cn } from "@/lib/utils";
 import { useAuth } from "@/hooks/use-auth";
 import { AdminSoftwareCard } from "@/components/layout/software-info";
+import { AdminOpenSourceBox } from "@/components/layout/opensource-showcase";
 import { isAdminRole, type AdminTelemetryOverview, type DashboardStats } from "@/types/api";
 
 export default function AdminDashboardPage() {
@@ -306,6 +307,8 @@ export default function AdminDashboardPage() {
           </div>
           {/* Software Version, Developer & Changelog */}
           <AdminSoftwareCard />
+          {/* Dedicated Open-Source & License Box */}
+          <AdminOpenSourceBox />
         </>
       )}
     </div>

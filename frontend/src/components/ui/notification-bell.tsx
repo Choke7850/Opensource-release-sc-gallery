@@ -45,6 +45,8 @@ interface NotificationBellProps {
 }
 
 const ANON_READ_STORAGE_KEY = "scphoto_anon_read_notifs_v1";
+// Shared across all mounted NotificationBell instances (Desktop + Mobile) so each notification only toasts ONCE
+const GLOBAL_TOASTED_NOTIF_IDS = new Set<string>();
 
 function loadAnonReadSet(): Set<string> {
   if (typeof window === "undefined") return new Set();
@@ -189,6 +191,8 @@ export function NotificationBell({
       fresh.forEach((it) => seenIdsRef.current.add(it.id));
 
       for (const n of fresh.slice(0, 2)) {
+        if (GLOBAL_TOASTED_NOTIF_IDS.has(n.id)) continue;
+        GLOBAL_TOASTED_NOTIF_IDS.add(n.id);
         const actionUrl = n.primary_action_url || "";
         const actionLabel = n.primary_action_label || "";
         pushToast({

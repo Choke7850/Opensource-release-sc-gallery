@@ -6,7 +6,7 @@
 
 | File | Detailed Description & Key Symbols |
 | :--- | :--- |
-| [`admin-shell.tsx`](./admin-shell.tsx) | Next.js Client Component/Module (541 lines). Exports: `AdminShell`. |
+| [`admin-shell.tsx`](./admin-shell.tsx) | Next.js Client Component/Module (543 lines). Exports: `AdminShell`. |
 | [`telemetry-charts.tsx`](./telemetry-charts.tsx) | Next.js Client Component/Module (342 lines). Exports: `ChartSeriesDef`, `MultiSeriesAreaChart`, `HorizontalBreakdownList`. |
 | [`zip-resumable-uploader.tsx`](./zip-resumable-uploader.tsx) | Next.js Client Component/Module (943 lines). Exports: `ZipResumableUploader`. |
 

@@ -7,7 +7,7 @@
 | File | Detailed Description & Key Symbols |
 | :--- | :--- |
 | [`api-client.ts`](./api-client.ts) | TypeScript/JS Module (99 lines). Exports: `ApiError`, `readCSRFCookie`, `ApiEnvelope`, `apiFetch`. |
-| [`app-meta.ts`](./app-meta.ts) | TypeScript/JS Module (316 lines). Exports: `ReleaseNote`, `APP_META`. |
+| [`app-meta.ts`](./app-meta.ts) | TypeScript/JS Module (355 lines). Exports: `ReleaseNote`, `APP_META`. |
 | [`blurhash-decoder.ts`](./blurhash-decoder.ts) | TypeScript/JS Module (49 lines). Exports: `decodeBlurHashToDataURL`. |
 | [`browser-detect.ts`](./browser-detect.ts) | TypeScript/JS Module (321 lines). Exports: `InAppBrowserId`, `DevicePlatform`, `InAppBrowserInfo`, `detectInAppBrowser`, `getCleanCurrentUrl`, `buildLineExternalUrl`, `buildAndroidChromeIntentUrl`, `buildIOSChromeUrl`, `buildIOSSafariUrl`, `BrowserMenuGuide` (+1 more). |
 | [`client-telemetry.ts`](./client-telemetry.ts) | TypeScript/JS Module (52 lines). Exports: `trackClientEvent`. |

@@ -22,6 +22,7 @@ import {
   Award,
   Bookmark,
   Calendar,
+  Code2,
   Copy,
   Download,
   ExternalLink,
@@ -305,6 +306,18 @@ export function PcContextMenu() {
       >
         <ShieldCheck className="h-3.5 w-3.5 text-emerald-400" />
         <span>นโยบายความเป็นส่วนตัว (PDPA)</span>
+      </button>
+
+      <button
+        type="button"
+        onClick={() => {
+          setMenu(null);
+          router.push("/license");
+        }}
+        className="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 font-medium text-[var(--text-primary)] hover:bg-[var(--surface-subtle)]"
+      >
+        <Code2 className="h-3.5 w-3.5 text-[var(--accent-purple)]" />
+        <span>Open-Source & ไลเซนส์ (GitHub)</span>
       </button>
     </div>
   );

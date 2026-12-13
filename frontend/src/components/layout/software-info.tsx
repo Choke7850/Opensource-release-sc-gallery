@@ -17,9 +17,10 @@
 
 import { useState } from "react";
 import Link from "next/link";
-import { Mail, Info, ExternalLink, History, ShieldCheck } from "lucide-react";
+import { Mail, Info, ExternalLink, History, ShieldCheck, Code2, Scale } from "lucide-react";
 import { APP_META } from "@/lib/app-meta";
 import { AdaptiveSheet } from "@/components/ui/adaptive-sheet";
+import { GitHubIcon } from "@/components/layout/opensource-showcase";
 
 function InstagramIcon({ className }: { className?: string }) {
   return (
@@ -126,6 +127,44 @@ export function SoftwareInfoSheet({
                 <span className="truncate">{APP_META.contactEmail}</span>
               </span>
             </a>
+          </div>
+        </div>
+
+        {/* Open-Source & License Showcase */}
+        <div className="space-y-2.5 rounded-2xl border border-[var(--accent-purple)]/30 bg-[var(--surface)] p-4">
+          <div className="flex items-center justify-between gap-2">
+            <h4 className="flex items-center gap-1.5 font-semibold text-[var(--text-primary)]">
+              <Code2 className="h-4 w-4 text-[var(--accent-purple)]" />
+              <span>Open-Source & สัญญาอนุญาต</span>
+            </h4>
+            <span className="rounded-full bg-[var(--accent-purple-soft)] px-2 py-0.5 text-[10px] font-semibold text-[var(--accent-purple-text)]">
+              {APP_META.opensource.releaseTag}
+            </span>
+          </div>
+          <p className="text-[11px] leading-relaxed text-[var(--text-secondary)]">
+            เปิดเผยซอร์สโค้ดชุดสาธารณะสำหรับโรงเรียนและองค์กรไม่แสวงหากำไรภายใต้{" "}
+            <strong className="text-[var(--text-primary)]">{APP_META.opensource.licenseShort}</strong>{" "}
+            (ห้ามใช้เชิงพาณิชย์โดยไม่ได้รับอนุญาต)
+          </p>
+          <div className="grid grid-cols-2 gap-2">
+            <a
+              href={APP_META.opensource.repoUrl}
+              target="_blank"
+              rel="noreferrer"
+              className="inline-flex h-9 items-center justify-center gap-1.5 rounded-xl bg-[var(--accent-purple)] px-3 text-[11px] font-semibold text-white hover:bg-[var(--accent-purple-hover)]"
+            >
+              <GitHubIcon className="h-3.5 w-3.5" />
+              <span>GitHub</span>
+              <ExternalLink className="h-3 w-3 opacity-80" />
+            </a>
+            <Link
+              href={isAdminView ? "/admin/opensource" : "/license"}
+              onClick={onClose}
+              className="inline-flex h-9 items-center justify-center gap-1.5 rounded-xl bg-[var(--surface-subtle)] px-3 text-[11px] font-medium text-[var(--text-primary)] hover:bg-[var(--surface-hover)]"
+            >
+              <Scale className="h-3.5 w-3.5 text-[var(--accent-purple)]" />
+              <span>รายละเอียดไลเซนส์</span>
+            </Link>
           </div>
         </div>
 
@@ -242,6 +281,24 @@ export function PublicFooter({ hiddenOnDesktop = false }: { hiddenOnDesktop?: bo
               <span className="truncate">{APP_META.contactEmail}</span>
             </a>
 
+            <Link
+              href="/license"
+              className="inline-flex h-9 items-center justify-center gap-1.5 rounded-full bg-[var(--surface-subtle)] px-3 text-[11px] font-medium text-[var(--text-primary)]"
+            >
+              <Scale className="h-3.5 w-3.5 shrink-0 text-[var(--accent-purple)]" />
+              <span className="truncate">Open-Source & ไลเซนส์</span>
+            </Link>
+
+            <a
+              href={APP_META.opensource.repoUrl}
+              target="_blank"
+              rel="noreferrer"
+              className="inline-flex h-9 items-center justify-center gap-1.5 rounded-full bg-[var(--surface-subtle)] px-3 text-[11px] font-medium text-[var(--text-primary)]"
+            >
+              <GitHubIcon className="h-3.5 w-3.5 shrink-0" />
+              <span className="truncate">GitHub</span>
+            </a>
+
             <button
               type="button"
               onClick={() => setOpen(true)}
@@ -303,6 +360,25 @@ export function PublicFooter({ hiddenOnDesktop = false }: { hiddenOnDesktop?: bo
                   <ShieldCheck className="h-3.5 w-3.5 text-[var(--accent-purple)]" />
                   <span>นโยบายความเป็นส่วนตัว</span>
                 </Link>
+
+                <Link
+                  href="/license"
+                  className="inline-flex h-8 items-center gap-1.5 rounded-full bg-[var(--surface-subtle)] px-3 text-[11px] font-medium text-[var(--text-primary)] transition-colors hover:bg-[var(--surface-hover)]"
+                >
+                  <Code2 className="h-3.5 w-3.5 text-[var(--accent-purple)]" />
+                  <span>Open-Source</span>
+                </Link>
+
+                <a
+                  href={APP_META.opensource.repoUrl}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex h-8 w-8 items-center justify-center rounded-full bg-[var(--surface-subtle)] text-[var(--text-primary)] transition-colors hover:bg-[var(--surface-hover)]"
+                  title="เปิดซอร์สโค้ดบน GitHub"
+                  aria-label="เปิดซอร์สโค้ดบน GitHub"
+                >
+                  <GitHubIcon className="h-3.5 w-3.5" />
+                </a>
 
                 <button
                   type="button"

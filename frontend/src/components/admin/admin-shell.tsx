@@ -31,6 +31,7 @@ import {
   Cpu,
   FileClock,
   BookOpen,
+  Code2,
   LogIn,
   LogOut,
   ExternalLink,
@@ -76,6 +77,7 @@ const NAV_ITEMS: {
   { href: "/admin/jobs", label: "คิว Worker", shortLabel: "Worker", icon: Cpu, minRole: "super_admin" },
   { href: "/admin/audit", label: "Audit Logs", shortLabel: "Audit", icon: FileClock, minRole: "super_admin" },
   { href: "/admin/guide", label: "คู่มือและสิทธิ์", shortLabel: "คู่มือ", icon: BookOpen, minRole: "photographer" },
+  { href: "/admin/opensource", label: "Open-Source & ไลเซนส์", shortLabel: "Open-Source", icon: Code2, minRole: "photographer" },
 ];
 
 export function AdminShell({ children }: { children: React.ReactNode }) {

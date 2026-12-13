@@ -404,19 +404,38 @@ function SwipeableToastCard({ item, onDismiss }: SwipeableToastCardProps) {
 
 export function ToastProvider({ children }: { children: React.ReactNode }) {
   const [items, setItems] = useState<ToastItem[]>([]);
+  const recentPushRef = useRef<Map<string, number>>(new Map());
 
   const dismissToast = useCallback((id: string) => {
     setItems((prev) => prev.filter((x) => x.id !== id));
   }, []);
 
   const pushToast = useCallback((t: ToastInput) => {
-    const id = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+    const now = Date.now();
+    const dedupeKey = `${t.tone ?? "info"}|${t.title}|${t.description ?? ""}`;
+    const lastTs = recentPushRef.current.get(dedupeKey) ?? 0;
+    if (now - lastTs < 4000) {
+      return;
+    }
+    recentPushRef.current.set(dedupeKey, now);
+    if (recentPushRef.current.size > 40) {
+      for (const [k, ts] of recentPushRef.current.entries()) {
+        if (now - ts > 10000) recentPushRef.current.delete(k);
+      }
+    }
+
+    const id = `${now}-${Math.random().toString(36).slice(2, 7)}`;
     const nextItem: ToastItem = {
       ...t,
       id,
-      createdAt: Date.now(),
+      createdAt: now,
     };
-    setItems((prev) => [...prev.slice(-4), nextItem]);
+    setItems((prev) => {
+      if (prev.some((x) => x.title === t.title && x.description === t.description)) {
+        return prev;
+      }
+      return [...prev.slice(-4), nextItem];
+    });
   }, []);
 
   return (

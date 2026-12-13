@@ -10,9 +10,10 @@
 | [`errors.go`](./errors.go) | Go source (60 lines). Key exported types/functions: `AppError`, `Error`, `NewError`, `AsAppError`. |
 | [`face.go`](./face.go) | Go source (112 lines). Key exported types/functions: `PhotoFaceRecord`, `UserFaceConsent`, `UserFaceSecurity`, `FaceServiceStatus`, `FaceSearchMatch`, `FaceSearchResponse`. |
 | [`issue_report.go`](./issue_report.go) | Go source (100 lines). Key exported types/functions: `IssueReportAttachment`, `IssueReport`, `IssueReportSummaryStats`, `IssueReportAdminList`. |
-| [`models.go`](./models.go) | Go source (427 lines). Key exported types/functions: `Rank`, `Valid`, `User`, `SchoolStudent`, `Session`, `EventSummary`, `AlbumSummary`, `EventDetail`, `RefBrief`, `PhotographerBrief` (+16 more). |
+| [`models.go`](./models.go) | Go source (429 lines). Key exported types/functions: `Rank`, `Valid`, `User`, `SchoolStudent`, `Session`, `EventSummary`, `AlbumSummary`, `EventDetail`, `RefBrief`, `PhotographerBrief` (+16 more). |
 | [`pagination.go`](./pagination.go) | Go source (59 lines). Key exported types/functions: `Cursor`, `EncodeCursor`, `DecodeCursor`. |
-| [`telemetry.go`](./telemetry.go) | Go source (215 lines). Key exported types/functions: `CongestionSettings`, `DefaultCongestionSettings`, `PublicTrafficStatus`, `WorkerTelemetry`, `SystemLiveMetrics`, `TrafficBucket`, `TrafficSummaryTotals`, `HealthSamplePoint`, `TopDownloadedPhoto`, `AdminTelemetryOverview`. |
+| [`telemetry.go`](./telemetry.go) | Go source (217 lines). Key exported types/functions: `CongestionSettings`, `DefaultCongestionSettings`, `PublicTrafficStatus`, `WorkerTelemetry`, `SystemLiveMetrics`, `TrafficBucket`, `TrafficSummaryTotals`, `HealthSamplePoint`, `TopDownloadedPhoto`, `AdminTelemetryOverview`. |
+| [`vision.go`](./vision.go) | Go source (94 lines). Key exported types/functions: `VisionTag`, `VisionCategoryCount`, `PhotoVisionRecord`, `PublicVisionStatus`, `AdminVisionOverview`, `AdminVisionPhotoItem`, `AdminVisionPhotoList`. |
 | [`zip_upload.go`](./zip_upload.go) | Go source (58 lines). Key exported types/functions: `ZIPUploadSession`. |
 
 ---

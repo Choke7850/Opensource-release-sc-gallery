@@ -43,6 +43,7 @@ type GalleryDownloadService struct {
 	photos  *repository.PhotoRepo
 	fs      *storage.TieredFS
 	tele    *TelemetryService
+	vision  *VisionService
 	zipSem  chan struct{}
 }
 
@@ -54,6 +55,10 @@ func NewGalleryDownloadService(cfg *config.Config, photos *repository.PhotoRepo,
 		tele:   tele,
 		zipSem: make(chan struct{}, cfg.BulkZIPMaxConcurrent),
 	}
+}
+
+func (s *GalleryDownloadService) SetVisionService(v *VisionService) {
+	s.vision = v
 }
 
 func (s *GalleryDownloadService) ToPhotoCard(rec domain.PhotoRecord, includeAdminFields bool) domain.PhotoCard {
@@ -108,6 +113,9 @@ func (s *GalleryDownloadService) ToPhotoCard(rec domain.PhotoRecord, includeAdmi
 }
 
 func (s *GalleryDownloadService) ListPhotos(ctx context.Context, f domain.PhotoFilter) ([]domain.PhotoCard, string, bool, error) {
+	if f.Query != "" && !f.IncludeHidden && s.vision != nil {
+		f.SemanticPhotoIDs = s.vision.SemanticSearchPhotoIDs(ctx, f.Query, 150)
+	}
 	records, hasMore, err := s.photos.ListByFilter(ctx, f)
 	if err != nil {
 		return nil, "", false, err

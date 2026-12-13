@@ -33,7 +33,6 @@ import {
   X,
   Zap,
 } from "lucide-react";
-import { AdminShell } from "@/components/admin/admin-shell";
 import { apiFetch, ApiError } from "@/lib/api-client";
 import { useToast } from "@/components/ui/toast-provider";
 import type {
@@ -579,17 +578,15 @@ function AdminReportsContent() {
 
 export default function AdminReportsPage() {
   return (
-    <AdminShell>
-      <Suspense
-        fallback={
-          <div className="mx-auto max-w-6xl space-y-4">
-            <div className="skeleton-shimmer h-16 rounded-2xl" />
-            <div className="skeleton-shimmer h-40 rounded-3xl" />
-          </div>
-        }
-      >
-        <AdminReportsContent />
-      </Suspense>
-    </AdminShell>
+    <Suspense
+      fallback={
+        <div className="mx-auto max-w-6xl space-y-4">
+          <div className="skeleton-shimmer h-16 rounded-2xl" />
+          <div className="skeleton-shimmer h-40 rounded-3xl" />
+        </div>
+      }
+    >
+      <AdminReportsContent />
+    </Suspense>
   );
 }

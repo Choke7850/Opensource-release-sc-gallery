@@ -290,6 +290,7 @@ export interface GalleryFilterState {
   timeTo: string;
   orientation: OrientationFilter;
   q: string;
+  aiCategory?: string;
   sort: SortOrder;
   uploadedBy: string;
   uploadedFrom: string;
@@ -420,6 +421,8 @@ export interface SystemLiveMetrics {
   db_pool_total: number;
   db_pool_max: number;
   active_visitors: number;
+  active_public_visitors?: number;
+  active_admin_visitors?: number;
   requests_per_min: number;
   downloads_per_min: number;
   in_flight_requests: number;
@@ -726,4 +729,58 @@ export interface IssueReportSummaryStats {
 export interface IssueReportAdminList {
   stats: IssueReportSummaryStats;
   reports: IssueReport[];
+}
+
+export interface VisionTag {
+  tag: string;
+  category: string;
+  score: number;
+}
+
+export interface VisionCategoryCount {
+  category: string;
+  count: number;
+}
+
+export interface PublicVisionStatus {
+  ready: boolean;
+  indexed_photos: number;
+  categories: VisionCategoryCount[];
+}
+
+export interface AdminVisionOverview {
+  available: boolean;
+  ready: boolean;
+  model: string;
+  device: string;
+  taxonomy_size: number;
+  indexed_photos: number;
+  total_ready_photos: number;
+  remaining_photos: number;
+  failed_photos: number;
+  error_message?: string;
+  categories: VisionCategoryCount[];
+}
+
+export interface AdminVisionPhotoItem {
+  photo_id: string;
+  short_code: string;
+  thumb_url: string;
+  preview_url: string;
+  event_title: string;
+  album_title: string;
+  primary_category: string;
+  tags: VisionTag[];
+  scene_summary: string;
+  dominant_tone: string;
+  status: string;
+  error_message?: string;
+  indexed_at: string;
+}
+
+export interface AdminVisionPhotoList {
+  items: AdminVisionPhotoItem[];
+  total: number;
+  limit: number;
+  offset: number;
 }

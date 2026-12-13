@@ -7,7 +7,7 @@
 | File | Detailed Description & Key Symbols |
 | :--- | :--- |
 | [`api.Dockerfile`](./api.Dockerfile) | Docker build definition (50 lines). Base images: `golang:1.23-alpine` (stage `builder`), `alpine:3.21`. |
-| [`face.Dockerfile`](./face.Dockerfile) | Docker build definition (47 lines). Base images: `python:3.12-slim`. |
+| [`face.Dockerfile`](./face.Dockerfile) | Docker build definition (48 lines). Base images: `python:3.12-slim`. |
 | [`nginx.Dockerfile`](./nginx.Dockerfile) | Docker build definition (36 lines). Base images: `nginx:alpine`. |
 | [`web.Dockerfile`](./web.Dockerfile) | Docker build definition (50 lines). Base images: `node:22-alpine` (stage `deps`), `node:22-alpine` (stage `builder`), `node:22-alpine` (stage `runner`). |
 | [`worker.Dockerfile`](./worker.Dockerfile) | Docker build definition (55 lines). Base images: `golang:1.23-alpine` (stage `builder`), `alpine:3.21`. |

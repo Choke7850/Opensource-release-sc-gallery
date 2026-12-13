@@ -117,6 +117,8 @@ type SystemLiveMetrics struct {
 	DBPoolTotal          int32           `json:"db_pool_total"`
 	DBPoolMax            int32           `json:"db_pool_max"`
 	ActiveVisitors       int             `json:"active_visitors"`
+	ActivePublicVisitors int             `json:"active_public_visitors"`
+	ActiveAdminVisitors  int             `json:"active_admin_visitors"`
 	RequestsPerMin       int64           `json:"requests_per_min"`
 	DownloadsPerMin      int64           `json:"downloads_per_min"`
 	InFlightRequests     int64           `json:"in_flight_requests"`

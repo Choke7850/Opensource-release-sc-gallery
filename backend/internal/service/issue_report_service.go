@@ -29,6 +29,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/Choke7850/sc-gallery-oss/internal/config"
@@ -38,18 +40,37 @@ import (
 )
 
 const (
-	MaxReportImages     = 5
-	MaxReportVideos     = 1
-	MaxReportImageBytes = 10 << 20 // 10 MB per image
-	MaxReportVideoBytes = 50 << 20 // 50 MB per video
+	MaxReportImages           = 5
+	MaxReportVideos           = 1
+	MaxReportImageBytes       = 10 << 20  // 10 MB per image
+	MaxReportVideoBytes       = 300 << 20 // 300 MB per video (via chunked upload)
+	MaxReportVideoDurationSec = 420       // 7 minutes max
+	ReportVideoChunkSize      = 16 << 20  // 16 MB per chunk (safely under Cloudflare 100 MB cap)
 )
 
+type videoUploadSession struct {
+	ID            uuid.UUID
+	UserID        uuid.UUID
+	Filename      string
+	MimeType      string
+	Ext           string
+	TotalSize     int64
+	DurationSec   float64
+	TotalChunks   int
+	UploadedSet   map[int]bool
+	Ready         bool
+	AssembledPath string
+	CreatedAt     time.Time
+}
+
 type IssueReportService struct {
-	cfg    *config.Config
-	repo   *repository.IssueReportRepo
-	audits *repository.AuditRepo
-	notifs *NotificationService
-	log    *slog.Logger
+	cfg           *config.Config
+	repo          *repository.IssueReportRepo
+	audits        *repository.AuditRepo
+	notifs        *NotificationService
+	log           *slog.Logger
+	videoMu       sync.Mutex
+	videoSessions map[uuid.UUID]*videoUploadSession
 }
 
 func NewIssueReportService(
@@ -60,11 +81,12 @@ func NewIssueReportService(
 	log *slog.Logger,
 ) *IssueReportService {
 	return &IssueReportService{
-		cfg:    cfg,
-		repo:   repo,
-		audits: audits,
-		notifs: notifs,
-		log:    log,
+		cfg:           cfg,
+		repo:          repo,
+		audits:        audits,
+		notifs:        notifs,
+		log:           log,
+		videoSessions: make(map[uuid.UUID]*videoUploadSession),
 	}
 }
 
@@ -76,6 +98,7 @@ type SubmitManualReportInput struct {
 	AttachmentNote string
 	PageURL        string
 	GuestName      string
+	VideoSessionID string
 	ImageFiles     []*multipart.FileHeader
 	VideoFile      *multipart.FileHeader
 }
@@ -146,7 +169,8 @@ func (s *IssueReportService) SubmitManual(
 	in SubmitManualReportInput,
 	ip, ua, reqID string,
 ) (*domain.IssueReport, error) {
-	hasMedia := len(in.ImageFiles) > 0 || in.VideoFile != nil
+	videoSessIDStr := strings.TrimSpace(in.VideoSessionID)
+	hasMedia := len(in.ImageFiles) > 0 || in.VideoFile != nil || videoSessIDStr != ""
 	if hasMedia && actor == nil {
 		return nil, domain.NewError(
 			http.StatusUnauthorized,
@@ -154,6 +178,9 @@ func (s *IssueReportService) SubmitManual(
 			"กรุณาเข้าสู่ระบบก่อนแนบรูปภาพหรือวิดีโอ (สำหรับรายงานข้อความทั่วไปสามารถส่งได้โดยไม่ต้องเข้าสู่ระบบ)",
 			nil,
 		)
+	}
+	if in.VideoFile != nil && videoSessIDStr != "" {
+		return nil, domain.NewError(http.StatusBadRequest, "TOO_MANY_VIDEOS", "แนบวิดีโอได้สูงสุด 1 คลิปต่อการรายงาน 1 ครั้ง", nil)
 	}
 	if len(in.ImageFiles) > MaxReportImages {
 		return nil, domain.NewError(
@@ -246,13 +273,21 @@ func (s *IssueReportService) SubmitManual(
 			atts = append(atts, att)
 		}
 
-		// Save up to 1 video
+		// Save up to 1 video (either direct small upload or chunked assembled session up to 300 MB / 7 min)
 		if in.VideoFile != nil {
 			if in.VideoFile.Size <= 0 || in.VideoFile.Size > MaxReportVideoBytes {
 				cleanupSaved()
-				return nil, domain.NewError(http.StatusBadRequest, "VIDEO_SIZE_INVALID", "ไฟล์วิดีโอต้องมีขนาดไม่เกิน 50 MB", nil)
+				return nil, domain.NewError(http.StatusBadRequest, "VIDEO_SIZE_INVALID", "ไฟล์วิดีโอต้องมีขนาดไม่เกิน 300 MB", nil)
 			}
 			att, absPath, err := s.saveAttachmentFile(reportID, reportDir, in.VideoFile, "video", MaxReportVideoBytes)
+			if err != nil {
+				cleanupSaved()
+				return nil, err
+			}
+			savedFiles = append(savedFiles, absPath)
+			atts = append(atts, att)
+		} else if videoSessIDStr != "" {
+			att, absPath, err := s.consumeReadyVideoSession(actor, videoSessIDStr, reportID, reportDir)
 			if err != nil {
 				cleanupSaved()
 				return nil, err
@@ -544,4 +579,280 @@ func truncateReportStr(s string, maxRunes int) string {
 		return s
 	}
 	return string(r[:maxRunes])
+}
+
+// --- Chunked Video Upload for Issue Reports (max 300 MB, max 7 minutes, 16 MB chunks) ---
+
+type VideoUploadInitResponse struct {
+	SessionID   string `json:"session_id"`
+	ChunkSize   int64  `json:"chunk_size"`
+	TotalChunks int    `json:"total_chunks"`
+}
+
+type VideoUploadCompleteResponse struct {
+	VideoSessionID string `json:"video_session_id"`
+	Filename       string `json:"filename"`
+	MimeType       string `json:"mime_type"`
+	SizeBytes      int64  `json:"size_bytes"`
+}
+
+func (s *IssueReportService) videoChunkBaseDir() string {
+	return filepath.Join(s.storageBaseDir(), "_video_chunks")
+}
+
+func (s *IssueReportService) purgeExpiredVideoSessionsLocked() {
+	cutoff := time.Now().UTC().Add(-2 * time.Hour)
+	for id, sess := range s.videoSessions {
+		if sess.CreatedAt.Before(cutoff) {
+			_ = os.RemoveAll(filepath.Join(s.videoChunkBaseDir(), id.String()))
+			delete(s.videoSessions, id)
+		}
+	}
+}
+
+func (s *IssueReportService) InitVideoUpload(actor *domain.User, filename, mimeType string, totalSize int64, durationSec float64) (*VideoUploadInitResponse, error) {
+	if actor == nil {
+		return nil, domain.NewError(http.StatusUnauthorized, "LOGIN_REQUIRED_FOR_MEDIA", "กรุณาเข้าสู่ระบบก่อนอัปโหลดวิดีโอ", nil)
+	}
+	if totalSize <= 0 || totalSize > MaxReportVideoBytes {
+		return nil, domain.NewError(http.StatusBadRequest, "VIDEO_SIZE_INVALID", "ไฟล์วิดีโอต้องมีขนาดไม่เกิน 300 MB", nil)
+	}
+	if durationSec < 0 || durationSec > MaxReportVideoDurationSec {
+		return nil, domain.NewError(http.StatusBadRequest, "VIDEO_DURATION_EXCEEDED", "คลิปวิดีโอยาวเกิน 7 นาที กรุณาตัดคลิปให้ไม่เกิน 7 นาที", nil)
+	}
+	cleanMime := strings.ToLower(strings.TrimSpace(mimeType))
+	if cleanMime != "video/mp4" && cleanMime != "video/webm" && cleanMime != "video/quicktime" {
+		return nil, domain.NewError(http.StatusBadRequest, "UNSUPPORTED_VIDEO", "รองรับเฉพาะไฟล์วิดีโอ MP4, WebM หรือ MOV เท่านั้น", nil)
+	}
+
+	totalChunks := int((totalSize + ReportVideoChunkSize - 1) / ReportVideoChunkSize)
+	if totalChunks < 1 || totalChunks > 24 {
+		return nil, domain.NewError(http.StatusBadRequest, "INVALID_CHUNK_COUNT", "จำนวนชิ้นส่วนไฟล์วิดีโอไม่ถูกต้อง", nil)
+	}
+
+	sessID := uuid.New()
+	sessDir := filepath.Join(s.videoChunkBaseDir(), sessID.String())
+	if err := os.MkdirAll(sessDir, 0o750); err != nil {
+		return nil, fmt.Errorf("create video chunk dir: %w", err)
+	}
+
+	cleanName := filepath.Base(strings.TrimSpace(filename))
+	if cleanName == "" || cleanName == "." || cleanName == "/" {
+		cleanName = sessID.String() + ".mp4"
+	}
+	cleanName = truncateReportStr(cleanName, 120)
+
+	s.videoMu.Lock()
+	s.purgeExpiredVideoSessionsLocked()
+	s.videoSessions[sessID] = &videoUploadSession{
+		ID:          sessID,
+		UserID:      actor.ID,
+		Filename:    cleanName,
+		MimeType:    cleanMime,
+		TotalSize:   totalSize,
+		DurationSec: durationSec,
+		TotalChunks: totalChunks,
+		UploadedSet: make(map[int]bool, totalChunks),
+		CreatedAt:   time.Now().UTC(),
+	}
+	s.videoMu.Unlock()
+
+	return &VideoUploadInitResponse{
+		SessionID:   sessID.String(),
+		ChunkSize:   ReportVideoChunkSize,
+		TotalChunks: totalChunks,
+	}, nil
+}
+
+func (s *IssueReportService) UploadVideoChunk(actor *domain.User, sessionID uuid.UUID, index int, body io.Reader) error {
+	if actor == nil {
+		return domain.ErrUnauthorized
+	}
+
+	s.videoMu.Lock()
+	sess, ok := s.videoSessions[sessionID]
+	if !ok {
+		s.videoMu.Unlock()
+		return domain.NewError(http.StatusNotFound, "VIDEO_SESSION_NOT_FOUND", "ไม่พบเซสชันอัปโหลดวิดีโอหรือหมดอายุแล้ว กรุณาลองใหม่", nil)
+	}
+	if sess.UserID != actor.ID {
+		s.videoMu.Unlock()
+		return domain.ErrForbidden
+	}
+	if sess.Ready {
+		s.videoMu.Unlock()
+		return domain.NewError(http.StatusConflict, "VIDEO_SESSION_ALREADY_COMPLETED", "วิดีโอนี้รวมไฟล์เสร็จสิ้นแล้ว", nil)
+	}
+	if index < 0 || index >= sess.TotalChunks {
+		s.videoMu.Unlock()
+		return domain.NewError(http.StatusBadRequest, "INVALID_CHUNK_INDEX", "ลำดับชิ้นส่วนวิดีโอไม่ถูกต้อง", nil)
+	}
+	s.videoMu.Unlock()
+
+	chunkPath := filepath.Join(s.videoChunkBaseDir(), sessionID.String(), fmt.Sprintf("part_%04d", index))
+	tmpPath := chunkPath + ".tmp"
+	f, err := os.OpenFile(tmpPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o640)
+	if err != nil {
+		return fmt.Errorf("create video chunk file: %w", err)
+	}
+	written, err := io.Copy(f, io.LimitReader(body, ReportVideoChunkSize+1024))
+	_ = f.Close()
+	if err != nil {
+		_ = os.Remove(tmpPath)
+		return fmt.Errorf("write video chunk: %w", err)
+	}
+	if written <= 0 || written > ReportVideoChunkSize {
+		_ = os.Remove(tmpPath)
+		return domain.NewError(http.StatusBadRequest, "CHUNK_SIZE_INVALID", "ขนาดชิ้นส่วนวิดีโอไม่ถูกต้อง (สูงสุด 16 MB/ชิ้น)", nil)
+	}
+	if err := os.Rename(tmpPath, chunkPath); err != nil {
+		_ = os.Remove(tmpPath)
+		return fmt.Errorf("commit video chunk: %w", err)
+	}
+
+	s.videoMu.Lock()
+	if cur, exists := s.videoSessions[sessionID]; exists {
+		cur.UploadedSet[index] = true
+	}
+	s.videoMu.Unlock()
+	return nil
+}
+
+func (s *IssueReportService) CompleteVideoUpload(actor *domain.User, sessionID uuid.UUID) (*VideoUploadCompleteResponse, error) {
+	if actor == nil {
+		return nil, domain.ErrUnauthorized
+	}
+
+	s.videoMu.Lock()
+	sess, ok := s.videoSessions[sessionID]
+	if !ok {
+		s.videoMu.Unlock()
+		return nil, domain.NewError(http.StatusNotFound, "VIDEO_SESSION_NOT_FOUND", "ไม่พบเซสชันอัปโหลดวิดีโอ", nil)
+	}
+	if sess.UserID != actor.ID {
+		s.videoMu.Unlock()
+		return nil, domain.ErrForbidden
+	}
+	totalChunks := sess.TotalChunks
+	filename := sess.Filename
+	if len(sess.UploadedSet) < totalChunks {
+		s.videoMu.Unlock()
+		return nil, domain.NewError(http.StatusBadRequest, "MISSING_VIDEO_CHUNKS", "ยังอัปโหลดชิ้นส่วนวิดีโอไม่ครบ กรุณาลองใหม่อีกครั้ง", nil)
+	}
+	s.videoMu.Unlock()
+
+	sessDir := filepath.Join(s.videoChunkBaseDir(), sessionID.String())
+	assembledPath := filepath.Join(sessDir, "assembled.bin")
+	out, err := os.OpenFile(assembledPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o640)
+	if err != nil {
+		return nil, fmt.Errorf("create assembled video: %w", err)
+	}
+
+	var totalWritten int64
+	var headBuf []byte
+	for i := 0; i < totalChunks; i++ {
+		partPath := filepath.Join(sessDir, fmt.Sprintf("part_%04d", i))
+		pf, err := os.Open(partPath)
+		if err != nil {
+			_ = out.Close()
+			_ = os.Remove(assembledPath)
+			return nil, domain.NewError(http.StatusBadRequest, "MISSING_VIDEO_CHUNKS", "ชิ้นส่วนวิดีโอสูญหาย กรุณาอัปโหลดใหม่", nil)
+		}
+		if i == 0 {
+			head := make([]byte, 512)
+			n, _ := io.ReadFull(pf, head)
+			headBuf = head[:n]
+			if _, err := pf.Seek(0, io.SeekStart); err != nil {
+				_ = pf.Close()
+				_ = out.Close()
+				_ = os.Remove(assembledPath)
+				return nil, fmt.Errorf("rewind chunk 0: %w", err)
+			}
+		}
+		n, copyErr := io.Copy(out, io.LimitReader(pf, MaxReportVideoBytes-totalWritten+1))
+		_ = pf.Close()
+		if copyErr != nil {
+			_ = out.Close()
+			_ = os.Remove(assembledPath)
+			return nil, fmt.Errorf("assemble video chunk: %w", copyErr)
+		}
+		totalWritten += n
+		if totalWritten > MaxReportVideoBytes {
+			_ = out.Close()
+			_ = os.Remove(assembledPath)
+			return nil, domain.NewError(http.StatusBadRequest, "VIDEO_SIZE_INVALID", "ขนาดไฟล์วิดีโอรวมเกิน 300 MB", nil)
+		}
+	}
+	_ = out.Close()
+
+	ext, detectedMime, valid := detectSafeVideoExt(headBuf)
+	if !valid {
+		_ = os.RemoveAll(sessDir)
+		s.videoMu.Lock()
+		delete(s.videoSessions, sessionID)
+		s.videoMu.Unlock()
+		return nil, domain.NewError(http.StatusBadRequest, "UNSUPPORTED_VIDEO", "เนื้อหาไฟล์ไม่ใช่วิดีโอ MP4, WebM หรือ MOV ที่ถูกต้อง", nil)
+	}
+
+	// Clean up raw chunks now that assembled file is verified
+	for i := 0; i < totalChunks; i++ {
+		_ = os.Remove(filepath.Join(sessDir, fmt.Sprintf("part_%04d", i)))
+	}
+
+	s.videoMu.Lock()
+	if cur, exists := s.videoSessions[sessionID]; exists {
+		cur.Ready = true
+		cur.Ext = ext
+		cur.MimeType = detectedMime
+		cur.TotalSize = totalWritten
+		cur.AssembledPath = assembledPath
+	}
+	s.videoMu.Unlock()
+
+	return &VideoUploadCompleteResponse{
+		VideoSessionID: sessionID.String(),
+		Filename:       filename,
+		MimeType:       detectedMime,
+		SizeBytes:      totalWritten,
+	}, nil
+}
+
+func (s *IssueReportService) consumeReadyVideoSession(
+	actor *domain.User,
+	videoSessIDStr string,
+	reportID uuid.UUID,
+	reportDir string,
+) (repository.CreateAttachmentInput, string, error) {
+	sessID, err := uuid.Parse(videoSessIDStr)
+	if err != nil {
+		return repository.CreateAttachmentInput{}, "", domain.NewError(http.StatusBadRequest, "INVALID_VIDEO_SESSION", "รหัสเซสชันวิดีโอไม่ถูกต้อง", nil)
+	}
+
+	s.videoMu.Lock()
+	sess, ok := s.videoSessions[sessID]
+	if !ok || !sess.Ready || sess.UserID != actor.ID {
+		s.videoMu.Unlock()
+		return repository.CreateAttachmentInput{}, "", domain.NewError(http.StatusBadRequest, "VIDEO_SESSION_NOT_READY", "ไฟล์วิดีโอยังอัปโหลดไม่เสร็จหรือหมดอายุแล้ว กรุณาลองอัปโหลดใหม่", nil)
+	}
+	delete(s.videoSessions, sessID)
+	s.videoMu.Unlock()
+
+	attID := uuid.New()
+	relPath := filepath.Join(reportID.String(), attID.String()+sess.Ext)
+	absPath := filepath.Join(reportDir, attID.String()+sess.Ext)
+
+	if err := os.Rename(sess.AssembledPath, absPath); err != nil {
+		return repository.CreateAttachmentInput{}, "", fmt.Errorf("move assembled video: %w", err)
+	}
+	_ = os.RemoveAll(filepath.Join(s.videoChunkBaseDir(), sessID.String()))
+
+	return repository.CreateAttachmentInput{
+		ID:        attID,
+		ReportID:  reportID,
+		MediaType: "video",
+		Filename:  sess.Filename,
+		MimeType:  sess.MimeType,
+		SizeBytes: sess.TotalSize,
+		RelPath:   filepath.ToSlash(relPath),
+	}, absPath, nil
 }

@@ -982,6 +982,7 @@ func parsePhotoFilterFromQuery(r *http.Request, includeHidden bool) (domain.Phot
 		TimeTo:          strings.TrimSpace(q.Get("time_to")),
 		Orientation:     orient,
 		Query:           strings.TrimSpace(q.Get("q")),
+		AICategory:      strings.TrimSpace(q.Get("ai_category")),
 		Sort:            sortMode,
 		Limit:           limit,
 		Cursor:          cursor,

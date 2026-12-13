@@ -144,7 +144,7 @@ func Telemetry(tele *service.TelemetryService) func(http.Handler) http.Handler {
 				return
 			}
 			start := time.Now()
-			done := tele.TrackRequestBegin(GetClientIP(r.Context()), r.UserAgent(), r.URL.Path, r.Method)
+			done := tele.TrackRequestBegin(GetClientIP(r.Context()), r.UserAgent(), r.Host, r.URL.Path, r.Method)
 			rec := &statusRecorder{ResponseWriter: w, status: http.StatusOK}
 			next.ServeHTTP(rec, r)
 			done(rec.status, time.Since(start))

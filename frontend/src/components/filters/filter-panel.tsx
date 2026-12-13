@@ -15,11 +15,18 @@
  * ==============================================================================
  */
 
-import { useMemo, useState } from "react";
-import { Calendar, Clock, Camera, Maximize2, ArrowUpDown, Search, RotateCcw } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
+import { Calendar, Clock, Camera, Maximize2, ArrowUpDown, Search, RotateCcw, Sparkles } from "lucide-react";
 import { AdaptiveSheet } from "@/components/ui/adaptive-sheet";
+import { apiFetch } from "@/lib/api-client";
 import { formatThaiDatePill } from "@/lib/date-bkk";
-import type { GalleryFilterState, OrientationFilter, PhotoFacets, SortOrder } from "@/types/api";
+import type {
+  GalleryFilterState,
+  OrientationFilter,
+  PhotoFacets,
+  PublicVisionStatus,
+  SortOrder,
+} from "@/types/api";
 import { cn } from "@/lib/utils";
 
 const TIME_PRESETS = [
@@ -56,6 +63,20 @@ export function FilterPanel({
   onResetAll,
 }: FilterPanelProps) {
   const [photogQuery, setPhotogQuery] = useState("");
+  const [visionStatus, setVisionStatus] = useState<PublicVisionStatus | null>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    let alive = true;
+    apiFetch<PublicVisionStatus>("/api/v1/vision/status")
+      .then((res) => {
+        if (alive && res.data) setVisionStatus(res.data);
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, [open]);
 
   const maxHourCount = useMemo(() => {
     const arr = facets?.hourly_histogram ?? [];
@@ -108,6 +129,39 @@ export function FilterPanel({
       }
     >
       <div className="space-y-6">
+        {/* 0. AI Context Category (Multilingual Vision AI Auto-Categorization) */}
+        {visionStatus && visionStatus.categories && visionStatus.categories.length > 0 && (
+          <section>
+            <h3 className="mb-2.5 flex items-center gap-2 text-xs font-semibold tracking-wide text-[var(--text-secondary)] uppercase">
+              <Sparkles className="h-3.5 w-3.5 text-[var(--accent-purple)]" />
+              หมวดหมู่บริบทภาพ (จัดกลุ่มด้วย AI)
+            </h3>
+            <div className="flex flex-wrap gap-1.5">
+              {visionStatus.categories.map((c) => {
+                const active = filters.aiCategory === c.category;
+                return (
+                  <button
+                    key={c.category}
+                    type="button"
+                    onClick={() => onPatch({ aiCategory: active ? "" : c.category })}
+                    className={cn(
+                      "tabular-nums inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-medium transition-colors",
+                      active
+                        ? "border-[var(--accent-purple)] bg-[var(--accent-purple)] text-white"
+                        : "border-[var(--hairline)] bg-[var(--surface)] text-[var(--text-primary)] hover:bg-[var(--surface-subtle)]"
+                    )}
+                  >
+                    <span>{c.category}</span>
+                    <span className="text-[10px] opacity-75">
+                      {c.count.toLocaleString("th-TH")}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </section>
+        )}
+
         {/* 1. Sort Order */}
         <section>
           <h3 className="mb-2.5 flex items-center gap-2 text-xs font-semibold tracking-wide text-[var(--text-secondary)] uppercase">

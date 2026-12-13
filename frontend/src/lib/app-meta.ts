@@ -23,7 +23,7 @@ export interface ReleaseNote {
 export const APP_META = {
   name: "SC Photo Gallery",
   thaiName: "ระบบคลังภาพกิจกรรม สภานักเรียนโรงเรียนของคุณ (Your School)",
-  version: "v2.6.0",
+  version: "v2.7.0",
   buildDate: "13 ธ.ค. 2569",
   developer: "สภาฝ่าย IT",
   organization: "คณะกรรมการสภานักเรียน โรงเรียนของคุณ (Your School)",
@@ -34,7 +34,7 @@ export const APP_META = {
   contactEmail: "contact@example.org",
   opensource: {
     repoUrl: "https://github.com/Choke7850/Opensource-release-sc-gallery",
-    releaseTag: "v2.6.0",
+    releaseTag: "v2.7.0",
     licenseName: "PolyForm Noncommercial License 1.0.0",
     licenseShort: "PolyForm Noncommercial 1.0.0",
     licenseUrl: "https://github.com/Choke7850/Opensource-release-sc-gallery/blob/main/LICENSE",
@@ -53,6 +53,19 @@ export const APP_META = {
     authorGithubHandle: "Choke7850",
   },
   releases: [
+    {
+      version: "v2.7.0",
+      date: "13 ธ.ค. 2569",
+      title: "ระบบ AI วิเคราะห์บริบทภาพ จัดหมวดหมู่อัตโนมัติ และค้นหาภาพด้วยภาษาทั่วไปไทย/อังกฤษ (Multilingual Vision AI), อัปโหลดวิดีโอรายงานปัญหาแบบแบ่งชิ้นสูงสุด 300 MB / 7 นาที, แยกยอดออนไลน์หน้าหลักกับหลังบ้าน และแก้ Sidebar ซ้อนใน /admin/reports",
+      changes: [
+        "เปิดตัวระบบ AI วิเคราะห์บริบทและจัดหมวดหมู่ภาพอัตโนมัติ (Multilingual SigLIP) รันบนเครื่อง 100%: วิเคราะห์บริบทภาพตั้งแต่อัปโหลดและทยอยสแกนรูปเก่าที่ยังไม่มีข้อมูลโดยอัตโนมัติ สร้างหมวดหมู่หลัก แท็กบริบทภาษาไทย สรุปฉาก โทนแสง และเวกเตอร์ความหมาย 768 มิติ",
+        "อัปเกรดช่องค้นหาหน้าแกลเลอรี่เป็น Hybrid AI + Keyword Search: ค้นหาภาพด้วยภาษาพูดทั่วไปทั้งไทยและอังกฤษได้ทันที (เช่น วิ่งแข่ง, ร้องเพลงบนเวที, เสื้อสีแดง, กลุ่มเพื่อน, รับรางวัล) พร้อมตัวกรองหมวดหมู่บริบทภาพ (AI) ในหน้าตัวกรองละเอียด",
+        "เพิ่มหน้าจัดการ 'AI วิเคราะห์ภาพ' (/admin/ai) และการ์ดสถานะ Vision AI ใน /admin/health ให้แอดมินดูความคืบหน้าการสแกน ตรวจสอบบริบท/แท็กของแต่ละรูป แก้ไขแท็กเอง และสั่งสแกนใหม่ได้ทันที",
+        "อัปเกรดการแนบวิดีโอในหน้ารายงานปัญหา (/report) เป็นแบบแบ่งส่งเป็นชิ้นละ 16 MB รองรับความยาวสูงสุด 7 นาที และขนาดสูงสุด 300 MB ผ่าน Cloudflare พร้อมแถบความคืบหน้าเรียลไทม์",
+        "แยกตัวเลขออนไลน์และความหนาแน่นระหว่างหน้าหลัก (Public Gallery) กับหลังบ้าน (Admin Portal) ในระบบ Telemetry และ /admin/health เพื่อให้การเข้าใช้งานของแอดมินไม่กระทบยอดคนออนไลน์หน้าหลัก",
+        "แก้ไขบัคแถบเมนูด้านข้าง (Sidebar) แสดงซ้อน 2 ชั้นบนหน้า /admin/reports",
+      ],
+    },
     {
       version: "v2.6.0",
       date: "13 ธ.ค. 2569",

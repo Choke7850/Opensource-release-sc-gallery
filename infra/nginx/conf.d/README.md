@@ -7,7 +7,7 @@
 | File | Detailed Description & Key Symbols |
 | :--- | :--- |
 | [`00-default-deny.conf`](./00-default-deny.conf) | Configuration file (32 lines). Key directives/routes: `_`, `= /_nginx_healthz`, `/`. |
-| [`10-gallery.conf`](./10-gallery.conf) | Configuration file (157 lines). Key directives/routes: `gallery.example.org localhost`, `^~ /_internal_originals/`, `^~ /api/v1/auth/`, `= /api/v1/downloads/zip`, `= /api/v1/reports`, `^~ /api/v1/admin/`, `^~ /api/v1/uploads/`, `^~ /api/v1/`. |
+| [`10-gallery.conf`](./10-gallery.conf) | Configuration file (174 lines). Key directives/routes: `gallery.example.org localhost`, `^~ /_internal_originals/`, `^~ /api/v1/auth/`, `= /api/v1/downloads/zip`, `^~ /api/v1/reports/video/`, `= /api/v1/reports`, `^~ /api/v1/admin/`, `^~ /api/v1/uploads/`. |
 | [`20-gallery-admin.conf`](./20-gallery-admin.conf) | Configuration file (113 lines). Key directives/routes: `admin.example.org`, `= /robots.txt`, `^~ /_internal_originals/`, `^~ /api/v1/uploads/`, `^~ /api/v1/auth/`, `^~ /api/v1/`, `^~ /_next/static/`, `/`. |
 | [`30-img-cdn.conf`](./30-img-cdn.conf) | Configuration file (77 lines). Key directives/routes: `img.example.org`, `= /robots.txt`, `~ "^/thumb/([a-f0-9]`, `~ "^/preview/([a-f0-9]`, `/`. |
 

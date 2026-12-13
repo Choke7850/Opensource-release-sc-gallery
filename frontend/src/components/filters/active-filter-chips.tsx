@@ -122,6 +122,14 @@ export function ActiveFilterChips({
     });
   }
 
+  if (filters.aiCategory) {
+    chips.push({
+      key: "aiCategory",
+      label: `หมวด AI: ${filters.aiCategory}`,
+      onRemove: () => onPatch({ aiCategory: "" }),
+    });
+  }
+
   if (filters.q.trim()) {
     chips.push({
       key: "q",

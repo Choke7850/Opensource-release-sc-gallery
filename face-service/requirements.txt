@@ -11,3 +11,7 @@ nvidia-curand-cu12
 opencv-python-headless==4.10.0.84
 numpy==1.26.4
 Pillow==11.1.0
+torch==2.5.1
+transformers==4.47.1
+sentencepiece==0.2.0
+protobuf==5.29.3

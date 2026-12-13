@@ -37,6 +37,7 @@ func New(
 	admH *handler.AdminUploadHandler,
 	faceH *handler.FaceHandler,
 	reportH *handler.IssueReportHandler,
+	visionH *handler.VisionHandler,
 ) http.Handler {
 	r := chi.NewRouter()
 
@@ -98,12 +99,21 @@ func New(
 		// Public System Issue Reports (text-only allows guest; images/video require login+CSRF inside handler) + Auto Error Monitor
 		v1.With(takedownRL.Middleware, middleware.RequireSameOrigin(cfg)).Post("/reports", reportH.SubmitManual)
 		v1.With(errorReportRL.Middleware, middleware.RequireSameOrigin(cfg)).Post("/reports/auto", reportH.SubmitAuto)
+		v1.Group(func(rv chi.Router) {
+			rv.Use(middleware.RequireRole(domain.RoleStudent))
+			rv.Use(middleware.RequireCSRF(authSvc))
+			rv.Post("/reports/video/init", reportH.InitVideoUpload)
+			rv.Put("/reports/video/{sessionId}/chunks/{index}", reportH.UploadVideoChunk)
+			rv.Post("/reports/video/{sessionId}/complete", reportH.CompleteVideoUpload)
+		})
 
 		// Client UI Movement Beacon (page views, lightbox opens, story exports, zoom, shuffle — Same-Origin)
 		v1.With(galleryRL.Middleware, middleware.RequireSameOrigin(cfg)).Post("/telemetry/event", pubH.RecordClientTelemetryEvent)
 
 		// AI Face Search (GPU Accelerator (Optional) InsightFace — Strict PDPA & @school.example.edu Opt-in)
 		v1.With(galleryRL.Middleware).Get("/face/status", faceH.Status)
+		// Multilingual Semantic Vision AI Public Category Discovery (no internal model/GPU specs)
+		v1.With(galleryRL.Middleware).Get("/vision/status", visionH.PublicStatus)
 		v1.Group(func(face chi.Router) {
 			face.Use(middleware.RequireRole(domain.RoleStudent))
 			face.Get("/face/my-photos", faceH.MyPhotos)
@@ -202,6 +212,12 @@ func New(
 				onlyAdmin.Get("/reports", reportH.ListAdmin)
 				onlyAdmin.Patch("/reports/{id}", reportH.UpdateAdmin)
 				onlyAdmin.Get("/reports/{id}/attachments/{attId}", reportH.ServeAttachment)
+
+				onlyAdmin.Get("/vision/overview", visionH.AdminOverview)
+				onlyAdmin.Get("/vision/photos", visionH.AdminListPhotos)
+				onlyAdmin.Patch("/vision/photos/{id}", visionH.AdminUpdatePhotoContext)
+				onlyAdmin.Post("/vision/photos/{id}/rescan", visionH.AdminRescanPhoto)
+				onlyAdmin.Post("/vision/rescan-missing", visionH.AdminRescanMissing)
 
 				onlyAdmin.Get("/users", admH.ListUsers)
 				onlyAdmin.Post("/users", admH.InviteUser)

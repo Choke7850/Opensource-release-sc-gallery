@@ -41,7 +41,9 @@ import {
   Wifi,
   X,
   ScanFace,
+  Sparkles,
 } from "lucide-react";
+import Link from "next/link";
 import type { FaceServiceStatus } from "@/components/face/face-search-modal";
 import { apiFetch } from "@/lib/api-client";
 import { useAuth } from "@/hooks/use-auth";
@@ -55,6 +57,7 @@ import {
 import {
   ROLE_LABELS_TH,
   type AdminTelemetryOverview,
+  type AdminVisionOverview,
   type CongestionAlertMode,
   type CongestionSettings,
   type LogBackupRun,
@@ -169,6 +172,7 @@ export default function AdminHealthPage() {
   const [retentionMeta, setRetentionMeta] = useState<LogRetentionSummary | null>(null);
   const [runningBackup, setRunningBackup] = useState(false);
   const [faceStatus, setFaceStatus] = useState<FaceServiceStatus | null>(null);
+  const [visionStatus, setVisionStatus] = useState<AdminVisionOverview | null>(null);
 
   const isSuperAdmin = user?.role === "super_admin";
 
@@ -177,14 +181,18 @@ export default function AdminHealthPage() {
       if (!isSuperAdmin) return;
       if (!silent) setLoading(true);
       try {
-        const [res, faceRes] = await Promise.all([
+        const [res, faceRes, visionRes] = await Promise.all([
           apiFetch<AdminTelemetryOverview>(
             `/api/v1/admin/telemetry/overview?range=${range}`
           ),
           apiFetch<FaceServiceStatus>("/api/v1/face/status").catch(() => ({ data: null })),
+          apiFetch<AdminVisionOverview>("/api/v1/admin/vision/overview").catch(() => ({ data: null })),
         ]);
         if (faceRes?.data) {
           setFaceStatus(faceRes.data);
+        }
+        if (visionRes?.data) {
+          setVisionStatus(visionRes.data);
         }
         if (res.data) {
           setData(res.data);
@@ -616,13 +624,21 @@ export default function AdminHealthPage() {
                       </div>
                       <div className="mt-2 flex items-baseline justify-between">
                         <span className="tabular-nums text-2xl font-bold text-[var(--text-primary)]">
-                          {live.active_visitors} คนออนไลน์
+                          {live.active_public_visitors ?? live.active_visitors} คนหน้าหลัก
                         </span>
                         <span className="tabular-nums text-[11px] text-[var(--text-muted)]">
                           {live.requests_per_min} req/นาที
                         </span>
                       </div>
                       <dl className="tabular-nums mt-3 space-y-1 text-[11px] text-[var(--text-secondary)]">
+                        <div className="flex justify-between">
+                          <span>แยกออนไลน์ (หน้าหลัก / หลังบ้าน)</span>
+                          <span className="font-medium text-[var(--text-primary)]">
+                            <span className="text-emerald-400">{live.active_public_visitors ?? live.active_visitors} หน้าหลัก</span>
+                            {" • "}
+                            <span className="text-[var(--accent-purple)]">{live.active_admin_visitors ?? 0} หลังบ้าน</span>
+                          </span>
+                        </div>
                         <div className="flex justify-between">
                           <span>รับเข้า / ส่งออก (RX/TX)</span>
                           <span className="font-medium text-[var(--text-primary)]">
@@ -841,6 +857,95 @@ export default function AdminHealthPage() {
                               width: `${
                                 faceStatus.total_photos > 0
                                   ? Math.min(100, Math.round((faceStatus.indexed_photos / faceStatus.total_photos) * 100))
+                                  : 100
+                              }%`,
+                            }}
+                          />
+                        </div>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Detailed Multilingual Vision Semantic AI Status Card */}
+                  {visionStatus && (
+                    <div className="rounded-2xl border border-sky-500/30 bg-[var(--surface)] p-4 sm:p-5">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-center gap-2.5">
+                          <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-sky-500/15 text-sky-400">
+                            <Sparkles className="h-5 w-5" />
+                          </div>
+                          <div>
+                            <h3 className="text-xs font-semibold text-[var(--text-primary)] sm:text-sm">
+                              สถานะระบบ AI วิเคราะห์บริบทและค้นหาภาพ (Multilingual Vision AI)
+                            </h3>
+                            <p className="text-[11px] text-[var(--text-secondary)]">
+                              โมเดล {visionStatus.model || "google/siglip-base-patch16-256-multilingual"} • อุปกรณ์: {visionStatus.device || "-"} • {visionStatus.taxonomy_size || 43} แท็กบริบท
+                            </p>
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-2">
+                          <Link
+                            href="/admin/ai"
+                            className="rounded-full bg-[var(--surface-subtle)] px-3 py-1 text-[11px] font-semibold text-[var(--text-primary)] hover:bg-[var(--surface-hover)]"
+                          >
+                            เปิดดูข้อมูลบริบทภาพ
+                          </Link>
+                          <span
+                            className={cn(
+                              "rounded-full px-2.5 py-1 text-[11px] font-semibold",
+                              visionStatus.ready
+                                ? "bg-emerald-500/15 text-emerald-400"
+                                : "bg-amber-500/15 text-amber-400"
+                            )}
+                          >
+                            {visionStatus.ready ? "ออนไลน์ (พร้อมค้นหาภาษาไทย)" : "กำลังเตรียมโมเดล"}
+                          </span>
+                        </div>
+                      </div>
+
+                      <div className="tabular-nums mt-4 grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+                        <div className="rounded-xl bg-[var(--surface-subtle)] p-3">
+                          <p className="text-[10px] text-[var(--text-muted)]">วิเคราะห์แล้ว / ทั้งหมด</p>
+                          <p className="mt-0.5 text-sm font-bold text-[var(--text-primary)]">
+                            {visionStatus.indexed_photos.toLocaleString("th-TH")} / {visionStatus.total_ready_photos.toLocaleString("th-TH")}
+                          </p>
+                        </div>
+                        <div className="rounded-xl bg-[var(--surface-subtle)] p-3">
+                          <p className="text-[10px] text-[var(--text-muted)]">หมวดหมู่ที่จัดกลุ่มได้</p>
+                          <p className="mt-0.5 text-sm font-bold text-sky-400">
+                            {(visionStatus.categories?.length ?? 0).toLocaleString("th-TH")} หมวดหมู่
+                          </p>
+                        </div>
+                        <div className="rounded-xl bg-[var(--surface-subtle)] p-3">
+                          <p className="text-[10px] text-[var(--text-muted)]">คงเหลือรอสแกน</p>
+                          <p className="mt-0.5 text-sm font-bold text-[var(--text-primary)]">
+                            {visionStatus.remaining_photos.toLocaleString("th-TH")} รูป
+                          </p>
+                        </div>
+                        <div className="rounded-xl bg-[var(--surface-subtle)] p-3">
+                          <p className="text-[10px] text-[var(--text-muted)]">สแกนผิดพลาด</p>
+                          <p className="mt-0.5 text-sm font-bold text-[var(--text-primary)]">
+                            {visionStatus.failed_photos.toLocaleString("th-TH")} รูป
+                          </p>
+                        </div>
+                      </div>
+
+                      <div className="mt-3 space-y-1">
+                        <div className="tabular-nums flex items-center justify-between text-[11px] text-[var(--text-secondary)]">
+                          <span>ความคืบหน้าการวิเคราะห์บริบทภาพอัตโนมัติ (Background Vision Indexer)</span>
+                          <span className="font-semibold text-[var(--text-primary)]">
+                            {visionStatus.total_ready_photos > 0
+                              ? `${Math.min(100, Math.round((visionStatus.indexed_photos / visionStatus.total_ready_photos) * 100))}%`
+                              : "100%"}
+                          </span>
+                        </div>
+                        <div className="h-2 overflow-hidden rounded-full bg-[var(--surface-subtle)]">
+                          <div
+                            className="h-full rounded-full bg-sky-500 transition-all duration-500"
+                            style={{
+                              width: `${
+                                visionStatus.total_ready_photos > 0
+                                  ? Math.min(100, Math.round((visionStatus.indexed_photos / visionStatus.total_ready_photos) * 100))
                                   : 100
                               }%`,
                             }}

@@ -84,6 +84,7 @@ func (h *IssueReportHandler) SubmitManual(w http.ResponseWriter, r *http.Request
 		in.AttachmentNote = r.FormValue("attachment_note")
 		in.PageURL = r.FormValue("page_url")
 		in.GuestName = r.FormValue("guest_name")
+		in.VideoSessionID = r.FormValue("video_session_id")
 
 		if r.MultipartForm != nil {
 			if imgs := r.MultipartForm.File["images"]; len(imgs) > 0 {
@@ -106,6 +107,7 @@ func (h *IssueReportHandler) SubmitManual(w http.ResponseWriter, r *http.Request
 			AttachmentNote string `json:"attachment_note"`
 			PageURL        string `json:"page_url"`
 			GuestName      string `json:"guest_name"`
+			VideoSessionID string `json:"video_session_id"`
 		}
 		if err := json.NewDecoder(io.LimitReader(r.Body, 64<<10)).Decode(&body); err != nil {
 			httpserver.WriteError(w, r, domain.NewError(http.StatusBadRequest, "INVALID_JSON", "รูปแบบข้อมูลคำขอไม่ถูกต้อง", nil))
@@ -119,6 +121,7 @@ func (h *IssueReportHandler) SubmitManual(w http.ResponseWriter, r *http.Request
 			AttachmentNote: body.AttachmentNote,
 			PageURL:        body.PageURL,
 			GuestName:      body.GuestName,
+			VideoSessionID: body.VideoSessionID,
 			ImageFiles:     []*multipart.FileHeader{},
 		}
 	}
@@ -246,4 +249,62 @@ func (h *IssueReportHandler) ServeAttachment(w http.ResponseWriter, r *http.Requ
 	w.Header().Set("Cache-Control", "private, no-store, max-age=0")
 	w.Header().Set("Content-Disposition", `inline; filename="`+strings.ReplaceAll(att.Filename, `"`, "")+`"`)
 	http.ServeFile(w, r, absPath)
+}
+
+// InitVideoUpload handles POST /api/v1/reports/video/init (login + CSRF required)
+func (h *IssueReportHandler) InitVideoUpload(w http.ResponseWriter, r *http.Request) {
+	user := middleware.GetUser(r.Context())
+	var body struct {
+		Filename        string  `json:"filename"`
+		MimeType        string  `json:"mime_type"`
+		TotalSize       int64   `json:"total_size"`
+		DurationSeconds float64 `json:"duration_seconds"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 16<<10)).Decode(&body); err != nil {
+		httpserver.WriteError(w, r, domain.NewError(http.StatusBadRequest, "INVALID_JSON", "ข้อมูลคำขอไม่ถูกต้อง", nil))
+		return
+	}
+	res, err := h.reportSvc.InitVideoUpload(user, body.Filename, body.MimeType, body.TotalSize, body.DurationSeconds)
+	if err != nil {
+		httpserver.WriteError(w, r, err)
+		return
+	}
+	httpserver.WriteJSON(w, r, http.StatusCreated, res)
+}
+
+// UploadVideoChunk handles PUT /api/v1/reports/video/{sessionId}/chunks/{index}
+func (h *IssueReportHandler) UploadVideoChunk(w http.ResponseWriter, r *http.Request) {
+	user := middleware.GetUser(r.Context())
+	sessID, err := uuid.Parse(chi.URLParam(r, "sessionId"))
+	if err != nil {
+		httpserver.WriteError(w, r, domain.NewError(http.StatusBadRequest, "INVALID_SESSION_ID", "รหัสเซสชันไม่ถูกต้อง", nil))
+		return
+	}
+	idx, err := strconv.Atoi(chi.URLParam(r, "index"))
+	if err != nil {
+		httpserver.WriteError(w, r, domain.NewError(http.StatusBadRequest, "INVALID_CHUNK_INDEX", "ลำดับชิ้นส่วนไม่ถูกต้อง", nil))
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, service.ReportVideoChunkSize+1024)
+	if err := h.reportSvc.UploadVideoChunk(user, sessID, idx, r.Body); err != nil {
+		httpserver.WriteError(w, r, err)
+		return
+	}
+	httpserver.WriteJSON(w, r, http.StatusOK, map[string]any{"uploaded": true, "index": idx})
+}
+
+// CompleteVideoUpload handles POST /api/v1/reports/video/{sessionId}/complete
+func (h *IssueReportHandler) CompleteVideoUpload(w http.ResponseWriter, r *http.Request) {
+	user := middleware.GetUser(r.Context())
+	sessID, err := uuid.Parse(chi.URLParam(r, "sessionId"))
+	if err != nil {
+		httpserver.WriteError(w, r, domain.NewError(http.StatusBadRequest, "INVALID_SESSION_ID", "รหัสเซสชันไม่ถูกต้อง", nil))
+		return
+	}
+	res, err := h.reportSvc.CompleteVideoUpload(user, sessID)
+	if err != nil {
+		httpserver.WriteError(w, r, err)
+		return
+	}
+	httpserver.WriteJSON(w, r, http.StatusOK, res)
 }

@@ -8,8 +8,9 @@
 | :--- | :--- |
 | [`admin_upload_handler.go`](./admin_upload_handler.go) | Go source (1324 lines). Key exported types/functions: `AdminUploadHandler`, `NewAdminUploadHandler`, `UploadPhoto`, `UploadStatus`, `ListMyPhotos`, `DashboardStats`, `ListAllEvents`, `CreateEvent`, `UpdateEvent`, `DeleteEvent` (+42 more). |
 | [`face_handler.go`](./face_handler.go) | Go source (186 lines). Key exported types/functions: `FaceHandler`, `NewFaceHandler`, `Status`, `AcceptConsent`, `SearchBySelfie`, `MyPhotos`, `DeleteProfile`, `AdminUnban`. |
-| [`issue_report_handler.go`](./issue_report_handler.go) | Go source (250 lines). Key exported types/functions: `IssueReportHandler`, `NewIssueReportHandler`, `SubmitManual`, `SubmitAuto`, `ListAdmin`, `UpdateAdmin`, `ServeAttachment`. |
-| [`public_auth_handler.go`](./public_auth_handler.go) | Go source (1043 lines). Key exported types/functions: `PublicAuthHandler`, `NewPublicAuthHandler`, `Health`, `PublicConfig`, `PublicTrafficStatus`, `GoogleLogin`, `GoogleCallback`, `Me`, `SessionStatus`, `Logout` (+28 more). |
+| [`issue_report_handler.go`](./issue_report_handler.go) | Go source (311 lines). Key exported types/functions: `IssueReportHandler`, `NewIssueReportHandler`, `SubmitManual`, `SubmitAuto`, `ListAdmin`, `UpdateAdmin`, `ServeAttachment`, `InitVideoUpload`, `UploadVideoChunk`, `CompleteVideoUpload`. |
+| [`public_auth_handler.go`](./public_auth_handler.go) | Go source (1044 lines). Key exported types/functions: `PublicAuthHandler`, `NewPublicAuthHandler`, `Health`, `PublicConfig`, `PublicTrafficStatus`, `GoogleLogin`, `GoogleCallback`, `Me`, `SessionStatus`, `Logout` (+28 more). |
+| [`vision_handler.go`](./vision_handler.go) | Go source (135 lines). Key exported types/functions: `VisionHandler`, `NewVisionHandler`, `PublicStatus`, `AdminOverview`, `AdminListPhotos`, `AdminUpdatePhotoContext`, `AdminRescanPhoto`, `AdminRescanMissing`. |
 
 ---
 

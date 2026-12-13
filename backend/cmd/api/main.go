@@ -95,6 +95,10 @@ func main() {
 	faceRepo := repository.NewFaceRepo(pool)
 	faceSvc := service.NewFaceService(faceRepo, os.Getenv("FACE_SERVICE_URL"), cfg.GalleryImgHost, log)
 	faceSvc.Start(ctx)
+	visionRepo := repository.NewVisionRepo(pool)
+	visionSvc := service.NewVisionService(visionRepo, os.Getenv("FACE_SERVICE_URL"), cfg.GalleryImgHost, log)
+	visionSvc.Start(ctx)
+	gallerySvc.SetVisionService(visionSvc)
 	issueReportSvc := service.NewIssueReportService(cfg, issueReportRepo, auditRepo, notifSvc, log)
 
 	// Periodic cleanup of expired sessions
@@ -117,10 +121,11 @@ func main() {
 	admH := handler.NewAdminUploadHandler(cfg, opsSvc, gallerySvc, notifSvc, teleSvc, zipSvc, eventAlbumRepo, photoRepo, userRepo, takedownRepo, announcementRepo, jobRepo, auditRepo, notificationRepo)
 	faceH := handler.NewFaceHandler(faceSvc)
 	reportH := handler.NewIssueReportHandler(authSvc, issueReportSvc)
+	visionH := handler.NewVisionHandler(visionSvc)
 
 	srv := &http.Server{
 		Addr:              fmt.Sprintf(":%d", cfg.APIPort),
-		Handler:           router.New(cfg, log, authSvc, teleSvc, pubH, admH, faceH, reportH),
+		Handler:           router.New(cfg, log, authSvc, teleSvc, pubH, admH, faceH, reportH, visionH),
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       180 * time.Second,
 		WriteTimeout:      600 * time.Second,

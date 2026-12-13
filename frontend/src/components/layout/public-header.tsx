@@ -248,7 +248,7 @@ export function PublicHeader({
                   type="search"
                   value={searchQuery}
                   onChange={(e) => onSearchChange(e.target.value)}
-                  placeholder="ค้นหารหัสรูป (#IMG-0482), อัลบั้ม, ช่างภาพ, กล้อง..."
+                  placeholder="ค้นหาด้วย AI เช่น วิ่งแข่ง, เวที, เสื้อสีแดง, ช่างภาพ หรือรหัส #IMG..."
                   className="h-10 w-full rounded-full border border-[var(--hairline)] bg-[var(--surface-subtle)]/80 pr-9 pl-10 text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--accent-purple)] focus:outline-none"
                 />
                 {searchQuery && (
@@ -555,7 +555,7 @@ export function PublicHeader({
                     autoFocus
                     value={searchQuery}
                     onChange={(e) => onSearchChange(e.target.value)}
-                    placeholder="ค้นหารหัส #IMG-xxxx, ช่างภาพ, กล้อง..."
+                    placeholder="ค้นหาด้วย AI เช่น วิ่งแข่ง, เวที, #IMG-xxxx..."
                     className="h-9 w-full bg-transparent px-2.5 text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none"
                   />
                   <button

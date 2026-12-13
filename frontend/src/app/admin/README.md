@@ -6,6 +6,7 @@
 
 | Directory | Role |
 | :--- | :--- |
+| [`ai/`](./ai/README.md) | Submodule `ai` |
 | [`announcements/`](./announcements/README.md) | Admin page for creating, pinning, scheduling, editing, and retiring site-wide announcements. |
 | [`audit/`](./audit/README.md) | Super Admin immutable audit log viewer tracking administrative actions and moderation history. |
 | [`events/`](./events/README.md) | Admin CRUD management for Events and nested Albums, including Coming Soon event setup for Event Drop Alerts. |

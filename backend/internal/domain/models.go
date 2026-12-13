@@ -267,9 +267,11 @@ type PhotoFilter struct {
 	DateTo          string
 	TimeFrom        string
 	TimeTo          string
-	Orientation     string
-	Query           string
-	Sort            SortOrder
+	Orientation      string
+	Query            string
+	AICategory       string
+	SemanticPhotoIDs []uuid.UUID
+	Sort             SortOrder
 	Limit           int
 	Cursor          *Cursor
 	IncludeHidden   bool

@@ -7,6 +7,22 @@ All notable versions, features, UX improvements, security updates, and fixes for
 
 ---
 
+## [v2.7.0] — 2026-12-13
+### Added & Improved
+- **Local Multilingual Vision AI (`google/siglip-base-patch16-256-multilingual`) — Auto-Categorization & Hybrid Thai/English Search (`000021_create_photo_vision_ai.up.sql`)**:
+  - Extended the local GPU AI microservice (`face-service/app.py`) with Multilingual SigLIP Vision AI (`fp16` CUDA with CPU fallback), a curated 43-tag / 10-category school-life zero-shot taxonomy, and automatic visual lighting/tone detection (`/vision/health`, `/vision/analyze-path`, `/vision/embed-text`, `/vision/taxonomy`).
+  - Added `VisionService` background auto-indexer that analyzes newly uploaded photos automatically and incrementally backfills existing photos into `photo_vision_index` (768-dim L2-normalized embeddings + Thai context tags + scene summary).
+  - Upgraded public gallery search (`GalleryDownloadService.ListPhotos`) into **Hybrid AI Semantic + Keyword Search** supporting natural Thai and English queries (e.g., running race, stage singing, red shirts, group friends) plus an **AI Context Category** filter inside `FilterPanel`.
+  - Added Admin Vision AI Portal (`/admin/ai`) and a live Vision AI status card on `/admin/health` so admins can track indexing progress, browse auto-tagged photos, manually refine tags/categories, and trigger immediate rescans.
+- **Chunked Video Uploads for Issue Reports (Max 300 MB / 7 Minutes)**:
+  - Added authenticated 16 MB chunked video upload endpoints (`POST /api/v1/reports/video/init`, `PUT /api/v1/reports/video/{sessionId}/chunks/{index}`, `POST /api/v1/reports/video/{sessionId}/complete`) with client-side duration verification (`<= 420s`), server-side magic-byte verification, and live upload progress bar in `/report`.
+- **Separated Public vs. Admin Online Visitor Counts**:
+  - Split `active_public_visitors` and `active_admin_visitors` in `TelemetryService` and `/admin/health` so admin portal traffic never inflates public active visitor counts or triggers public congestion alerts.
+### Fixed
+- **Duplicate Sidebar on `/admin/reports`**: Removed redundant `<AdminShell>` wrapper in `frontend/src/app/admin/reports/page.tsx` since `frontend/src/app/admin/layout.tsx` already provides it.
+
+---
+
 ## [v2.6.0] — 2026-12-13
 ### Added & Improved
 - **Public Issue Reporting Center (`/report`) & Urgent Reports (`000020_create_issue_reports.up.sql`)**:

@@ -36,7 +36,7 @@ import { useAuth } from "@/hooks/use-auth";
 import { useToast } from "@/components/ui/toast-provider";
 import { ThemeToggleButton } from "@/components/ui/theme-toggle-button";
 import { PublicFooter } from "@/components/layout/software-info";
-import { apiFetch, ApiError } from "@/lib/api-client";
+import { apiFetch, ApiError, readCSRFCookie } from "@/lib/api-client";
 import { validateReasonFast } from "@/lib/content-filter";
 import type { IssueReport } from "@/types/api";
 import { cn } from "@/lib/utils";
@@ -53,7 +53,38 @@ const CATEGORIES = [
 
 const MAX_IMAGES = 5;
 const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
-const MAX_VIDEO_BYTES = 50 * 1024 * 1024;
+const MAX_VIDEO_BYTES = 300 * 1024 * 1024;
+const MAX_VIDEO_DURATION_SEC = 420;
+
+function formatDurationSec(sec: number): string {
+  const s = Math.max(0, Math.round(sec));
+  const m = Math.floor(s / 60);
+  const r = s % 60;
+  return `${m}:${r.toString().padStart(2, "0")}`;
+}
+
+function readVideoDuration(file: File): Promise<number> {
+  return new Promise((resolve) => {
+    const url = URL.createObjectURL(file);
+    const el = document.createElement("video");
+    el.preload = "metadata";
+    const cleanup = () => {
+      URL.revokeObjectURL(url);
+      el.removeAttribute("src");
+      el.load();
+    };
+    el.onloadedmetadata = () => {
+      const dur = Number.isFinite(el.duration) ? el.duration : 0;
+      cleanup();
+      resolve(dur);
+    };
+    el.onerror = () => {
+      cleanup();
+      resolve(0);
+    };
+    el.src = url;
+  });
+}
 
 function formatBytes(b: number): string {
   if (b >= 1024 * 1024) return `${(b / (1024 * 1024)).toFixed(1)} MB`;
@@ -79,7 +110,10 @@ function ReportPageContent() {
   const [images, setImages] = useState<File[]>([]);
   const [imagePreviews, setImagePreviews] = useState<string[]>([]);
   const [video, setVideo] = useState<File | null>(null);
+  const [videoDurationSec, setVideoDurationSec] = useState<number>(0);
   const [videoPreview, setVideoPreview] = useState<string | null>(null);
+  const [uploadProgressText, setUploadProgressText] = useState<string>("");
+  const [uploadProgressPct, setUploadProgressPct] = useState<number>(0);
 
   const [submitting, setSubmitting] = useState(false);
   const [submitted, setSubmitted] = useState<IssueReport | null>(null);
@@ -183,7 +217,7 @@ function ReportPageContent() {
     setImages(accepted);
   };
 
-  const handleAddVideo = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleAddVideo = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     e.target.value = "";
     if (!file) return;
@@ -206,11 +240,21 @@ function ReportPageContent() {
     if (file.size > MAX_VIDEO_BYTES) {
       pushToast({
         title: "ไฟล์วิดีโอใหญ่เกินกำหนด",
-        description: "ไฟล์วิดีโอต้องมีขนาดไม่เกิน 50 MB",
+        description: "ไฟล์วิดีโอต้องมีขนาดไม่เกิน 300 MB",
         tone: "error",
       });
       return;
     }
+    const dur = await readVideoDuration(file);
+    if (dur > MAX_VIDEO_DURATION_SEC) {
+      pushToast({
+        title: "คลิปวิดีโอยาวเกิน 7 นาที",
+        description: `วิดีโอนี้ยาว ${formatDurationSec(dur)} (กำหนดสูงสุด 7:00 นาที) กรุณาตัดคลิปให้สั้นลงแล้วลองใหม่`,
+        tone: "error",
+      });
+      return;
+    }
+    setVideoDurationSec(dur);
     setVideo(file);
   };
 
@@ -273,9 +317,84 @@ function ReportPageContent() {
     }
 
     setSubmitting(true);
+    setUploadProgressPct(0);
+    setUploadProgressText("");
     try {
+      let videoSessionId = "";
+      if (video) {
+        // Chunked video upload (16 MB per chunk -> supports up to 300 MB / 7 min through Cloudflare)
+        setUploadProgressText("กำลังเตรียมเซสชันอัปโหลดวิดีโอ...");
+        const initRes = await apiFetch<{
+          session_id: string;
+          chunk_size: number;
+          total_chunks: number;
+        }>("/api/v1/reports/video/init", {
+          method: "POST",
+          body: JSON.stringify({
+            filename: video.name,
+            mime_type: video.type || "video/mp4",
+            total_size: video.size,
+            duration_seconds: videoDurationSec,
+          }),
+        });
+        const { session_id, chunk_size, total_chunks } = initRes.data;
+        const csrf = readCSRFCookie();
+
+        for (let idx = 0; idx < total_chunks; idx++) {
+          const start = idx * chunk_size;
+          const end = Math.min(video.size, start + chunk_size);
+          const slice = video.slice(start, end);
+          setUploadProgressText(
+            `กำลังส่งคลิปวิดีโอเป็นชิ้น (${idx + 1}/${total_chunks}) • ${Math.round(((idx) / total_chunks) * 100)}%`
+          );
+
+          let uploaded = false;
+          for (let attempt = 0; attempt < 2 && !uploaded; attempt++) {
+            const putRes = await fetch(
+              `/api/v1/reports/video/${session_id}/chunks/${idx}`,
+              {
+                method: "PUT",
+                credentials: "include",
+                headers: {
+                  "Content-Type": "application/octet-stream",
+                  ...(csrf ? { "X-CSRF-Token": csrf } : {}),
+                },
+                body: slice,
+              }
+            );
+            if (putRes.ok) {
+              uploaded = true;
+            } else if (attempt === 1) {
+              let errMsg = `อัปโหลดวิดีโอชิ้นที่ ${idx + 1} ไม่สำเร็จ (${putRes.status})`;
+              try {
+                const j = await putRes.json();
+                if (j?.error?.message) errMsg = j.error.message;
+              } catch {
+                // ignore
+              }
+              throw new ApiError(putRes.status, "CHUNK_UPLOAD_FAILED", errMsg);
+            }
+          }
+          const pct = Math.round(((idx + 1) / total_chunks) * 92);
+          setUploadProgressPct(pct);
+          setUploadProgressText(
+            `กำลังส่งคลิปวิดีโอเป็นชิ้น (${idx + 1}/${total_chunks}) • ${pct}%`
+          );
+        }
+
+        setUploadProgressText("กำลังรวมไฟล์และตรวจสอบความถูกต้องของวิดีโอ...");
+        setUploadProgressPct(95);
+        const compRes = await apiFetch<{ video_session_id: string }>(
+          `/api/v1/reports/video/${session_id}/complete`,
+          { method: "POST" }
+        );
+        videoSessionId = compRes.data.video_session_id;
+        setUploadProgressPct(98);
+      }
+
+      setUploadProgressText("กำลังบันทึกรายงานปัญหา...");
       let res;
-      if (hasMedia) {
+      if (images.length > 0) {
         const fd = new FormData();
         fd.append("urgency", urgency);
         fd.append("category", category);
@@ -283,8 +402,8 @@ function ReportPageContent() {
         fd.append("description", description.trim());
         fd.append("attachment_note", attachmentNote.trim());
         fd.append("page_url", pageUrl.trim());
+        if (videoSessionId) fd.append("video_session_id", videoSessionId);
         images.forEach((img) => fd.append("images", img));
-        if (video) fd.append("video", video);
 
         res = await apiFetch<IssueReport>("/api/v1/reports", {
           method: "POST",
@@ -301,9 +420,11 @@ function ReportPageContent() {
             attachment_note: attachmentNote.trim(),
             page_url: pageUrl.trim(),
             guest_name: !user ? guestName.trim() : "",
+            video_session_id: videoSessionId,
           }),
         });
       }
+      setUploadProgressPct(100);
 
       setSubmitted(res.data);
       pushToast({
@@ -320,6 +441,8 @@ function ReportPageContent() {
       pushToast({ title: "ส่งรายงานไม่สำเร็จ", description: msg, tone: "error" });
     } finally {
       setSubmitting(false);
+      setUploadProgressText("");
+      setUploadProgressPct(0);
     }
   };
 
@@ -687,7 +810,7 @@ function ReportPageContent() {
                           {video ? "เปลี่ยนคลิปวิดีโอ (1/1)" : "เพิ่มคลิปวิดีโอหน้าจอ (สูงสุด 1 คลิป)"}
                         </span>
                         <span className="text-[10px] text-[var(--text-muted)]">
-                          MP4, WebM, MOV • ไม่เกิน 50 MB
+                          MP4, WebM, MOV • ยาวไม่เกิน 7 นาที • สูงสุด 300 MB (แบ่งส่งเป็นชิ้นอัตโนมัติ)
                         </span>
                       </button>
                     </div>
@@ -734,6 +857,9 @@ function ReportPageContent() {
                           </p>
                           <p className="tabular-nums text-[11px] text-[var(--text-secondary)]">
                             {formatBytes(video.size)}
+                            {videoDurationSec > 0
+                              ? ` • ความยาว ${formatDurationSec(videoDurationSec)} / สูงสุด 7:00`
+                              : ""}
                           </p>
                         </div>
                         <button
@@ -776,6 +902,24 @@ function ReportPageContent() {
                 </div>
               )}
             </section>
+
+            {/* Chunked Upload Progress Bar */}
+            {submitting && uploadProgressText && (
+              <div className="rounded-2xl border border-[var(--accent-purple)]/35 bg-[var(--surface)] p-4">
+                <div className="flex items-center justify-between gap-2 text-xs font-medium text-[var(--text-primary)]">
+                  <span>{uploadProgressText}</span>
+                  <span className="tabular-nums font-bold text-[var(--accent-purple)]">
+                    {uploadProgressPct}%
+                  </span>
+                </div>
+                <div className="mt-2 h-2 overflow-hidden rounded-full bg-[var(--surface-subtle)]">
+                  <div
+                    className="h-full rounded-full bg-[var(--accent-purple)] transition-all duration-200"
+                    style={{ width: `${Math.max(4, uploadProgressPct)}%` }}
+                  />
+                </div>
+              </div>
+            )}
 
             {/* Submit Bar */}
             <div className="flex flex-wrap items-center justify-between gap-3 rounded-3xl border border-[var(--hairline)] bg-[var(--surface)] p-4">

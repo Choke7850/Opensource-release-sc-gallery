@@ -228,10 +228,22 @@ func buildPhotoWhere(f domain.PhotoFilter, skipDate, skipTime, skipAlbum, skipPh
 			conds = append(conds, "(p.taken_at AT TIME ZONE 'Asia/Bangkok')::time <= "+addArg(f.TimeTo)+"::time")
 		}
 	}
+	if f.AICategory != "" {
+		conds = append(conds, "EXISTS (SELECT 1 FROM photo_vision_index pvi WHERE pvi.photo_id = p.id AND pvi.status = 'indexed' AND pvi.primary_category = "+addArg(f.AICategory)+")")
+	}
 	if f.Query != "" {
 		like := "%" + strings.TrimSpace(f.Query) + "%"
 		p := addArg(like)
-		conds = append(conds, fmt.Sprintf("(p.short_code ILIKE %s OR a.title ILIKE %s OR u.display_name ILIKE %s OR p.camera_model ILIKE %s)", p, p, p, p))
+		if len(f.SemanticPhotoIDs) > 0 {
+			semIDs := make([]string, len(f.SemanticPhotoIDs))
+			for i, id := range f.SemanticPhotoIDs {
+				semIDs[i] = id.String()
+			}
+			sArg := addArg(semIDs)
+			conds = append(conds, fmt.Sprintf("(p.short_code ILIKE %s OR a.title ILIKE %s OR e.title ILIKE %s OR u.display_name ILIKE %s OR p.camera_model ILIKE %s OR EXISTS (SELECT 1 FROM photo_vision_index pvi WHERE pvi.photo_id = p.id AND pvi.status = 'indexed' AND pvi.tags_text ILIKE %s) OR p.id = ANY(%s::uuid[]))", p, p, p, p, p, p, sArg))
+		} else {
+			conds = append(conds, fmt.Sprintf("(p.short_code ILIKE %s OR a.title ILIKE %s OR e.title ILIKE %s OR u.display_name ILIKE %s OR p.camera_model ILIKE %s OR EXISTS (SELECT 1 FROM photo_vision_index pvi WHERE pvi.photo_id = p.id AND pvi.status = 'indexed' AND pvi.tags_text ILIKE %s))", p, p, p, p, p, p))
+		}
 	}
 
 	return strings.Join(conds, " AND "), args

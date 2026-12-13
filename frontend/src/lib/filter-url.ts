@@ -28,6 +28,7 @@ export const EMPTY_FILTER_STATE: GalleryFilterState = {
   timeTo: "",
   orientation: "",
   q: "",
+  aiCategory: "",
   sort: "newest_taken",
   uploadedBy: "",
   uploadedFrom: "",
@@ -72,6 +73,7 @@ export function parseFiltersFromParams(sp: URLSearchParams): GalleryFilterState 
     timeTo: sp.get("to") ?? sp.get("time_to") ?? "",
     orientation: ["landscape", "portrait", "square"].includes(orientRaw) ? orientRaw : "",
     q: sp.get("q") ?? "",
+    aiCategory: sp.get("ai_category") ?? "",
     sort: [
       "newest_taken",
       "oldest_taken",
@@ -103,6 +105,7 @@ export function buildURLQueryFromFilters(f: GalleryFilterState): string {
   if (f.timeTo) sp.set("to", f.timeTo);
   if (f.orientation) sp.set("orientation", f.orientation);
   if (f.q.trim()) sp.set("q", f.q.trim());
+  if (f.aiCategory) sp.set("ai_category", f.aiCategory);
   if (f.sort && f.sort !== "newest_taken") sp.set("sort", f.sort);
   if (f.uploadedBy) sp.set("uploaded_by", f.uploadedBy);
   if (f.uploadedFrom) sp.set("uploaded_from", f.uploadedFrom);
@@ -127,6 +130,7 @@ export function buildAPIPhotoQuery(f: GalleryFilterState, cursor?: string, limit
   if (f.timeTo) sp.set("time_to", f.timeTo);
   if (f.orientation) sp.set("orientation", f.orientation);
   if (f.q.trim()) sp.set("q", f.q.trim());
+  if (f.aiCategory) sp.set("ai_category", f.aiCategory);
   if (f.sort) sp.set("sort", f.sort);
   if (f.uploadedBy) sp.set("uploaded_by", f.uploadedBy);
   if (f.uploadedFrom) sp.set("uploaded_from", f.uploadedFrom);
@@ -142,6 +146,7 @@ export function countActiveSecondaryFilters(f: GalleryFilterState): number {
   if (f.timeFrom || f.timeTo) count += 1;
   if (f.photographers.length > 0) count += f.photographers.length;
   if (f.orientation) count += 1;
+  if (f.aiCategory) count += 1;
   if (f.sort !== "newest_taken") count += 1;
   if (f.uploadedBy || f.uploadedFrom || f.uploadedTo) count += 1;
   return count;

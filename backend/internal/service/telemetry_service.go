@@ -40,6 +40,7 @@ import (
 	"github.com/Choke7850/sc-gallery-oss/internal/config"
 	"github.com/Choke7850/sc-gallery-oss/internal/domain"
 	"github.com/Choke7850/sc-gallery-oss/internal/repository"
+	"github.com/Choke7850/sc-gallery-oss/internal/security"
 	"github.com/Choke7850/sc-gallery-oss/internal/storage"
 )
 
@@ -67,11 +68,12 @@ type TelemetryService struct {
 	stopCh      chan struct{}
 	stopOnce    sync.Once
 
-	mu                sync.Mutex
-	settings          domain.CongestionSettings
-	live              domain.SystemLiveMetrics
-	activeVisitorMap  map[string]time.Time
-	hourlyVisitorMap  map[string]struct{}
+	mu                    sync.Mutex
+	settings              domain.CongestionSettings
+	live                  domain.SystemLiveMetrics
+	activeVisitorMap      map[string]time.Time
+	activeAdminVisitorMap map[string]time.Time
+	hourlyVisitorMap      map[string]struct{}
 	hourlyBucketStart time.Time
 	recentReqs        []reqSample
 	recentDownloads   []time.Time
@@ -111,9 +113,10 @@ func NewTelemetryService(
 		loc:               loc,
 		keyBytes:          cfg.SessionHMACKey,
 		stopCh:            make(chan struct{}),
-		settings:          domain.DefaultCongestionSettings(),
-		activeVisitorMap:  make(map[string]time.Time),
-		hourlyVisitorMap:  make(map[string]struct{}),
+		settings:              domain.DefaultCongestionSettings(),
+		activeVisitorMap:      make(map[string]time.Time),
+		activeAdminVisitorMap: make(map[string]time.Time),
+		hourlyVisitorMap:      make(map[string]struct{}),
 		hourlyBucketStart: now.Truncate(time.Hour),
 		pendingDelta:      repository.HourlyStatDelta{BucketHour: now.Truncate(time.Hour)},
 		live: domain.SystemLiveMetrics{
@@ -193,23 +196,39 @@ func (s *TelemetryService) visitorFingerprint(clientIP, userAgent string) string
 }
 
 // TrackRequestBegin increments in-flight count and returns a completion callback.
-func (s *TelemetryService) TrackRequestBegin(clientIP, userAgent, path, method string) func(status int, dur time.Duration) {
+// Separates Public Gallery active visitors from Admin Portal active staff so admin usage never inflates public congestion.
+func (s *TelemetryService) TrackRequestBegin(clientIP, userAgent, host, path, method string) func(status int, dur time.Duration) {
 	curInFlight := s.inFlight.Add(1)
 	now := time.Now().UTC()
 	isHealthOrTelemetry := strings.HasPrefix(path, "/api/v1/health") ||
 		strings.HasPrefix(path, "/api/v1/status/traffic") ||
 		strings.HasPrefix(path, "/api/v1/admin/telemetry")
 
+	cleanHost := strings.ToLower(strings.TrimSpace(host))
+	if colon := strings.IndexByte(cleanHost, ':'); colon >= 0 {
+		cleanHost = cleanHost[:colon]
+	}
+	isAdminTraffic := strings.HasPrefix(path, "/api/v1/admin") ||
+		strings.HasPrefix(path, "/api/v1/uploads") ||
+		strings.HasPrefix(path, "/api/v1/photographer") ||
+		(len(s.cfg.GalleryAdminHost) > 0 && security.SecureEqualFold(cleanHost, s.cfg.GalleryAdminHost))
+
 	var visitorKey string
-	if !isHealthOrTelemetry && len(clientIP) > 0 {
+	if len(clientIP) > 0 {
 		visitorKey = s.visitorFingerprint(clientIP, userAgent)
 	}
 
-	isPageView := method == http.MethodGet && (path == "/api/v1/photos" || path == "/api/v1/events")
+	isPageView := !isAdminTraffic && method == http.MethodGet && (path == "/api/v1/photos" || path == "/api/v1/events")
 
 	return func(status int, dur time.Duration) {
 		s.inFlight.Add(-1)
 		if isHealthOrTelemetry {
+			// Still record live admin presence when admins monitor /admin/health without inflating public metrics
+			if isAdminTraffic && len(visitorKey) > 0 && strings.HasPrefix(path, "/api/v1/admin/telemetry") {
+				s.mu.Lock()
+				s.activeAdminVisitorMap[visitorKey] = now
+				s.mu.Unlock()
+			}
 			return
 		}
 		latMs := float64(dur.Microseconds()) / 1000.0
@@ -228,8 +247,12 @@ func (s *TelemetryService) TrackRequestBegin(clientIP, userAgent, path, method s
 		}
 
 		if len(visitorKey) > 0 {
-			s.activeVisitorMap[visitorKey] = now
-			s.hourlyVisitorMap[visitorKey] = struct{}{}
+			if isAdminTraffic {
+				s.activeAdminVisitorMap[visitorKey] = now
+			} else {
+				s.activeVisitorMap[visitorKey] = now
+				s.hourlyVisitorMap[visitorKey] = struct{}{}
+			}
 		}
 
 		s.recentReqs = append(s.recentReqs, reqSample{at: now, latencyMs: latMs, is4xx: is4xx, is5xx: is5xx})
@@ -420,14 +443,20 @@ func (s *TelemetryService) collectOnce(ctx context.Context) {
 	s.prevNetTx = netTx
 	s.prevNetAt = now
 
-	// Prune active visitors (> 3 min) and rolling 60s request/download windows
+	// Prune active public & admin visitors (> 3 min) and rolling 60s request/download windows
 	visitorCutoff := now.Add(-3 * time.Minute)
 	for k, seenAt := range s.activeVisitorMap {
 		if seenAt.Before(visitorCutoff) {
 			delete(s.activeVisitorMap, k)
 		}
 	}
+	for k, seenAt := range s.activeAdminVisitorMap {
+		if seenAt.Before(visitorCutoff) {
+			delete(s.activeAdminVisitorMap, k)
+		}
+	}
 	activeVisitors := len(s.activeVisitorMap)
+	activeAdminVisitors := len(s.activeAdminVisitorMap)
 
 	minCutoff := now.Add(-60 * time.Second)
 	keptReqs := s.recentReqs[:0]
@@ -520,6 +549,8 @@ func (s *TelemetryService) collectOnce(ctx context.Context) {
 		DBPoolTotal:          poolStat.TotalConns(),
 		DBPoolMax:            poolStat.MaxConns(),
 		ActiveVisitors:       activeVisitors,
+		ActivePublicVisitors: activeVisitors,
+		ActiveAdminVisitors:  activeAdminVisitors,
 		RequestsPerMin:       rpm,
 		DownloadsPerMin:      dpm,
 		InFlightRequests:     inFlight,

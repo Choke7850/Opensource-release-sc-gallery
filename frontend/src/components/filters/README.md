@@ -6,9 +6,9 @@
 
 | File | Detailed Description & Key Symbols |
 | :--- | :--- |
-| [`active-filter-chips.tsx`](./active-filter-chips.tsx) | Next.js Client Component/Module (177 lines). Exports: `ActiveFilterChips`. |
+| [`active-filter-chips.tsx`](./active-filter-chips.tsx) | Next.js Client Component/Module (185 lines). Exports: `ActiveFilterChips`. |
 | [`album-pill-bar.tsx`](./album-pill-bar.tsx) | Next.js Client Component/Module (197 lines). Exports: `AlbumPillBar`. |
-| [`filter-panel.tsx`](./filter-panel.tsx) | Next.js Client Component/Module (378 lines). Exports: `FilterPanel`. |
+| [`filter-panel.tsx`](./filter-panel.tsx) | Next.js Client Component/Module (432 lines). Exports: `FilterPanel`. |
 
 ---
 

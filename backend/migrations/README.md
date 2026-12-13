@@ -26,6 +26,7 @@
 | [`000018_create_ai_face_search.up.sql`](./000018_create_ai_face_search.up.sql) | PostgreSQL schema/migration (66 lines). Modifies/creates: `photos`, `idx_photos_face_unindexed`, `photo_faces`, `idx_photo_faces_photo_id`, `user_face_consents`, `idx_user_face_consents_user_active`, `user_face_profiles`. |
 | [`000019_face_security_and_limits.up.sql`](./000019_face_security_and_limits.up.sql) | PostgreSQL schema/migration (50 lines). Modifies/creates: `user_face_security`, `user_face_change_logs`, `idx_user_face_change_logs_user_time`. |
 | [`000020_create_issue_reports.up.sql`](./000020_create_issue_reports.up.sql) | PostgreSQL schema/migration (68 lines). Modifies/creates: `issue_reports`, `idx_issue_reports_status_created`, `idx_issue_reports_source_urgency`, `idx_issue_reports_fingerprint_recent`, `issue_report_attachments`, `idx_issue_report_attachments_report_id`. |
+| [`000021_create_photo_vision_ai.up.sql`](./000021_create_photo_vision_ai.up.sql) | PostgreSQL schema/migration (39 lines). Modifies/creates: `photo_vision_index`, `idx_photo_vision_category`, `idx_photo_vision_status_updated`. |
 | [`embed.go`](./embed.go) | Go source (24 lines). |
 
 ---

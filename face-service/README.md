@@ -6,8 +6,8 @@
 
 | File | Detailed Description & Key Symbols |
 | :--- | :--- |
-| [`app.py`](./app.py) | Python module (243 lines). Endpoints: `/health`. Key symbols: `get_analyzer`, `ExtractPathRequest`, `FaceDetectionOut`, `ExtractPathResponse`, `ExtractUploadResponse`, `health`, `extract_path`, `extract_upload`. |
-| [`requirements.txt`](./requirements.txt) | Project dependency/build manifest (14 lines). |
+| [`app.py`](./app.py) | Python module (537 lines). Endpoints: `/health`, `/vision/health`, `/vision/taxonomy`. Key symbols: `get_analyzer`, `ExtractPathRequest`, `FaceDetectionOut`, `ExtractPathResponse`, `ExtractUploadResponse`, `VisionTagOut`, `VisionAnalyzePathResponse`, `VisionEmbedTextRequest`, `VisionEmbedTextResponse`, `health`. |
+| [`requirements.txt`](./requirements.txt) | Project dependency/build manifest (18 lines). |
 
 ---
 

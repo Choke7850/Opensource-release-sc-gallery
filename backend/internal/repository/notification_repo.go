@@ -1,0 +1,152 @@
+/*
+ * ==============================================================================
+ * SC Gallery Open-Source / Source-Available Edition
+ * Copyright (c) 2026 Surayut Chanthabun (Choke / Choke7850) - ToolsCenter
+ * License: PolyForm Noncommercial License 1.0.0 (Non-Commercial Use Only)
+ * Repository: https://github.com/Choke7850/Opensource-release-sc-gallery
+ * Commercial Licensing & Inquiries:
+ *   Email: choke16614@gmail.com | toolscenter.co@gmail.com
+ *   Web: https://www.toolscenter.co | https://www.toolscenter.site
+ *   Fastwork: https://fastwork.com/user/tool
+ *   Instagram: https://www.instagram.com/choke7850 | https://www.instagram.com/toolscenter.site
+ *   GitHub: https://github.com/Choke7850
+ * ==============================================================================
+ */
+
+package repository
+
+import (
+	"context"
+	"strings"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/Choke7850/sc-gallery-oss/internal/domain"
+)
+
+type NotificationRepo struct {
+	pool *pgxpool.Pool
+}
+
+func NewNotificationRepo(pool *pgxpool.Pool) *NotificationRepo {
+	return &NotificationRepo{pool: pool}
+}
+
+type CreateNotificationInput struct {
+	Audience             string
+	TargetUserID         *uuid.UUID
+	Kind                 string
+	Severity             string
+	Title                string
+	Message              string
+	ActorName            string
+	PrimaryActionLabel   string
+	PrimaryActionURL     string
+	SecondaryActionLabel string
+	SecondaryActionURL   string
+	RefType              string
+	RefID                string
+}
+
+func (r *NotificationRepo) Create(ctx context.Context, in CreateNotificationInput) (*domain.Notification, error) {
+	sev := strings.TrimSpace(in.Severity)
+	if len(sev) == 0 {
+		sev = "info"
+	}
+	const q = `
+		INSERT INTO notifications (
+			audience, target_user_id, kind, severity, title, message, actor_name,
+			primary_action_label, primary_action_url, secondary_action_label, secondary_action_url,
+			ref_type, ref_id
+		)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
+		RETURNING id, audience, target_user_id, kind, severity, title, message, actor_name,
+		          primary_action_label, primary_action_url, secondary_action_label, secondary_action_url,
+		          ref_type, ref_id, created_at`
+	var n domain.Notification
+	err := r.pool.QueryRow(ctx, q,
+		in.Audience, in.TargetUserID, in.Kind, sev,
+		strings.TrimSpace(in.Title), strings.TrimSpace(in.Message), strings.TrimSpace(in.ActorName),
+		strings.TrimSpace(in.PrimaryActionLabel), strings.TrimSpace(in.PrimaryActionURL),
+		strings.TrimSpace(in.SecondaryActionLabel), strings.TrimSpace(in.SecondaryActionURL),
+		strings.TrimSpace(in.RefType), strings.TrimSpace(in.RefID),
+	).Scan(
+		&n.ID, &n.Audience, &n.TargetUserID, &n.Kind, &n.Severity, &n.Title, &n.Message, &n.ActorName,
+		&n.PrimaryActionLabel, &n.PrimaryActionURL, &n.SecondaryActionLabel, &n.SecondaryActionURL,
+		&n.RefType, &n.RefID, &n.CreatedAt,
+	)
+	if err != nil {
+		return nil, err
+	}
+	return &n, nil
+}
+
+// ListForFeed returns recent notifications tailored to either the public gallery or admin portal.
+func (r *NotificationRepo) ListForFeed(ctx context.Context, userID *uuid.UUID, includeAdmin bool, limit int) ([]domain.Notification, int64, error) {
+	if limit <= 0 || limit > 60 {
+		limit = 25
+	}
+	const q = `
+		SELECT n.id, n.audience, n.target_user_id, n.kind, n.severity, n.title, n.message, n.actor_name,
+		       n.primary_action_label, n.primary_action_url, n.secondary_action_label, n.secondary_action_url,
+		       n.ref_type, n.ref_id,
+		       CASE WHEN $1::uuid IS NOT NULL AND nr.user_id IS NOT NULL THEN TRUE ELSE FALSE END AS is_read,
+		       n.created_at
+		FROM notifications n
+		LEFT JOIN notification_reads nr
+		       ON nr.notification_id = n.id AND nr.user_id = $1::uuid
+		WHERE (
+			n.audience = 'all'
+			OR ($2 = TRUE AND n.audience = 'admins')
+			OR ($1::uuid IS NOT NULL AND n.audience = 'user' AND n.target_user_id = $1::uuid)
+		)
+		ORDER BY n.created_at DESC
+		LIMIT $3`
+	rows, err := r.pool.Query(ctx, q, userID, includeAdmin, limit)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer rows.Close()
+
+	items := make([]domain.Notification, 0, limit)
+	var unread int64
+	for rows.Next() {
+		var n domain.Notification
+		if err := rows.Scan(
+			&n.ID, &n.Audience, &n.TargetUserID, &n.Kind, &n.Severity, &n.Title, &n.Message, &n.ActorName,
+			&n.PrimaryActionLabel, &n.PrimaryActionURL, &n.SecondaryActionLabel, &n.SecondaryActionURL,
+			&n.RefType, &n.RefID, &n.IsRead, &n.CreatedAt,
+		); err != nil {
+			return nil, 0, err
+		}
+		if !n.IsRead {
+			unread++
+		}
+		items = append(items, n)
+	}
+	return items, unread, rows.Err()
+}
+
+func (r *NotificationRepo) MarkRead(ctx context.Context, userID, notificationID uuid.UUID) error {
+	const q = `
+		INSERT INTO notification_reads (notification_id, user_id)
+		VALUES ($1, $2)
+		ON CONFLICT (notification_id, user_id) DO NOTHING`
+	_, err := r.pool.Exec(ctx, q, notificationID, userID)
+	return err
+}
+
+func (r *NotificationRepo) MarkAllRead(ctx context.Context, userID uuid.UUID, includeAdmin bool) error {
+	const q = `
+		INSERT INTO notification_reads (notification_id, user_id)
+		SELECT n.id, $1::uuid
+		FROM notifications n
+		WHERE (
+			n.audience = 'all'
+			OR ($2 = TRUE AND n.audience = 'admins')
+			OR (n.audience = 'user' AND n.target_user_id = $1::uuid)
+		)
+		ON CONFLICT (notification_id, user_id) DO NOTHING`
+	_, err := r.pool.Exec(ctx, q, userID, includeAdmin)
+	return err
+}

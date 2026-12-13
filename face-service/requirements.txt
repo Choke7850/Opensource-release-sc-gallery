@@ -1,0 +1,13 @@
+fastapi==0.115.6
+uvicorn[standard]==0.34.0
+python-multipart==0.0.20
+insightface==0.7.3
+onnxruntime-gpu==1.20.2
+nvidia-cuda-runtime-cu12
+nvidia-cublas-cu12
+nvidia-cudnn-cu12
+nvidia-cufft-cu12
+nvidia-curand-cu12
+opencv-python-headless==4.10.0.84
+numpy==1.26.4
+Pillow==11.1.0

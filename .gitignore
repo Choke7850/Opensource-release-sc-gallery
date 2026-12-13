@@ -1,0 +1,29 @@
+# Secrets & Environment Files (NEVER commit)
+.env
+.env.*
+!.env.example
+client_secret*.json
+*.pem
+*.key
+*.crt
+
+# Local Data & Media Directories
+data/
+*.sql.gz
+*.jsonl.gz
+
+# Build & Runtime Artifacts
+backend/bin/
+backend/tmp/
+frontend/.next/
+frontend/node_modules/
+frontend/out/
+frontend/tsconfig.tsbuildinfo
+face-service/__pycache__/
+*.pyc
+
+# OS & Editor Artifacts
+.DS_Store
+Thumbs.db
+desktop.ini
+*.log

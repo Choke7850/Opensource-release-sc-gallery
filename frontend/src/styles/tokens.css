@@ -1,0 +1,84 @@
+/*
+ * ==============================================================================
+ * SC Gallery Open-Source / Source-Available Edition
+ * Copyright (c) 2026 Surayut Chanthabun (Choke / Choke7850) - ToolsCenter
+ * License: PolyForm Noncommercial License 1.0.0 (Non-Commercial Use Only)
+ * Repository: https://github.com/Choke7850/Opensource-release-sc-gallery
+ * Commercial Licensing & Inquiries:
+ *   Email: choke16614@gmail.com | toolscenter.co@gmail.com
+ *   Web: https://www.toolscenter.co | https://www.toolscenter.site
+ *   Fastwork: https://fastwork.com/user/tool
+ *   Instagram: https://www.instagram.com/choke7850 | https://www.instagram.com/toolscenter.site
+ *   GitHub: https://github.com/Choke7850
+ * ==============================================================================
+ */
+
+/* ============================================================================
+ * SC-photo-Servev — Apple Precision & Clean Liquid Glass Design Tokens
+ * STRICT ZERO-SLOP: No ambient glow, no neon shadow, no purple-pink gradient.
+ * ============================================================================ */
+
+:root {
+  --canvas: #f5f5f7;
+  --surface: #ffffff;
+  --surface-subtle: #eaeaef;
+  --surface-hover: #e2e2e9;
+
+  --glass-bg: rgba(255, 255, 255, 0.74);
+  --glass-bg-strong: rgba(255, 255, 255, 0.88);
+  --glass-border: rgba(0, 0, 0, 0.09);
+  --glass-shadow: 0 8px 28px rgba(0, 0, 0, 0.08), 0 1px 2px rgba(0, 0, 0, 0.04);
+
+  --text-primary: #1d1d1f;
+  --text-secondary: #48484d;
+  --text-muted: #595962;
+
+  /* Solid School Identity Accents (WCAG AA >= 4.5:1 on Light) */
+  --accent-purple: #6d28d9;
+  --accent-purple-hover: #5b21b6;
+  --accent-purple-text: #5b21b6;
+  --accent-purple-soft: rgba(109, 40, 217, 0.12);
+  --accent-rose: #be185d;
+  --accent-rose-soft: rgba(190, 24, 93, 0.12);
+
+  --status-info: #0284c7;
+  --status-warning: #b45309;
+  --status-urgent: #dc2626;
+  --status-ok: #15803d;
+
+  --hairline: rgba(0, 0, 0, 0.08);
+  --radius-card: 13px;
+  --radius-sheet: 24px;
+  --radius-pill: 9999px;
+}
+
+html.dark {
+  --canvas: #0a0a0c;
+  --surface: #16161a;
+  --surface-subtle: #1f1f26;
+  --surface-hover: #282831;
+
+  --glass-bg: rgba(20, 20, 24, 0.72);
+  --glass-bg-strong: rgba(20, 20, 24, 0.88);
+  --glass-border: rgba(255, 255, 255, 0.12);
+  --glass-shadow: 0 12px 36px rgba(0, 0, 0, 0.45), 0 1px 2px rgba(0, 0, 0, 0.35);
+
+  --text-primary: #f5f5f7;
+  --text-secondary: #b4b4be;
+  --text-muted: #9898a3;
+
+  /* Solid School Identity Accents (WCAG AA >= 4.5:1 with white text & on dark glass) */
+  --accent-purple: #7c3aed;
+  --accent-purple-hover: #6d28d9;
+  --accent-purple-text: #c4b5fd;
+  --accent-purple-soft: rgba(124, 58, 237, 0.22);
+  --accent-rose: #e11d74;
+  --accent-rose-soft: rgba(225, 29, 116, 0.22);
+
+  --status-info: #38bdf8;
+  --status-warning: #f59e0b;
+  --status-urgent: #ef4444;
+  --status-ok: #22c55e;
+
+  --hairline: rgba(255, 255, 255, 0.1);
+}

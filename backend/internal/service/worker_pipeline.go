@@ -1,0 +1,187 @@
+/*
+ * ==============================================================================
+ * SC Gallery Open-Source / Source-Available Edition
+ * Copyright (c) 2026 Surayut Chanthabun (Choke / Choke7850) - ToolsCenter
+ * License: PolyForm Noncommercial License 1.0.0 (Non-Commercial Use Only)
+ * Repository: https://github.com/Choke7850/Opensource-release-sc-gallery
+ * Commercial Licensing & Inquiries:
+ *   Email: choke16614@gmail.com | toolscenter.co@gmail.com
+ *   Web: https://www.toolscenter.co | https://www.toolscenter.site
+ *   Fastwork: https://fastwork.com/user/tool
+ *   Instagram: https://www.instagram.com/choke7850 | https://www.instagram.com/toolscenter.site
+ *   GitHub: https://github.com/Choke7850
+ * ==============================================================================
+ */
+
+package service
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"os"
+	"time"
+
+	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/Choke7850/sc-gallery-oss/internal/config"
+	"github.com/Choke7850/sc-gallery-oss/internal/domain"
+	"github.com/Choke7850/sc-gallery-oss/internal/imaging"
+	"github.com/Choke7850/sc-gallery-oss/internal/repository"
+	"github.com/Choke7850/sc-gallery-oss/internal/storage"
+)
+
+type WorkerPipeline struct {
+	cfg    *config.Config
+	photos *repository.PhotoRepo
+	jobs   *repository.JobRepo
+	fs     *storage.TieredFS
+	vips   *imaging.VipsProcessor
+	loc    *time.Location
+	log    *slog.Logger
+}
+
+func NewWorkerPipeline(
+	cfg *config.Config,
+	photos *repository.PhotoRepo,
+	jobs *repository.JobRepo,
+	fs *storage.TieredFS,
+	vips *imaging.VipsProcessor,
+	log *slog.Logger,
+) *WorkerPipeline {
+	loc, err := time.LoadLocation(cfg.AppTimezone)
+	if err != nil {
+		loc = time.FixedZone("ICT", 7*3600)
+	}
+	return &WorkerPipeline{
+		cfg:    cfg,
+		photos: photos,
+		jobs:   jobs,
+		fs:     fs,
+		vips:   vips,
+		loc:    loc,
+		log:    log,
+	}
+}
+
+// ProcessJob executes the 5-stage worker pipeline for a single claimed image_job:
+// 1. Validate magic bytes
+// 2. SHA-256 deduplication check
+// 3. Extract PDPA-safe EXIF (no GPS / no Serial)
+// 4. Generate stripped WebP Thumb + Preview via libvips, BlurHash, and EXDEV-safe move to HDD
+// 5. Commit photo=ready + job=done and remove staging temp file
+func (p *WorkerPipeline) ProcessJob(ctx context.Context, job *domain.ImageJob) error {
+	stagingAbs, err := p.fs.ResolveStaging(job.StagingPath)
+	if err != nil {
+		return p.failPermanent(ctx, job, "invalid staging path: "+err.Error())
+	}
+
+	// Stage 1: Verify file exists and magic bytes are a genuine supported image
+	f, err := os.Open(stagingAbs)
+	if err != nil {
+		return p.failRetryable(ctx, job, "open staging file: "+err.Error())
+	}
+	det, _, magicErr := storage.DetectReader(f)
+	_ = f.Close()
+	if magicErr != nil {
+		p.fs.RemoveStaging(job.StagingPath)
+		return p.failPermanent(ctx, job, "magic bytes validation failed: "+magicErr.Error())
+	}
+
+	// Stage 2: SHA-256 Deduplication
+	fileHash, _, err := storage.ComputeFileSHA256(stagingAbs)
+	if err != nil {
+		return p.failRetryable(ctx, job, "compute sha256: "+err.Error())
+	}
+	dup, err := p.photos.ExistsByFileHash(ctx, fileHash, job.PhotoID)
+	if err != nil {
+		return p.failRetryable(ctx, job, "check duplicate hash: "+err.Error())
+	}
+	if dup {
+		p.fs.RemoveStaging(job.StagingPath)
+		if err := p.photos.MarkDuplicateDeleted(ctx, job.PhotoID, job.ID); err != nil {
+			return err
+		}
+		p.log.Info("skipped duplicate photo upload", "photo_id", job.PhotoID, "job_id", job.ID)
+		return nil
+	}
+
+	// Stage 3: PDPA-Safe EXIF extraction
+	safeEXIF := imaging.ExtractSafeEXIF(stagingAbs, job.CreatedAt, p.loc)
+
+	// Stage 4: libvips WebP generation (Thumb 480px + Preview 1920px, strip metadata) + BlurHash
+	thumbRel := storage.ShardedRelPath(job.PhotoID, "webp")
+	previewRel := storage.ShardedRelPath(job.PhotoID, "webp")
+	origRel := storage.ShardedRelPath(job.PhotoID, det.Ext)
+
+	thumbAbs, err := p.fs.ResolveThumb(thumbRel)
+	if err != nil {
+		return p.failPermanent(ctx, job, "resolve thumb path: "+err.Error())
+	}
+	previewAbs, err := p.fs.ResolvePreview(previewRel)
+	if err != nil {
+		return p.failPermanent(ctx, job, "resolve preview path: "+err.Error())
+	}
+	origAbs, err := p.fs.ResolveOriginal(origRel)
+	if err != nil {
+		return p.failPermanent(ctx, job, "resolve original path: "+err.Error())
+	}
+
+	vipsRes, err := p.vips.ProcessImage(ctx, stagingAbs, thumbAbs, previewAbs)
+	if err != nil {
+		return p.failRetryable(ctx, job, "libvips processing failed: "+err.Error())
+	}
+
+	// Move validated original from SSD staging -> HDD originals (EXDEV-safe atomic cross-device move)
+	if err := storage.AtomicMoveCrossDevice(stagingAbs, origAbs); err != nil {
+		_ = os.Remove(thumbAbs)
+		_ = os.Remove(previewAbs)
+		return p.failRetryable(ctx, job, "move original to HDD: "+err.Error())
+	}
+
+	// Stage 5: Atomically mark photo ready and job done
+	if err := p.photos.MarkReadyWithJobDone(ctx, repository.ProcessedPhotoUpdate{
+		PhotoID:      job.PhotoID,
+		JobID:        job.ID,
+		FileHash:     fileHash,
+		MimeType:     det.MIME,
+		OriginalPath: origRel,
+		PreviewPath:  previewRel,
+		ThumbPath:    thumbRel,
+		BlurHash:     vipsRes.BlurHash,
+		Width:        vipsRes.Width,
+		Height:       vipsRes.Height,
+		CameraModel:  safeEXIF.CameraModel,
+		LensModel:    safeEXIF.LensModel,
+		TakenAt:      safeEXIF.TakenAt,
+	}); err != nil {
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) && pgErr.Code == "23505" {
+			_ = os.Remove(thumbAbs)
+			_ = os.Remove(previewAbs)
+			_ = os.Remove(origAbs)
+			p.log.Info("skipped concurrent duplicate photo on commit", "photo_id", job.PhotoID, "job_id", job.ID)
+			return p.photos.MarkDuplicateDeleted(ctx, job.PhotoID, job.ID)
+		}
+		return fmt.Errorf("commit ready photo %s: %w", job.PhotoID, err)
+	}
+
+	p.log.Info("processed photo successfully",
+		"photo_id", job.PhotoID,
+		"job_id", job.ID,
+		"width", vipsRes.Width,
+		"height", vipsRes.Height,
+		"camera", safeEXIF.CameraModel,
+	)
+	return nil
+}
+
+func (p *WorkerPipeline) failPermanent(ctx context.Context, job *domain.ImageJob, msg string) error {
+	p.log.Warn("image job failed permanently", "job_id", job.ID, "photo_id", job.PhotoID, "reason", msg)
+	return p.jobs.MarkRetryOrFailed(ctx, job.ID, msg, true)
+}
+
+func (p *WorkerPipeline) failRetryable(ctx context.Context, job *domain.ImageJob, msg string) error {
+	p.log.Warn("image job failed (retryable)", "job_id", job.ID, "photo_id", job.PhotoID, "attempt", job.Attempts, "reason", msg)
+	return p.jobs.MarkRetryOrFailed(ctx, job.ID, msg, false)
+}

@@ -1,0 +1,98 @@
+# Changelog
+
+All notable versions, features, UX improvements, security updates, and fixes for **SC Gallery** are documented in this file.
+
+**Copyright (c) 2026 Surayut Chanthabun (Choke / Choke7850) — ToolsCenter**  
+**License:** PolyForm Noncommercial License 1.0.0 ([LICENSE](./LICENSE))
+
+---
+
+## [v2.3.3] — 2026-12-13 (Public Source-Available Release)
+### Added
+- **Comprehensive SEO & Structured Data**: Added rich multilingual metadata, OpenGraph/Twitter Card definitions, canonical URL configuration, and `JSON-LD` (`WebSite`, `Organization`, `SearchAction`) schema in `frontend/src/app/layout.tsx`.
+- **Sanitized Source-Available Release Package**: Complete sanitization of all environment/host identifiers, embedded PolyForm Noncommercial 1.0.0 license headers in every source file, folder-level `README.md` documentation across the entire codebase, plus `ARCHITECTURE.md`, `SECURITY.md`, `CHANGELOG.md`, and `RELEASE_NOTES.md`.
+
+---
+
+## [v2.3.2] — 2026-12-13
+### Fixed & Improved
+- **Dedicated Total Requests Chart on `/admin/health`**: Split `Total Requests` into its own standalone SVG area chart so high-volume request counts no longer flatten lower-scale series (`Gallery Views`, `Peak Concurrent Visitors`, and `HTTP 4xx/5xx Errors`).
+
+---
+
+## [v2.3.1] — 2026-12-13
+### Added & Improved
+- **Freely Draggable Spring-Animated AI Dock**: Removed side mini-buttons from the floating AI pill and upgraded it with Pointer Events free-dragging across both PC and mobile, bouncy spring edge-snap to the nearest left/right screen edge, and persistent position storage.
+- **Decluttered Top Gallery Filter Strip**: Limited the top album strip to 3 primary albums plus a collapsible **"More Albums (+N)"** toggle and consolidated multiple raw date pills into a single compact date dropdown selector.
+
+---
+
+## [v2.3.0] — 2026-12-13
+### Added
+- **User UI Preferences & Settings Modal**: Added `ui-preferences.ts` and `ui-settings-modal.tsx` allowing users to show/hide the floating AI button, select corner anchor presets, adjust button size (`sm / md / lg`), and scale the entire website's font size (`92% / 100% / 110%`).
+- **Profile Menu AI & Settings Entry Points**: Added direct **"AI Face Search"** and **"Display & Floating Controls Settings"** buttons inside the account dropdown menu.
+- **Smart PC Right-Click Context Menu**: Added `pc-context-menu.tsx` providing context-aware actions when right-clicking photo cards (Original Download, Open Full Photo, Copy Link) and global quick navigation anywhere on desktop screens.
+- **Live AI Face Engine Status Card on `/admin/health`**: Added real-time monitoring of AI model readiness, execution provider (CUDA/CPU), indexed vs. total photos, total detected faces, average faces per photo, remaining queue, and progress bar.
+
+---
+
+## [v2.2.1] — 2026-12-13
+### Fixed & Improved
+- **Mobile Card Views for `/admin/health`**: Added native responsive mobile cards for the **User & Admin Activity Tracker** and **90-Day Log Explorer** so mobile administrators can trace logs and inspect JSON payloads without horizontal table clipping.
+- **Elevated Floating AI Dock Positioning**: Adjusted default vertical clearance so the floating AI button never overlaps the mobile floating gallery toolbar or desktop footer controls.
+
+---
+
+## [v2.2.0] — 2026-12-13
+### Added
+- **AI Face Search Microservice (`face-service`)**: Built internal Python FastAPI service powered by InsightFace (`buffalo_l`: SCRFD + ArcFace) with optional CUDA GPU acceleration and automatic CPU fallback.
+- **Database Schema & Background Face Indexer (`000018_create_ai_face_search.up.sql`)**: Added `photo_faces`, `user_face_consents`, and `user_face_profiles` tables plus an asynchronous Go indexer and in-memory L2-normalized cosine similarity search engine.
+- **Strict PDPA Biometric & Age 13+ Consent Flow**: Implemented explicit 2-checkbox consent verification (Age 13+ & guardian acknowledgment + Biometric Section 26 consent), RAM-only selfie processing, One-Time vs. Saved Profile modes, and 1-click consent revocation and profile deletion.
+- **Upgraded PDPA Privacy Policy (`/privacy`)**: Comprehensive privacy policy covering photography, organizational login, AI biometric data, minor protection, 90-day security logs, cookies, and takedown rights.
+- **Mobile `.ZIP` Uploader Compatibility**: Improved `<input type="file">` with `sr-only`, native `<label htmlFor>` trigger button, and mobile-compatible MIME types so `.zip` archives can be selected cleanly on iOS and Android devices.
+
+---
+
+## [v2.1.0] — 2026-12-13
+### Added
+- **Gallery Scroll & State Persistence**: Session/memory caching (`gallery-session-cache.ts`) preserving loaded photos, active filters, and exact scroll position across navigation and tab switches.
+- **End-of-Gallery Continuation Picker**: Interactive panel at the end of a gallery feed allowing users to append photos from another event inline or jump directly to another event / Shuffle mode.
+- **90-Day Comprehensive Activity Logging & Automated Backups (`000017_comprehensive_90day_logs.up.sql`)**: Async 4096-buffered `pgx.CopyFrom` batch logger recording every HTTP request, user/admin action, error, and client movement beacon (`page_view`, `photo_view`, `story_card_export`) with automated 6-hour `.jsonl.gz` + SHA-256 backups and strict 90-day post-backup pruning.
+- **8-Range `/admin/health` Observability Command Center**: Interactive multi-series SVG charts across `1h`, `4h`, `12h`, `24h`, `3d`, `7d`, `14d`, and `30d`, endpoint latency/error tables, device/browser/OS analytics, real-time User/Admin Activity Tracker, and searchable 90-Day Log Explorer.
+
+---
+
+## [v2.0.0] — 2026-12-13
+### Added
+- **Year-End Wrapped (`/wrapped`)**: Personal 5-slide interactive recap for authenticated organizational accounts with 9:16 downloadable summary card.
+- **Throwback / Shuffle Mode (`GET /api/v1/photos/random`)**: Endless random photo browsing across all events.
+- **Event Drop Alerts (`000016`)**: Coming Soon event cards with **"Notify Me When Photos Drop"** subscriptions and automatic bell + email dispatch when photographers publish photos.
+### Fixed
+- **Desktop Notification Bell Header**: Adjusted header alignment so badges and actions sit cleanly on a single row on PC screens.
+
+---
+
+## [v1.9.0] — 2026-12-13
+### Added
+- **Trending & Most Liked Modes**: Trending strip and popularity sorting across gallery feeds.
+- **9:16 IG Story Share Card**: Client-side canvas generator with zero-dependency QR code and Instagram icon trigger.
+- **Native-Feel Mobile Lightbox**: Continuous 3-slide swipe carousel with pinch-to-zoom and double-tap focal zoom (blocking browser viewport zoom).
+- **Exact Upload-Batch Notification Deep-Links**: Clicking an upload notification opens the exact newly uploaded batch directly.
+
+---
+
+## [v1.5.0 – v1.8.x] — Core Engagement, Notifications & Resumable ZIP Uploads
+### Added
+- **Photo Likes & Favorites (`000015`)**: Public likes and authenticated personal favorites (`/favorites`) with live count polling.
+- **Resumable Chunked `.ZIP` Uploader**: 32 MB chunked upload sessions with automatic resume on disconnect and server-side asynchronous extraction into the media worker queue.
+- **Notification Center & SMTP Mailer**: Bell notifications for uploads, announcements, and takedown updates plus optional SMTP email alerts.
+- **Initial System Health & Congestion Banner**: Live hardware telemetry polling and configurable traffic congestion warning banner.
+
+---
+
+## [v1.0.0 – v1.4.x] — Foundation Release
+### Added
+- **Core Gallery Engine**: Go + Chi REST API, PostgreSQL 16 schema, Next.js 15 App Router frontend, virtualized justified masonry layout, and BlurHash 3-stage image loading.
+- **Async Media Processing Worker**: Dedicated worker service generating WebP thumbnails/previews, computing BlurHash, and stripping EXIF GPS metadata automatically.
+- **Streaming Multi-Select ZIP Download**: Zero-RAM buffered streaming ZIP downloads of original full-resolution photos.
+- **Security & RBAC Foundation**: Google OAuth 2.0 domain allowlist, signed cookies, CSRF protection, constant-time security helpers, per-endpoint rate limiting, Nginx reverse proxy with `X-Accel-Redirect`, PDPA takedown workflow (`/my-reports`, `/admin/takedowns`), and full admin CRUD suite.

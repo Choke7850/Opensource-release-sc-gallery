@@ -1,0 +1,230 @@
+/*
+ * ==============================================================================
+ * SC Gallery Open-Source / Source-Available Edition
+ * Copyright (c) 2026 Surayut Chanthabun (Choke / Choke7850) - ToolsCenter
+ * License: PolyForm Noncommercial License 1.0.0 (Non-Commercial Use Only)
+ * Repository: https://github.com/Choke7850/Opensource-release-sc-gallery
+ * Commercial Licensing & Inquiries:
+ *   Email: choke16614@gmail.com | toolscenter.co@gmail.com
+ *   Web: https://www.toolscenter.co | https://www.toolscenter.site
+ *   Fastwork: https://fastwork.com/user/tool
+ *   Instagram: https://www.instagram.com/choke7850 | https://www.instagram.com/toolscenter.site
+ *   GitHub: https://github.com/Choke7850
+ * ==============================================================================
+ */
+
+package router
+
+import (
+	"log/slog"
+	"net/http"
+
+	"github.com/go-chi/chi/v5"
+	"golang.org/x/time/rate"
+	"github.com/Choke7850/sc-gallery-oss/internal/config"
+	"github.com/Choke7850/sc-gallery-oss/internal/domain"
+	"github.com/Choke7850/sc-gallery-oss/internal/http/handler"
+	"github.com/Choke7850/sc-gallery-oss/internal/http/middleware"
+	"github.com/Choke7850/sc-gallery-oss/internal/service"
+)
+
+func New(
+	cfg *config.Config,
+	log *slog.Logger,
+	authSvc *service.AuthService,
+	teleSvc *service.TelemetryService,
+	pubH *handler.PublicAuthHandler,
+	admH *handler.AdminUploadHandler,
+	faceH *handler.FaceHandler,
+) http.Handler {
+	r := chi.NewRouter()
+
+	r.Use(middleware.RequestID)
+	r.Use(middleware.RealIP)
+	r.Use(middleware.Recover(log))
+	r.Use(middleware.Telemetry(teleSvc))
+	r.Use(middleware.AccessLog(log))
+	r.Use(middleware.CORS(cfg))
+	r.Use(middleware.Authenticate(cfg, authSvc))
+	r.Use(middleware.ActivityLog(teleSvc))
+
+	// Distinct rate limit buckets per risk profile
+	galleryRL := middleware.NewIPRateLimiter(rate.Limit(30), 60)
+	authRL := middleware.NewIPRateLimiter(rate.Limit(0.5), 10)
+	zipRL := middleware.NewIPRateLimiter(rate.Limit(4.0/300.0), 4)            // 4 req / 5 min
+	takedownRL := middleware.NewUserOrIPRateLimiter(rate.Limit(5.0/3600.0), 5) // 5 req / hour
+	errorReportRL := middleware.NewIPRateLimiter(rate.Limit(5.0/300.0), 5)     // 5 req / 5 min
+	uploadRL := middleware.NewUserOrIPRateLimiter(rate.Limit(15.0), 100)
+
+	r.Route("/api/v1", func(v1 chi.Router) {
+		v1.Get("/health", pubH.Health)
+		v1.Get("/config/public", pubH.PublicConfig)
+		v1.Get("/status/traffic", pubH.PublicTrafficStatus)
+
+		// Auth endpoints
+		v1.Route("/auth", func(ar chi.Router) {
+			ar.With(authRL.Middleware).Get("/google/login", pubH.GoogleLogin)
+			ar.With(authRL.Middleware).Get("/callback/google", pubH.GoogleCallback)
+			ar.Get("/session", pubH.SessionStatus)
+			ar.With(middleware.RequireRole(domain.RoleStudent)).Get("/me", pubH.Me)
+			ar.With(middleware.RequireRole(domain.RoleStudent), middleware.RequireCSRF(authSvc)).Post("/logout", pubH.Logout)
+		})
+
+		// Public Gallery & Announcements
+		v1.Group(func(pub chi.Router) {
+			pub.Use(galleryRL.Middleware)
+			pub.Get("/announcements", pubH.ListActiveAnnouncements)
+			pub.Get("/notifications", pubH.ListPublicNotifications)
+			pub.Get("/events", pubH.ListPublicEvents)
+			pub.Get("/events/{slug}", pubH.GetPublicEvent)
+			pub.Get("/photographers", pubH.ListPublicPhotographers)
+			pub.Get("/photos", pubH.ListPublicPhotos)
+			pub.Get("/photos/facets", pubH.GetPublicPhotoFacets)
+			pub.Get("/photos/trending", pubH.ListTrendingPhotos)
+			pub.Get("/photos/random", pubH.ListRandomPhotos)
+			pub.Get("/photos/{idOrCode}", pubH.GetPublicPhotoDetail)
+			pub.Get("/photos/{idOrCode}/download", pubH.DownloadSinglePhoto)
+			pub.Get("/engagement/mine", pubH.GetEngagementMine)
+			pub.Post("/engagement/counts", pubH.GetEngagementCounts)
+		})
+
+		// Public Photo Like (anyone including guests; Same-Origin protected)
+		v1.With(galleryRL.Middleware, middleware.RequireSameOrigin(cfg)).Post("/photos/{id}/like", pubH.TogglePhotoLike)
+
+		// Smart Client Download Error Diagnostic Report (rate-limited + Same-Origin)
+		v1.With(errorReportRL.Middleware, middleware.RequireSameOrigin(cfg)).Post("/diagnostics/download-error", pubH.ReportDownloadError)
+
+		// Client UI Movement Beacon (page views, lightbox opens, story exports, zoom, shuffle — Same-Origin)
+		v1.With(galleryRL.Middleware, middleware.RequireSameOrigin(cfg)).Post("/telemetry/event", pubH.RecordClientTelemetryEvent)
+
+		// AI Face Search (GPU Accelerator (Optional) InsightFace — Strict PDPA & @school.example.edu Opt-in)
+		v1.With(galleryRL.Middleware).Get("/face/status", faceH.Status)
+		v1.Group(func(face chi.Router) {
+			face.Use(middleware.RequireRole(domain.RoleStudent))
+			face.Get("/face/my-photos", faceH.MyPhotos)
+			face.With(middleware.RequireCSRF(authSvc)).Post("/face/consent", faceH.AcceptConsent)
+			face.With(takedownRL.Middleware, middleware.RequireCSRF(authSvc)).Post("/face/search", faceH.SearchBySelfie)
+			face.With(middleware.RequireCSRF(authSvc)).Delete("/face/profile", faceH.DeleteProfile)
+		})
+
+		// Logged-in User Favorites, Likes, Wrapped, Event Drop Alerts & Personal Activity History
+		v1.Group(func(me chi.Router) {
+			me.Use(middleware.RequireRole(domain.RoleStudent))
+			me.With(middleware.RequireCSRF(authSvc)).Post("/photos/{id}/favorite", pubH.TogglePhotoFavorite)
+			me.With(middleware.RequireCSRF(authSvc)).Post("/events/{id}/drop-alert", pubH.ToggleEventDropAlert)
+			me.Get("/me/likes", pubH.ListMyLikes)
+			me.Get("/me/favorites", pubH.ListMyFavorites)
+			me.Get("/me/activity", pubH.GetMyActivity)
+			me.Get("/me/wrapped", pubH.GetMyWrapped)
+			me.Get("/me/event-alerts", pubH.ListMyEventAlerts)
+		})
+
+		// Bulk ZIP Streaming (strict rate limit + Same-Origin guard + HDD concurrency semaphore inside service)
+		v1.With(zipRL.Middleware, middleware.RequireSameOrigin(cfg)).Post("/downloads/zip", pubH.DownloadBulkZIP)
+
+		// Personal Notification Read Receipts
+		v1.With(middleware.RequireRole(domain.RoleStudent), middleware.RequireCSRF(authSvc)).Post("/notifications/{id}/read", pubH.MarkNotificationRead)
+		v1.With(middleware.RequireRole(domain.RoleStudent), middleware.RequireCSRF(authSvc)).Post("/notifications/read-all", pubH.MarkAllNotificationsRead)
+
+		// Student PDPA Takedowns
+		v1.Route("/takedowns", func(tr chi.Router) {
+			tr.Use(middleware.RequireRole(domain.RoleStudent))
+			tr.With(takedownRL.Middleware, middleware.RequireCSRF(authSvc)).Post("/", pubH.SubmitTakedown)
+			tr.Get("/mine", pubH.ListMyTakedowns)
+		})
+
+		// Photographer Batch Upload & Own Photos
+		v1.Route("/uploads", func(ur chi.Router) {
+			ur.Use(middleware.RequireRole(domain.RolePhotographer))
+			ur.With(uploadRL.Middleware, middleware.RequireCSRF(authSvc)).Post("/photo", admH.UploadPhoto)
+			ur.Get("/status", admH.UploadStatus)
+
+			// Strict Super Admin-Only Resumable Chunked ZIP Archive Upload
+			ur.Route("/zip", func(zr chi.Router) {
+				zr.Use(middleware.RequireRole(domain.RoleSuperAdmin))
+				zr.Get("/sessions", admH.ListZIPUploadSessions)
+				zr.Get("/{id}", admH.GetZIPUploadSession)
+				zr.With(middleware.RequireCSRF(authSvc)).Post("/init", admH.InitZIPUpload)
+				zr.With(middleware.RequireCSRF(authSvc)).Put("/{id}/chunks/{index}", admH.UploadZIPChunk)
+				zr.With(middleware.RequireCSRF(authSvc)).Post("/{id}/complete", admH.CompleteZIPUpload)
+				zr.With(middleware.RequireCSRF(authSvc)).Delete("/{id}", admH.CancelZIPUploadSession)
+			})
+		})
+
+		v1.Route("/photographer", func(pr chi.Router) {
+			pr.Use(middleware.RequireRole(domain.RolePhotographer))
+			pr.Get("/photos", admH.ListMyPhotos)
+			pr.With(middleware.RequireCSRF(authSvc)).Patch("/photos/{id}", admH.PatchPhoto)
+		})
+
+		// Admin & Photographer Portal
+		v1.Route("/admin", func(adm chi.Router) {
+			// Photographer+ accessible operational routes (ownership enforced inside service for delete/hide)
+			adm.Group(func(staff chi.Router) {
+				staff.Use(middleware.RequireRole(domain.RolePhotographer))
+				staff.Get("/dashboard/stats", admH.DashboardStats)
+				staff.Get("/notifications", admH.ListAdminNotifications)
+				staff.With(middleware.RequireCSRF(authSvc)).Post("/notifications/{id}/read", admH.MarkAdminNotificationRead)
+				staff.With(middleware.RequireCSRF(authSvc)).Post("/notifications/read-all", admH.MarkAllAdminNotificationsRead)
+				staff.Get("/photographers", admH.ListSelectablePhotographers)
+				staff.Get("/events", admH.ListAllEvents)
+				staff.With(middleware.RequireCSRF(authSvc)).Post("/events", admH.CreateEvent)
+				staff.With(middleware.RequireCSRF(authSvc)).Patch("/events/{id}", admH.UpdateEvent)
+				staff.Get("/events/{id}/albums", admH.ListEventAlbums)
+				staff.With(middleware.RequireCSRF(authSvc)).Post("/events/{id}/albums", admH.CreateAlbum)
+				staff.With(middleware.RequireCSRF(authSvc)).Patch("/albums/{albumId}", admH.UpdateAlbum)
+
+				staff.Get("/photos", admH.ListAdminPhotos)
+				staff.Get("/photos/{id}/detail", admH.GetAdminPhotoDetail)
+				staff.With(middleware.RequireCSRF(authSvc)).Patch("/photos/{id}", admH.PatchPhoto)
+				staff.With(middleware.RequireCSRF(authSvc)).Delete("/photos/{id}", admH.DeleteAdminPhoto)
+				staff.With(middleware.RequireCSRF(authSvc)).Post("/photos/bulk-action", admH.BulkAdminPhotos)
+			})
+
+			// Council Admin & Super Admin routes (Takedowns, Users, Announcements, Event/Album Delete)
+			adm.Group(func(onlyAdmin chi.Router) {
+				onlyAdmin.Use(middleware.RequireRole(domain.RoleAdmin))
+				onlyAdmin.Use(middleware.RequireCSRF(authSvc))
+
+				onlyAdmin.Delete("/events/{id}", admH.DeleteEvent)
+				onlyAdmin.Delete("/albums/{albumId}", admH.DeleteAlbum)
+				onlyAdmin.Post("/photos/{id}/reprocess", admH.ReprocessAdminPhoto)
+
+				onlyAdmin.Get("/takedowns", admH.ListAdminTakedowns)
+				onlyAdmin.Post("/takedowns/{id}/approve", admH.ApproveTakedown)
+				onlyAdmin.Post("/takedowns/{id}/reject", admH.RejectTakedown)
+
+				onlyAdmin.Get("/users", admH.ListUsers)
+				onlyAdmin.Post("/users", admH.InviteUser)
+				onlyAdmin.Patch("/users/{id}", admH.UpdateUser)
+
+				onlyAdmin.Get("/announcements", admH.ListAllAnnouncements)
+				onlyAdmin.Post("/announcements", admH.CreateAnnouncement)
+				onlyAdmin.Patch("/announcements/{id}", admH.UpdateAnnouncement)
+				onlyAdmin.Delete("/announcements/{id}", admH.DeleteAnnouncement)
+			})
+
+			// Strict Super Admin-Only System routes (System Health Telemetry, Worker Queue, Audit Logs, SMTP Test)
+			adm.Group(func(superAdmin chi.Router) {
+				superAdmin.Use(middleware.RequireRole(domain.RoleSuperAdmin))
+				superAdmin.Use(middleware.RequireCSRF(authSvc))
+
+				superAdmin.Get("/jobs", admH.ListJobs)
+				superAdmin.Post("/jobs/{id}/retry", admH.RetryJob)
+				superAdmin.Post("/jobs/retry-all-failed", admH.RetryAllFailedJobs)
+
+				superAdmin.Get("/audit-logs", admH.ListAuditLogs)
+				superAdmin.Post("/notifications/test-email", admH.SendTestEmail)
+				superAdmin.Get("/telemetry/overview", admH.TelemetryOverview)
+				superAdmin.Patch("/telemetry/settings", admH.UpdateTelemetrySettings)
+				superAdmin.Get("/telemetry/logs", admH.ListTelemetryLogs)
+				superAdmin.Get("/telemetry/users", admH.ListTelemetryTrackedUsers)
+				superAdmin.Get("/telemetry/backups", admH.ListTelemetryBackups)
+				superAdmin.Post("/telemetry/backups/run", admH.RunTelemetryBackupNow)
+				superAdmin.Get("/telemetry/backups/{id}/download", admH.DownloadTelemetryBackup)
+			})
+		})
+	})
+
+	return r
+}

@@ -1,0 +1,202 @@
+# ==============================================================================
+# SC Gallery Open-Source / Source-Available Edition
+# Copyright (c) 2026 Surayut Chanthabun (Choke / Choke7850) - ToolsCenter
+# License: PolyForm Noncommercial License 1.0.0 (Non-Commercial Use Only)
+# Repository: https://github.com/Choke7850/Opensource-release-sc-gallery
+# Commercial Licensing & Inquiries:
+#   Email: choke16614@gmail.com | toolscenter.co@gmail.com
+#   Web: https://www.toolscenter.co | https://www.toolscenter.site
+#   Fastwork: https://fastwork.com/user/tool
+#   Instagram: https://www.instagram.com/choke7850 | https://www.instagram.com/toolscenter.site
+#   GitHub: https://github.com/Choke7850
+# ==============================================================================
+#
+# Generic Container Stack Template
+# - Configure all values in your local `.env` file (see `.env.example`).
+# - No host ports are exposed by default; connect your preferred reverse proxy,
+#   ingress controller, or tunnel service to the internal `scphoto_internal` network,
+#   or uncomment `ports:` under `nginx` for local testing.
+# - GPU acceleration for `worker` and `face` is optional (uncomment the `deploy`
+#   block if your host has NVIDIA Container Toolkit installed).
+
+name: sc-gallery-oss
+
+services:
+  db:
+    image: postgres:16-alpine
+    container_name: scphoto_db
+    restart: unless-stopped
+    environment:
+      TZ: ${APP_TIMEZONE:?APP_TIMEZONE must be set}
+      PGPORT: ${SCPHOTO_DB_PORT:?SCPHOTO_DB_PORT must be set}
+      PGDATA: /var/lib/scphoto-pg/data
+      POSTGRES_USER: ${SCPHOTO_DB_USER:?SCPHOTO_DB_USER must be set}
+      POSTGRES_DB: ${SCPHOTO_DB_NAME:?SCPHOTO_DB_NAME must be set}
+      POSTGRES_PASSWORD: ${SCPHOTO_DB_PASSWORD:?SCPHOTO_DB_PASSWORD must be set}
+    command:
+      - postgres
+      - -c
+      - config_file=/etc/scphoto-pg/postgresql.conf
+      - -p
+      - ${SCPHOTO_DB_PORT:?SCPHOTO_DB_PORT must be set}
+    volumes:
+      - scphoto_pgdata:/var/lib/scphoto-pg/data
+      - ./infra/postgres/postgresql.conf:/etc/scphoto-pg/postgresql.conf:ro
+      - ./infra/postgres/init:/docker-entrypoint-initdb.d:ro
+    networks:
+      - scphoto_internal
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - pg_isready -p ${SCPHOTO_DB_PORT:?SCPHOTO_DB_PORT must be set} -U ${SCPHOTO_DB_USER:?SCPHOTO_DB_USER must be set} -d ${SCPHOTO_DB_NAME:?SCPHOTO_DB_NAME must be set}
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 15s
+
+  api:
+    build:
+      context: .
+      dockerfile: infra/docker/api.Dockerfile
+    container_name: scphoto_api
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      TZ: ${APP_TIMEZONE:?APP_TIMEZONE must be set}
+      SCPHOTO_DB_HOST: scphoto_db
+      MEDIA_ROOT: /srv/scphoto/media
+      ORIGINALS_ROOT: /srv/scphoto/originals/photos
+      FACE_SERVICE_URL: http://scphoto_face:${SCPHOTO_FACE_PORT:?SCPHOTO_FACE_PORT must be set}
+    volumes:
+      # [CONFIGURABLE] Point these bind mounts to your preferred storage paths
+      - ${HOST_SSD_MEDIA_ROOT:?HOST_SSD_MEDIA_ROOT must be set}/staging:/srv/scphoto/media/staging:rw
+      - ${HOST_SSD_MEDIA_ROOT:?HOST_SSD_MEDIA_ROOT must be set}/thumb:/srv/scphoto/media/thumb:rw
+      - ${HOST_SSD_MEDIA_ROOT:?HOST_SSD_MEDIA_ROOT must be set}/preview:/srv/scphoto/media/preview:rw
+      - ${HOST_SSD_MEDIA_ROOT:?HOST_SSD_MEDIA_ROOT must be set}/quarantine:/srv/scphoto/media/quarantine:rw
+      - ${HOST_HDD_ORIGINALS_ROOT:?HOST_HDD_ORIGINALS_ROOT must be set}/photos:/srv/scphoto/originals/photos:rw
+    depends_on:
+      db:
+        condition: service_healthy
+    networks:
+      - scphoto_internal
+    security_opt:
+      - no-new-privileges:true
+
+  worker:
+    build:
+      context: .
+      dockerfile: infra/docker/worker.Dockerfile
+    container_name: scphoto_worker
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      TZ: ${APP_TIMEZONE:?APP_TIMEZONE must be set}
+      SCPHOTO_DB_HOST: scphoto_db
+      MEDIA_ROOT: /srv/scphoto/media
+      ORIGINALS_ROOT: /srv/scphoto/originals/photos
+    volumes:
+      - ${HOST_SSD_MEDIA_ROOT:?HOST_SSD_MEDIA_ROOT must be set}/staging:/srv/scphoto/media/staging:rw
+      - ${HOST_SSD_MEDIA_ROOT:?HOST_SSD_MEDIA_ROOT must be set}/thumb:/srv/scphoto/media/thumb:rw
+      - ${HOST_SSD_MEDIA_ROOT:?HOST_SSD_MEDIA_ROOT must be set}/preview:/srv/scphoto/media/preview:rw
+      - ${HOST_SSD_MEDIA_ROOT:?HOST_SSD_MEDIA_ROOT must be set}/quarantine:/srv/scphoto/media/quarantine:rw
+      - ${HOST_HDD_ORIGINALS_ROOT:?HOST_HDD_ORIGINALS_ROOT must be set}/photos:/srv/scphoto/originals/photos:rw
+    depends_on:
+      db:
+        condition: service_healthy
+    networks:
+      - scphoto_internal
+    security_opt:
+      - no-new-privileges:true
+
+  face:
+    build:
+      context: .
+      dockerfile: infra/docker/face.Dockerfile
+    container_name: scphoto_face
+    restart: unless-stopped
+    environment:
+      TZ: ${APP_TIMEZONE:?APP_TIMEZONE must be set}
+      PREVIEW_ROOT: /srv/scphoto/media/preview
+      FACE_MODEL_NAME: ${FACE_MODEL_NAME:?FACE_MODEL_NAME must be set}
+      FACE_MIN_DET_SCORE: ${FACE_MIN_DET_SCORE:?FACE_MIN_DET_SCORE must be set}
+    volumes:
+      - ${HOST_SSD_MEDIA_ROOT:?HOST_SSD_MEDIA_ROOT must be set}/preview:/srv/scphoto/media/preview:ro
+      - scphoto_face_models:/home/scphoto/.insightface
+    networks:
+      - scphoto_internal
+    security_opt:
+      - no-new-privileges:true
+    # [OPTIONAL GPU ACCELERATION]
+    # Uncomment the block below if your deployment host supports CUDA / NVIDIA Container Toolkit.
+    # Without this block, the service automatically runs on CPUExecutionProvider.
+    # deploy:
+    #   resources:
+    #     reservations:
+    #       devices:
+    #         - driver: nvidia
+    #           count: 1
+    #           capabilities: [gpu, compute, utility]
+
+  web:
+    build:
+      context: .
+      dockerfile: infra/docker/web.Dockerfile
+    container_name: scphoto_web
+    restart: unless-stopped
+    environment:
+      TZ: ${APP_TIMEZONE:?APP_TIMEZONE must be set}
+      PORT: ${SCPHOTO_WEB_PORT:?SCPHOTO_WEB_PORT must be set}
+      HOSTNAME: 0.0.0.0
+      INTERNAL_API_BASE_URL: http://scphoto_api:${SCPHOTO_API_PORT:?SCPHOTO_API_PORT must be set}
+      NEXT_PUBLIC_GALLERY_HOST: ${GALLERY_PUBLIC_HOST:?GALLERY_PUBLIC_HOST must be set}
+      NEXT_PUBLIC_ADMIN_HOST: ${GALLERY_ADMIN_HOST:?GALLERY_ADMIN_HOST must be set}
+      NEXT_PUBLIC_IMG_HOST: ${GALLERY_IMG_HOST:?GALLERY_IMG_HOST must be set}
+    depends_on:
+      api:
+        condition: service_healthy
+    networks:
+      - scphoto_internal
+    security_opt:
+      - no-new-privileges:true
+
+  nginx:
+    build:
+      context: .
+      dockerfile: infra/docker/nginx.Dockerfile
+    container_name: scphoto_nginx
+    restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /tmp/nginx:uid=10101,gid=10101,mode=0755
+    volumes:
+      - ${HOST_SSD_MEDIA_ROOT:?HOST_SSD_MEDIA_ROOT must be set}/thumb:/srv/scphoto/media/thumb:ro
+      - ${HOST_SSD_MEDIA_ROOT:?HOST_SSD_MEDIA_ROOT must be set}/preview:/srv/scphoto/media/preview:ro
+      - ${HOST_HDD_ORIGINALS_ROOT:?HOST_HDD_ORIGINALS_ROOT must be set}/photos:/srv/scphoto/originals/photos:ro
+    depends_on:
+      api:
+        condition: service_healthy
+      web:
+        condition: service_healthy
+    networks:
+      - scphoto_internal
+    security_opt:
+      - no-new-privileges:true
+    # [CONFIGURABLE INGRESS]
+    # Uncomment for local development or behind an external reverse proxy:
+    # ports:
+    #   - "127.0.0.1:8081:8081"
+
+networks:
+  scphoto_internal:
+    name: scphoto_internal
+    driver: bridge
+
+volumes:
+  scphoto_pgdata:
+    name: scphoto_pgdata
+  scphoto_face_models:
+    name: scphoto_face_models

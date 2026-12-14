@@ -7,6 +7,35 @@ All notable versions, features, UX improvements, security updates, and fixes for
 
 ---
 
+## [v2.7.4.67] — 2026-12-15 (Security Hardening & Storage Performance Release)
+### Security Hardening (4-Phase Audit Remediation — 43 Findings Closed)
+- **Phase 1 — Auth, RBAC, PDPA Face-Lock & Draft Isolation**:
+  - Added per-user mutex locking (`lockUser`), fail-closed DB error handling, and `pdpa_delete` quota accounting in `FaceService` / `FaceRepo` so 7-day / 30-day Face-Lock limits cannot be bypassed.
+  - Restricted `student_id` edits to `super_admin` and blocked peer/higher-rank admin modifications.
+  - Enforced `e.is_published = TRUE AND a.is_published = TRUE` across all public gallery, download, AI Face/Vision, and engagement queries.
+  - Added photographer ownership & event-album membership checks in `PatchPhoto`, moved event/album PATCH endpoints to `admin`, stripped OAuth query strings from activity logs, and hardened redirect/OAuth state validation.
+- **Phase 2 — DoS, Resource Limits, Proxy IP Trust & Secret Isolation**:
+  - Enforced strict pixel decompression bomb caps (`MAX_IMAGE_PIXELS = 30M` in `face-service`, `20000px / 150MP` + `VIPS_DISC_THRESHOLD=100m` in `libvips`), `run_in_threadpool`, and panic recovery in EXIF/queue workers.
+  - Added bounded limits across selfie uploads (`16 MB`), chunked video report sessions (max 2/user, 20 global, MP4 `ftyp` whitelist, 30m cleanup loop), and ZIP uploads (`20 GiB` archive / `30 GiB` extracted cap + fail-closed SSD headroom checks).
+  - Mirrored strict rate/connection limits and disabled proxy buffering on the admin vhost; capped Nginx tmpfs to `64m,noexec,nosuid,nodev`; hardened `RealIP` and `RateLimiter` map caps; isolated secrets out of `worker` with HMAC-authenticated internal metrics; and enforced RFC SMTP address validation.
+- **Phase 3 — Privacy, CSRF, AI Cache, Network Segmentation & Container/DB Hardening**:
+  - Split admin release history (`admin-changelog.ts`) out of public JS bundles via dynamic import and stripped hardware/model/inventory fields from public `/api/v1/face/status`.
+  - Blocked `/admin` routes on the public host with `404`, hardened `RequireSameOrigin` to fail-closed + added `RequireCSRFIfAuthenticated`, HMAC-signed visitor cookies (`scphoto_vid`), and converted like/favorite toggles to atomic SQL.
+  - Added immediate AI vector cache eviction (`EvictPhotos`) on photo hide/delete/event/album deletion, incremental Vision AI cache updates, and `Bcc` + bounded `WaitGroup` worker pool in `NotificationService`.
+  - Segmented Docker networks into 3 zones (`scphoto_edge`, `scphoto_app`, `scphoto_data`), added `cap_drop: [ALL]` and `pids_limit`, enforced `use_safetensors=True` + optional constant-time `X-Internal-AI-Token` in `face-service`, added PostgreSQL query/idle-transaction timeouts + connection logging, URL-encoded DB DSNs, added CSP sandbox on report attachments, and included `security_headers.conf` on `/_internal_originals/`.
+- **Phase 4 — Defense-in-Depth & Hygiene**:
+  - Escaped `%`, `_`, `\` wildcards in `ILIKE ... ESCAPE '\'` queries and replaced `ORDER BY RANDOM()` with PK UUIDv4 pivot range scanning.
+  - Sanitized internal OS/stderr/Python error messages, gated `localhost` insecure cookie/OAuth mode behind non-production environments, blocked `/api/v1/photographer/` on the public host, added HSTS + rate/conn limits on the static image CDN, always emitted `Vary: Origin`, validated `X-Request-ID`/Webhook/Cloudflare Zone ID/`SafeJoin`, hardened backup/restore scripts, fixed `/my-reports` in `robots.ts`, and aligned `package.json` floors (`next@^15.5.29`, `react@^19.3.1`).
+### Performance & Operations
+- **SSD Write-Back Cache + Sequential HDD Archiver (`HDDArchiver`)**:
+  - Worker pipeline now stores validated full-resolution originals in `originals_cache` on SSD for zero-stall parallel ingestion during concurrent upload bursts (with automatic HDD fallback if SSD free space drops below 10 GiB), while a dedicated single-threaded sequential archiver (`backend/internal/service/hdd_archiver.go`) streams originals to HDD with `fsync` + size verification.
+  - Single downloads (`/_internal_originals_cache/` with `@fallback_hdd_originals`) and Bulk ZIP streaming read hot originals from SSD first with transparent zero-404 HDD fallback.
+- **Telemetry P95 Bug Fix & Upload Throughput Tuning**:
+  - Excluded long-running binary uploads/ZIP streams and admin traffic from public API P95 latency and `inFlight` congestion alerts.
+  - Tuned Nginx upload rate limits (`30r/s`, `burst=200`) and adjusted standard photographer batch limits to **25 photos per 30 seconds**.
+
+---
+
 ## [v2.7.1] — 2026-12-14
 ### Added & Improved
 - **Pre-Upload Photo Staging Preview & Review Studio (`/admin/upload`)**:

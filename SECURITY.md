@@ -1,30 +1,38 @@
 # Security Policy
 
-**SC Gallery — Open-Source / Source-Available Edition**  
+**SC Gallery — Open-Source / Source-Available Edition (`v2.7.4.67`)**  
 **Copyright (c) 2026 Surayut Chanthabun (Choke / Choke7850) — ToolsCenter**  
 **License:** PolyForm Noncommercial License 1.0.0 ([LICENSE](./LICENSE))
 
 ---
 
-## Security Architecture Principles
+## Security Architecture Principles (`v2.7.4.67`)
 
 1. **Zero-Default Secret & Port Policy**: All secrets, database credentials, hostnames, and internal service ports must be explicitly supplied via `.env` (Compose uses strict `${VAR:?...}` assertions with no unsafe fallback defaults).
-2. **Constant-Time Sensitive Comparisons**: Security-sensitive values (CSRF tokens, session tokens, HMAC signatures, OAuth state/nonce, and email domain checks) use constant-time helpers (`backend/internal/security`) to mitigate timing side-channels.
-3. **Least-Privilege Container Hardening**: Services run as non-root UID `10101` with `no-new-privileges:true`, isolated inside `scphoto_internal`, with Nginx running on a `read_only` root filesystem.
-4. **Internal-Only File Delivery**: Full-resolution originals are never directly exposed under a public web root; downloads are authorized by the Go API and served via Nginx internal `X-Accel-Redirect` with path-traversal validation.
-5. **Multi-Bucket Rate Limiting**: Separate token-bucket rate limiters protect gallery browsing, OAuth login, ZIP downloads, takedown submissions, error diagnostics, uploads, and AI face search.
-6. **PDPA & Biometric Safeguards**:
+2. **Constant-Time Sensitive Comparisons**: Security-sensitive values (CSRF tokens, session tokens, HMAC signatures, OAuth state/nonce, internal worker/AI tokens, and email domain checks) use constant-time helpers (`backend/internal/security`, Python `hmac.compare_digest`) to mitigate timing side-channels.
+3. **3-Zone Network Segmentation & Least-Privilege Containers**:
+   - Docker networks are segmented into `scphoto_edge` (ingress/Nginx), `scphoto_app` (Nginx, Web, API), and `scphoto_data` (API, Worker, PostgreSQL, AI Face/Vision) so edge and frontend containers cannot reach the database, worker, or AI microservice directly.
+   - Containers run as non-root UID `10101` with `no-new-privileges:true`, `cap_drop: [ALL]`, and `pids_limit`; Nginx runs with `read_only: true` and a `64m,noexec,nosuid,nodev` tmpfs.
+4. **Fail-Closed CSRF, Same-Origin & Signed Cookies**:
+   - State-changing endpoints enforce fail-closed `RequireSameOrigin`, `RequireCSRF` / `RequireCSRFIfAuthenticated`, and HMAC-signed visitor cookies (`scphoto_vid`).
+   - Admin routes return `404` on the public host, and `/api/v1/admin/`, `/api/v1/uploads/`, and `/api/v1/photographer/` return `403` at Nginx on the public vhost.
+5. **Internal-Only File Delivery & Decompression Bomb Protection**:
+   - Full-resolution originals are served only via Nginx internal `X-Accel-Redirect` (`/_internal_originals_cache/` with automatic `@fallback_hdd_originals`) with full `security_headers.conf` and path-traversal validation.
+   - Image decoding enforces strict pixel limits (`30M` px in Python AI, `20000px / 150MP` + `VIPS_DISC_THRESHOLD=100m` in `libvips`), and Vision AI enforces `use_safetensors=True`.
+6. **Multi-Bucket Rate Limiting & Database Hardening**:
+   - Separate rate/connection limiters protect gallery browsing, OAuth login, ZIP downloads, takedown/issue reports, uploads (`30r/s`, `burst=200`), AI endpoints, and static image CDN (with HSTS).
+   - PostgreSQL enforces `statement_timeout`, `idle_in_transaction_session_timeout`, connection/disconnection audit logging, escaped `ILIKE` queries, and URL-encoded DSN credentials.
+7. **PDPA & Biometric Face-Lock Safeguards**:
    - GPS and sensitive EXIF metadata are stripped automatically from public gallery renditions.
-   - AI Face Search is strictly opt-in for authenticated organizational accounts with logged Age 13+ / guardian acknowledgment and biometric consent (PDPA Sections 20 & 26).
-   - Uploaded selfies are processed strictly in RAM and never written to disk; saved face profiles store only irreversible 512-dimensional embeddings and can be permanently deleted in 1 click.
+   - AI Face Search requires authenticated organizational login with explicit Age 13+ / guardian acknowledgment and biometric consent (`2026-12-v2`), enforces per-user Face-Lock (1 account = 1 owner face, 1 change/7d, 2 changes/30d, auto-ban at 4 mismatch strikes), processes selfies strictly in RAM, and immediately evicts AI vector caches on photo hide/delete.
 
 ---
 
 ## Deployment Checklist Before Going Live
 
-- Generate unique 64-character random hex strings for `SESSION_SIGNING_SECRET`, `CSRF_SIGNING_SECRET`, and `DOWNLOAD_SIGNING_SECRET`.
-- Use a strong unique password for `SCPHOTO_DB_PASSWORD`.
-- Place TLS termination (HTTPS) in front of Nginx using your preferred reverse proxy, load balancer, or ingress controller.
+- Generate unique 64-character random hex strings for `SESSION_HMAC_KEY` and `CSRF_HMAC_KEY` (and optionally `AI_INTERNAL_TOKEN`).
+- Use a strong unique password (24+ chars) for `SCPHOTO_DB_PASSWORD`.
+- Place TLS termination (HTTPS) in front of Nginx using your preferred reverse proxy, load balancer, or tunnel service.
 - Run `infra/scripts/check-security-rules.ps1` before deploying changes.
 - Never commit `.env`, `client_secret*.json`, database dumps, or private certificates.
 

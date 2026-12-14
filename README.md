@@ -113,7 +113,7 @@ See also:
    ```bash
    cp .env.example .env
    ```
-   Edit `.env` and fill in your own domain names, strong random passwords/secrets (`SESSION_SIGNING_SECRET`, `CSRF_SIGNING_SECRET`, `DOWNLOAD_SIGNING_SECRET`), Google OAuth credentials, allowed email domain, and storage directory paths.
+   Edit `.env` and fill in your own domain names, strong random passwords/secrets (`SESSION_HMAC_KEY`, `CSRF_HMAC_KEY`, `SCPHOTO_DB_PASSWORD`), Google OAuth credentials, allowed email domain, and storage directory paths.
 3. **Customize your organization branding**:
    - Replace `frontend/public/logo.svg` with your own school/organization logo.
    - Update organization name, contact links, and release metadata in `frontend/src/lib/app-meta.ts` and `frontend/src/app/layout.tsx`.
@@ -121,7 +121,7 @@ See also:
    ```bash
    docker compose up -d --build
    ```
-   Database migrations (`000001` through `000018`) run automatically on `api` startup.
+   Database migrations (`000001` through `000021`) run automatically on `api` startup.
 
 ---
 

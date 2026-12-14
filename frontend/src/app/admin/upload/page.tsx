@@ -26,7 +26,7 @@ import { ZipResumableUploader } from "@/components/admin/zip-resumable-uploader"
 import { UploadStagingPreview } from "@/components/admin/upload-staging-preview";
 import { isAdminRole, type AlbumSummary, type EventSummary, type PhotographerBrief } from "@/types/api";
 
-const STANDARD_MAX_BATCH = 20;
+const STANDARD_MAX_BATCH = 25;
 
 export default function AdminUploadPage() {
   const { user } = useAuth();
@@ -243,9 +243,9 @@ export default function AdminUploadPage() {
 
               {selectedPhotographer.instagram_handle ? (
                 <a
-                  href={`https://www.instagram.com/${selectedPhotographer.instagram_handle.replace(/^@/, "")}`}
+                  href={`https://www.instagram.com/${encodeURIComponent(selectedPhotographer.instagram_handle.replace(/^@/, ""))}`}
                   target="_blank"
-                  rel="noreferrer"
+                  rel="noopener noreferrer"
                   className="inline-flex items-center gap-1 rounded-full bg-[var(--accent-rose-soft)] px-3 py-1 text-[11px] font-medium text-[var(--accent-rose)]"
                 >
                   <span>IG {selectedPhotographer.instagram_handle}</span>

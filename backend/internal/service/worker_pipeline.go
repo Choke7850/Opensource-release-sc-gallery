@@ -18,9 +18,10 @@ package service
 import (
 	"context"
 	"errors"
-	"fmt"
+	"io"
 	"log/slog"
 	"os"
+	"path/filepath"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgconn"
@@ -32,13 +33,14 @@ import (
 )
 
 type WorkerPipeline struct {
-	cfg    *config.Config
-	photos *repository.PhotoRepo
-	jobs   *repository.JobRepo
-	fs     *storage.TieredFS
-	vips   *imaging.VipsProcessor
-	loc    *time.Location
-	log    *slog.Logger
+	cfg      *config.Config
+	photos   *repository.PhotoRepo
+	jobs     *repository.JobRepo
+	fs       *storage.TieredFS
+	vips     *imaging.VipsProcessor
+	archiver *HDDArchiver
+	loc      *time.Location
+	log      *slog.Logger
 }
 
 func NewWorkerPipeline(
@@ -62,6 +64,10 @@ func NewWorkerPipeline(
 		loc:    loc,
 		log:    log,
 	}
+}
+
+func (p *WorkerPipeline) SetArchiver(a *HDDArchiver) {
+	p.archiver = a
 }
 
 // ProcessJob executes the 5-stage worker pipeline for a single claimed image_job:
@@ -127,16 +133,32 @@ func (p *WorkerPipeline) ProcessJob(ctx context.Context, job *domain.ImageJob) e
 		return p.failPermanent(ctx, job, "resolve original path: "+err.Error())
 	}
 
+	// Prefer Samsung PM883 SSD write-back cache for parallel zero-stall ingestion,
+	// falling back to direct Exos HDD write only if SSD free space drops below 10 GiB.
+	const minSSDCacheFreeBytes uint64 = 10 * 1024 * 1024 * 1024
+	useSSDCache := false
+	var targetOrigAbs string
+	if cacheAbs, cErr := p.fs.ResolveOriginalCache(origRel); cErr == nil {
+		ssdStat := storage.StatDiskUsage(p.fs.ThumbDir())
+		if ssdStat.TotalBytes == 0 || ssdStat.FreeBytes >= minSSDCacheFreeBytes {
+			targetOrigAbs = cacheAbs
+			useSSDCache = true
+		}
+	}
+	if !useSSDCache {
+		targetOrigAbs = origAbs
+	}
+
 	vipsRes, err := p.vips.ProcessImage(ctx, stagingAbs, thumbAbs, previewAbs)
 	if err != nil {
 		return p.failRetryable(ctx, job, "libvips processing failed: "+err.Error())
 	}
 
-	// Move validated original from SSD staging -> HDD originals (EXDEV-safe atomic cross-device move)
-	if err := storage.AtomicMoveCrossDevice(stagingAbs, origAbs); err != nil {
+	// Copy validated original from SSD staging -> PM883 originals_cache (or HDD fallback), preserving staging until DB commit succeeds
+	if err := copyFileAtomic(stagingAbs, targetOrigAbs); err != nil {
 		_ = os.Remove(thumbAbs)
 		_ = os.Remove(previewAbs)
-		return p.failRetryable(ctx, job, "move original to HDD: "+err.Error())
+		return p.failRetryable(ctx, job, "store original file: "+err.Error())
 	}
 
 	// Stage 5: Atomically mark photo ready and job done
@@ -155,15 +177,22 @@ func (p *WorkerPipeline) ProcessJob(ctx context.Context, job *domain.ImageJob) e
 		LensModel:    safeEXIF.LensModel,
 		TakenAt:      safeEXIF.TakenAt,
 	}); err != nil {
+		_ = os.Remove(thumbAbs)
+		_ = os.Remove(previewAbs)
+		_ = os.Remove(targetOrigAbs)
 		var pgErr *pgconn.PgError
 		if errors.As(err, &pgErr) && pgErr.Code == "23505" {
-			_ = os.Remove(thumbAbs)
-			_ = os.Remove(previewAbs)
-			_ = os.Remove(origAbs)
+			_ = os.Remove(stagingAbs)
 			p.log.Info("skipped concurrent duplicate photo on commit", "photo_id", job.PhotoID, "job_id", job.ID)
 			return p.photos.MarkDuplicateDeleted(ctx, job.PhotoID, job.ID)
 		}
-		return fmt.Errorf("commit ready photo %s: %w", job.PhotoID, err)
+		return p.failRetryable(ctx, job, "commit ready photo: "+err.Error())
+	}
+
+	// Remove SSD staging temp file ONLY after DB commit succeeded
+	_ = os.Remove(stagingAbs)
+	if useSSDCache && p.archiver != nil {
+		p.archiver.Notify()
 	}
 
 	p.log.Info("processed photo successfully",
@@ -184,4 +213,40 @@ func (p *WorkerPipeline) failPermanent(ctx context.Context, job *domain.ImageJob
 func (p *WorkerPipeline) failRetryable(ctx context.Context, job *domain.ImageJob, msg string) error {
 	p.log.Warn("image job failed (retryable)", "job_id", job.ID, "photo_id", job.PhotoID, "attempt", job.Attempts, "reason", msg)
 	return p.jobs.MarkRetryOrFailed(ctx, job.ID, msg, false)
+}
+
+func copyFileAtomic(src, dst string) error {
+	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+		return err
+	}
+	in, err := os.Open(src)
+	if err != nil {
+		return err
+	}
+	defer in.Close()
+
+	tmp := dst + ".part"
+	out, err := os.OpenFile(tmp, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o644)
+	if err != nil {
+		return err
+	}
+	if _, err := io.Copy(out, in); err != nil {
+		_ = out.Close()
+		_ = os.Remove(tmp)
+		return err
+	}
+	if err := out.Sync(); err != nil {
+		_ = out.Close()
+		_ = os.Remove(tmp)
+		return err
+	}
+	if err := out.Close(); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	if err := os.Rename(tmp, dst); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	return nil
 }

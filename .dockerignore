@@ -2,11 +2,23 @@
 .env
 .env.*
 client_secret*.json
+*.pem
+*.key
+*.p12
+*.pfx
+*.csv
+ข้อมูลสมาชิกสภานักเรียน_*.csv
 **/node_modules
 **/.next
+**/tsconfig.tsbuildinfo
+**/__pycache__
+.local-snapshots
+opensource-release
 tools
 docs
 *.log
 รูปที่ต้องอัพโหลด
 รายชื่อทุกคนใน นนวิท
 HANDOFF_SUMMARY_*.md
+security_audit_*.md
+SECURITY_REPORT_*.md

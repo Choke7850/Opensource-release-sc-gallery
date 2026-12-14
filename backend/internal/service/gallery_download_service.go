@@ -182,7 +182,7 @@ func (s *GalleryDownloadService) GetPublicPhotoDetail(ctx context.Context, idOrC
 	if err != nil {
 		return nil, err
 	}
-	if rec == nil || rec.Visibility == domain.VisibilityDeleted {
+	if rec == nil || rec.Visibility == domain.VisibilityDeleted || !rec.EventIsPublished || !rec.AlbumIsPublished {
 		return nil, domain.ErrNotFound
 	}
 	if rec.Visibility == domain.VisibilityHidden {
@@ -213,7 +213,7 @@ func (s *GalleryDownloadService) PrepareSingleDownload(ctx context.Context, idOr
 	if err != nil {
 		return nil, err
 	}
-	if rec == nil || rec.ProcessingStatus != domain.PhotoReady || rec.Visibility != domain.VisibilityPublic {
+	if rec == nil || rec.ProcessingStatus != domain.PhotoReady || rec.Visibility != domain.VisibilityPublic || !rec.EventIsPublished || !rec.AlbumIsPublished {
 		return nil, domain.ErrNotFound
 	}
 	if err := security.ValidateShardedRelPath(rec.OriginalPath); err != nil {
@@ -225,10 +225,15 @@ func (s *GalleryDownloadService) PrepareSingleDownload(ctx context.Context, idOr
 		s.tele.RecordSingleDownload(rec.FileSize)
 	}
 
+	accelPrefix := "/_internal_originals/"
+	if _, inCache, rErr := s.fs.ResolveOriginalReadable(rec.OriginalPath); rErr == nil && inCache {
+		accelPrefix = "/_internal_originals_cache/"
+	}
+
 	return &SingleDownloadPlan{
 		PhotoID:           rec.ID,
 		ShortCode:         rec.ShortCode,
-		AccelRedirectPath: "/_internal_originals/" + rec.OriginalPath,
+		AccelRedirectPath: accelPrefix + rec.OriginalPath,
 		DownloadFilename:  buildCleanDownloadName(rec.EventSlug, rec.ShortCode, rec.OriginalPath),
 		ContentType:       rec.MimeType,
 	}, nil
@@ -300,6 +305,7 @@ func (s *GalleryDownloadService) StreamBulkZIP(ctx context.Context, w http.Respo
 	w.Header().Set("X-Accel-Buffering", "no")
 	w.WriteHeader(http.StatusOK)
 
+	rc := http.NewResponseController(w)
 	zw := zip.NewWriter(w)
 	buf := make([]byte, 256*1024)
 	usedNames := make(map[string]int, len(records))
@@ -308,11 +314,19 @@ func (s *GalleryDownloadService) StreamBulkZIP(ctx context.Context, w http.Respo
 		if ctx.Err() != nil {
 			break
 		}
-		absPath, err := s.fs.ResolveOriginal(rec.OriginalPath)
+		// Per-file write deadline prevents Slowloris clients from holding zipSem indefinitely
+		_ = rc.SetWriteDeadline(time.Now().Add(45 * time.Second))
+		absPath, inCache, err := s.fs.ResolveOriginalReadable(rec.OriginalPath)
 		if err != nil {
 			continue
 		}
 		f, err := os.Open(absPath)
+		if err != nil && inCache && os.IsNotExist(err) {
+			// Archiver moved the file from SSD cache to Exos HDD right before open; transparently open HDD copy
+			if hddPath, hErr := s.fs.ResolveOriginal(rec.OriginalPath); hErr == nil {
+				f, err = os.Open(hddPath)
+			}
+		}
 		if err != nil {
 			continue
 		}

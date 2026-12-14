@@ -199,8 +199,12 @@ func (r *VisionRepo) LoadAllActiveVectors(ctx context.Context) ([]CachedVisionVe
 		SELECT v.photo_id, v.primary_category, v.tags_text, v.embedding
 		FROM photo_vision_index v
 		INNER JOIN photos p ON p.id = v.photo_id
+		INNER JOIN events e ON e.id = p.event_id
+		INNER JOIN albums a ON a.id = p.album_id
 		WHERE p.processing_status = 'ready'
 		  AND p.visibility = 'public'
+		  AND e.is_published = TRUE
+		  AND a.is_published = TRUE
 		  AND v.status = 'indexed'
 		  AND array_length(v.embedding, 1) >= 256`
 	rows, err := r.pool.Query(ctx, q)

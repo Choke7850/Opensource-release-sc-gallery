@@ -24,6 +24,7 @@ import (
 	"log/slog"
 	"mime"
 	"net"
+	"net/mail"
 	"net/smtp"
 	"strings"
 	"sync"
@@ -214,11 +215,16 @@ func (m *SMTPMailer) sendOnce(visibleTo, envelopeRcpts []string, msg EmailMessag
 	if err := client.Mail(m.username); err != nil {
 		return fmt.Errorf("smtp mail from: %w", err)
 	}
+	accepted := 0
 	for _, rcpt := range envelopeRcpts {
 		if err := client.Rcpt(rcpt); err != nil {
 			m.log.Warn("smtp_rcpt_rejected", "rcpt", rcpt, "error", err.Error())
 			continue
 		}
+		accepted++
+	}
+	if accepted == 0 {
+		return fmt.Errorf("smtp: zero recipients accepted")
 	}
 	wc, err := client.Data()
 	if err != nil {
@@ -398,15 +404,30 @@ func renderHTMLEmail(msg EmailMessage) string {
 	)
 }
 
+func sanitizeSMTPAddress(raw string) (string, bool) {
+	trimmed := strings.ToLower(strings.TrimSpace(raw))
+	if len(trimmed) < 3 || len(trimmed) > 254 {
+		return "", false
+	}
+	if strings.ContainsAny(trimmed, "\r\n\t <>\",;:\\") {
+		return "", false
+	}
+	parsed, err := mail.ParseAddress(trimmed)
+	if err != nil || !strings.EqualFold(parsed.Address, trimmed) {
+		return "", false
+	}
+	return trimmed, true
+}
+
 func dedupeAddresses(list []string) []string {
 	seen := make(map[string]struct{}, len(list))
 	out := make([]string, 0, len(list))
 	for _, raw := range list {
-		c := strings.ToLower(strings.TrimSpace(raw))
-		if len(c) < 3 || !strings.Contains(c, "@") {
+		c, ok := sanitizeSMTPAddress(raw)
+		if !ok {
 			continue
 		}
-		if _, ok := seen[c]; ok {
+		if _, dup := seen[c]; dup {
 			continue
 		}
 		seen[c] = struct{}{}
@@ -418,13 +439,15 @@ func dedupeAddresses(list []string) []string {
 func dedupeAddressesExcluding(list, exclude []string) []string {
 	blocked := make(map[string]struct{}, len(exclude))
 	for _, raw := range exclude {
-		blocked[strings.ToLower(strings.TrimSpace(raw))] = struct{}{}
+		if c, ok := sanitizeSMTPAddress(raw); ok {
+			blocked[c] = struct{}{}
+		}
 	}
 	seen := make(map[string]struct{}, len(list))
 	out := make([]string, 0, len(list))
 	for _, raw := range list {
-		c := strings.ToLower(strings.TrimSpace(raw))
-		if len(c) < 3 || !strings.Contains(c, "@") {
+		c, ok := sanitizeSMTPAddress(raw)
+		if !ok {
 			continue
 		}
 		if _, skip := blocked[c]; skip {

@@ -16,8 +16,12 @@
 package handler
 
 import (
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"net/http"
+	"net/url"
 	"os"
 	"strconv"
 	"strings"
@@ -126,7 +130,7 @@ func (h *PublicAuthHandler) PublicTrafficStatus(w http.ResponseWriter, r *http.R
 // --- Google OAuth 2.0 ---
 
 func (h *PublicAuthHandler) cookieOptionsForHost(reqHost, cookieName string) (domainAttr string, secure bool) {
-	if isLocalHost(reqHost) {
+	if !security.SecureEqualFold(h.cfg.AppEnv, "production") && isLocalHost(reqHost) {
 		return "", false
 	}
 	// RFC 6265bis: __Host- cookies MUST have Secure=true, Path=/, and NO Domain attribute (prevents Cookie Tossing)
@@ -183,7 +187,7 @@ func (h *PublicAuthHandler) GoogleCallback(w http.ResponseWriter, r *http.Reques
 	})
 
 	if oauthErr := r.URL.Query().Get("error"); oauthErr != "" {
-		http.Redirect(w, r, "/?auth_error="+oauthErr, http.StatusFound)
+		http.Redirect(w, r, "/?auth_error="+url.QueryEscape(oauthErr), http.StatusFound)
 		return
 	}
 
@@ -201,7 +205,7 @@ func (h *PublicAuthHandler) GoogleCallback(w http.ResponseWriter, r *http.Reques
 		if ae, ok := domain.AsAppError(err); ok {
 			code = ae.Code
 		}
-		http.Redirect(w, r, "/?auth_error="+code, http.StatusFound)
+		http.Redirect(w, r, "/?auth_error="+url.QueryEscape(code), http.StatusFound)
 		return
 	}
 
@@ -567,30 +571,48 @@ func (h *PublicAuthHandler) DownloadBulkZIP(w http.ResponseWriter, r *http.Reque
 
 const visitorCookieName = "scphoto_vid"
 
+func (h *PublicAuthHandler) signVisitorID(rawID string) string {
+	mac := hmac.New(sha256.New, h.cfg.SessionHMACKey)
+	_, _ = mac.Write([]byte("scphoto-vid-v1:" + rawID))
+	return rawID + "." + hex.EncodeToString(mac.Sum(nil))[:24]
+}
+
+func (h *PublicAuthHandler) verifySignedVisitorID(cookieVal string) (string, bool) {
+	parts := strings.SplitN(strings.TrimSpace(cookieVal), ".", 2)
+	if len(parts) != 2 || len(parts[0]) < 16 || len(parts[0]) > 64 || len(parts[1]) != 24 {
+		return "", false
+	}
+	expected := h.signVisitorID(parts[0])
+	if !security.SecureEqual(expected, strings.TrimSpace(cookieVal)) {
+		return "", false
+	}
+	return parts[0], true
+}
+
 func (h *PublicAuthHandler) getOrCreateVisitorKey(w http.ResponseWriter, r *http.Request, createIfMissing bool) string {
 	if c, err := r.Cookie(visitorCookieName); err == nil {
-		val := strings.TrimSpace(c.Value)
-		if len(val) >= 16 && len(val) <= 96 {
-			return "v:" + val
+		if verifiedID, ok := h.verifySignedVisitorID(c.Value); ok {
+			return "v:" + verifiedID
 		}
 	}
 	if !createIfMissing {
 		return ""
 	}
-	tok, err := security.RandomToken(24)
+	rawID, err := security.RandomToken(24)
 	if err != nil {
-		return "v:" + uuid.NewString()
+		rawID = uuid.NewString()
 	}
+	signed := h.signVisitorID(rawID)
 	http.SetCookie(w, &http.Cookie{
 		Name:     visitorCookieName,
-		Value:    tok,
+		Value:    signed,
 		Path:     "/",
 		MaxAge:   365 * 24 * 3600,
 		HttpOnly: true,
-		Secure:   h.cfg.AppEnv == "production" || r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https"),
+		Secure:   strings.EqualFold(h.cfg.AppEnv, "production") || r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https"),
 		SameSite: http.SameSiteLaxMode,
 	})
-	return "v:" + tok
+	return "v:" + rawID
 }
 
 func (h *PublicAuthHandler) claimVisitorLikesIfNeeded(w http.ResponseWriter, r *http.Request, user *domain.User) {
@@ -971,6 +993,10 @@ func parsePhotoFilterFromQuery(r *http.Request, includeHidden bool) (domain.Phot
 	uploadedFrom := parseUploadTime(q.Get("uploaded_from"))
 	uploadedTo := parseUploadTime(q.Get("uploaded_to"))
 
+	statusFilter := ""
+	if includeHidden {
+		statusFilter = strings.TrimSpace(q.Get("status"))
+	}
 	return domain.PhotoFilter{
 		EventSlug:       strings.TrimSpace(q.Get("event")),
 		AlbumSlugs:      albums,
@@ -990,7 +1016,7 @@ func parsePhotoFilterFromQuery(r *http.Request, includeHidden bool) (domain.Phot
 		UploadedByID:    uploadedByID,
 		UploadedFrom:    uploadedFrom,
 		UploadedTo:      uploadedTo,
-		StatusFilter:    strings.TrimSpace(q.Get("status")),
+		StatusFilter:    statusFilter,
 	}, nil
 }
 
@@ -1018,7 +1044,7 @@ func (h *PublicAuthHandler) MarkNotificationRead(w http.ResponseWriter, r *http.
 		httpserver.WriteError(w, r, domain.ErrNotFound)
 		return
 	}
-	if err := h.notifs.MarkRead(r.Context(), user.ID, id); err != nil {
+	if err := h.notifs.MarkRead(r.Context(), user.ID, id, false); err != nil {
 		httpserver.WriteError(w, r, err)
 		return
 	}

@@ -152,6 +152,9 @@ func (r *ZIPUploadRepo) RecordChunkUploaded(ctx context.Context, id uuid.UUID, c
 	if sess == nil {
 		return nil, nil
 	}
+	if sess.Status != domain.ZIPStatusUploading {
+		return nil, domain.NewError(409, "ZIP_SESSION_NOT_UPLOADING", "เซสชันอัปโหลดนี้ไม่ได้อยู่ในสถานะรอรับชิ้นส่วนแล้ว", nil)
+	}
 
 	already := false
 	for _, idx := range sess.UploadedChunks {
@@ -179,7 +182,7 @@ func (r *ZIPUploadRepo) RecordChunkUploaded(ctx context.Context, id uuid.UUID, c
 		SET uploaded_chunks = $2::jsonb,
 		    uploaded_bytes = $3,
 		    updated_at = NOW()
-		WHERE id = $1
+		WHERE id = $1 AND status = 'uploading'
 		RETURNING `+zipSessionColumns,
 		id, string(raw), sess.UploadedBytes,
 	)

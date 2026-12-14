@@ -43,11 +43,12 @@ func NewTieredFS(mediaRoot, originalsRoot string) *TieredFS {
 	}
 }
 
-func (fs *TieredFS) StagingDir() string    { return filepath.Join(fs.mediaRoot, "staging") }
-func (fs *TieredFS) ThumbDir() string      { return filepath.Join(fs.mediaRoot, "thumb") }
-func (fs *TieredFS) PreviewDir() string    { return filepath.Join(fs.mediaRoot, "preview") }
-func (fs *TieredFS) QuarantineDir() string { return filepath.Join(fs.mediaRoot, "quarantine") }
-func (fs *TieredFS) OriginalsDir() string  { return fs.originalsRoot }
+func (fs *TieredFS) StagingDir() string        { return filepath.Join(fs.mediaRoot, "staging") }
+func (fs *TieredFS) OriginalsCacheDir() string { return filepath.Join(fs.mediaRoot, "originals_cache") }
+func (fs *TieredFS) ThumbDir() string          { return filepath.Join(fs.mediaRoot, "thumb") }
+func (fs *TieredFS) PreviewDir() string        { return filepath.Join(fs.mediaRoot, "preview") }
+func (fs *TieredFS) QuarantineDir() string     { return filepath.Join(fs.mediaRoot, "quarantine") }
+func (fs *TieredFS) OriginalsDir() string      { return fs.originalsRoot }
 
 // ShardedRelPath creates a 2-level hash-sharded relative path using UUID hex characters:
 // e.g. a1/b2/a1b2c3d4-....webp
@@ -127,6 +128,30 @@ func (fs *TieredFS) ResolveOriginal(relPath string) (string, error) {
 		return "", err
 	}
 	return security.SafeJoin(fs.OriginalsDir(), relPath)
+}
+
+func (fs *TieredFS) ResolveOriginalCache(relPath string) (string, error) {
+	if err := security.ValidateShardedRelPath(relPath); err != nil {
+		return "", err
+	}
+	return security.SafeJoin(fs.OriginalsCacheDir(), relPath)
+}
+
+// ResolveOriginalReadable checks the PM883 SSD write-back cache first for hot newly-uploaded photos,
+// falling back to the Seagate Exos HDD archive.
+func (fs *TieredFS) ResolveOriginalReadable(relPath string) (absPath string, inCache bool, err error) {
+	cachePath, err := fs.ResolveOriginalCache(relPath)
+	if err != nil {
+		return "", false, err
+	}
+	if _, statErr := os.Stat(cachePath); statErr == nil {
+		return cachePath, true, nil
+	}
+	hddPath, err := fs.ResolveOriginal(relPath)
+	if err != nil {
+		return "", false, err
+	}
+	return hddPath, false, nil
 }
 
 func (fs *TieredFS) ResolveThumb(relPath string) (string, error) {
@@ -297,6 +322,9 @@ func (fs *TieredFS) DeletePhotoFiles(thumbRel, previewRel, origRel, stagingRel s
 		}
 	}
 	if origRel != "" {
+		if p, err := fs.ResolveOriginalCache(origRel); err == nil {
+			_ = os.Remove(p)
+		}
 		if p, err := fs.ResolveOriginal(origRel); err == nil {
 			_ = os.Remove(p)
 		}

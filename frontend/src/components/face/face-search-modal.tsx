@@ -616,6 +616,7 @@ export function FaceSearchModal({ open, onClose }: FaceSearchModalProps) {
                           <Link
                             href={`/p/${m.photo.short_code}`}
                             target="_blank"
+                            rel="noopener noreferrer"
                             className="block aspect-[4/3] overflow-hidden"
                           >
                             {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -642,6 +643,7 @@ export function FaceSearchModal({ open, onClose }: FaceSearchModalProps) {
                               <Link
                                 href={`/p/${m.photo.short_code}`}
                                 target="_blank"
+                                rel="noopener noreferrer"
                                 className="inline-flex h-7 w-7 items-center justify-center rounded-full bg-[var(--surface)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
                                 title="เปิดดูรูป"
                               >

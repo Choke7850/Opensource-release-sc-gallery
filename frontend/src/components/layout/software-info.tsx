@@ -15,10 +15,10 @@
  * ==============================================================================
  */
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import { Mail, Info, ExternalLink, History, ShieldCheck, Code2, Scale, BookOpen, Bug } from "lucide-react";
-import { APP_META } from "@/lib/app-meta";
+import { APP_META, type ReleaseNote } from "@/lib/app-meta";
 import { AdaptiveSheet } from "@/components/ui/adaptive-sheet";
 import { GitHubIcon } from "@/components/layout/opensource-showcase";
 
@@ -51,6 +51,18 @@ export function SoftwareInfoSheet({
   mode?: "public" | "admin";
 }) {
   const isAdminView = mode === "admin";
+  const [releases, setReleases] = useState<ReleaseNote[]>([]);
+
+  useEffect(() => {
+    if (!open || !isAdminView || releases.length > 0) return;
+    let cancelled = false;
+    void import("@/lib/admin-changelog").then((mod) => {
+      if (!cancelled) setReleases(mod.ADMIN_RELEASE_NOTES);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [open, isAdminView, releases.length]);
   return (
     <AdaptiveSheet
       open={open}
@@ -190,7 +202,7 @@ export function SoftwareInfoSheet({
               <History className="h-4 w-4 text-[var(--accent-purple)]" />
               ประวัติการอัปเดต (Changelog)
             </h4>
-            {APP_META.releases.map((rel) => (
+            {releases.map((rel) => (
               <div
                 key={rel.version}
                 className="rounded-2xl border border-[var(--hairline)] bg-[var(--surface)] p-4"
@@ -436,7 +448,19 @@ export function PublicFooter({ hiddenOnDesktop = false }: { hiddenOnDesktop?: bo
  */
 export function AdminSoftwareCard() {
   const [open, setOpen] = useState(false);
-  const latest = APP_META.releases[0];
+  const [latest, setLatest] = useState<ReleaseNote | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    void import("@/lib/admin-changelog").then((mod) => {
+      if (!cancelled && mod.ADMIN_RELEASE_NOTES.length > 0) {
+        setLatest(mod.ADMIN_RELEASE_NOTES[0]);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   return (
     <>
@@ -460,7 +484,7 @@ export function AdminSoftwareCard() {
             <a
               href={APP_META.contactInstagramUrl}
               target="_blank"
-              rel="noreferrer"
+              rel="noopener noreferrer"
               className="inline-flex h-9 items-center gap-1.5 rounded-full bg-[var(--surface-subtle)] px-3.5 text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--surface-hover)]"
             >
               <InstagramIcon className="h-3.5 w-3.5 text-[var(--accent-rose)]" />
@@ -484,19 +508,21 @@ export function AdminSoftwareCard() {
           </div>
         </div>
 
-        <div className="mt-4 rounded-xl bg-[var(--surface-subtle)]/70 p-3.5">
-          <p className="text-xs font-semibold text-[var(--text-primary)]">
-            มีอะไรใหม่ใน {latest.version} — {latest.title}
-          </p>
-          <ul className="mt-2 space-y-1 text-xs text-[var(--text-secondary)]">
-            {latest.changes.map((c, idx) => (
-              <li key={idx} className="flex items-start gap-2">
-                <span className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--accent-purple)]" />
-                <span>{c}</span>
-              </li>
-            ))}
-          </ul>
-        </div>
+        {latest && (
+          <div className="mt-4 rounded-xl bg-[var(--surface-subtle)]/70 p-3.5">
+            <p className="text-xs font-semibold text-[var(--text-primary)]">
+              มีอะไรใหม่ใน {latest.version} — {latest.title}
+            </p>
+            <ul className="mt-2 space-y-1 text-xs text-[var(--text-secondary)]">
+              {latest.changes.map((c, idx) => (
+                <li key={idx} className="flex items-start gap-2">
+                  <span className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--accent-purple)]" />
+                  <span>{c}</span>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
       </section>
 
       <SoftwareInfoSheet open={open} onClose={() => setOpen(false)} mode="admin" />

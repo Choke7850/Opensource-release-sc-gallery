@@ -51,6 +51,11 @@ $dbUser = $envMap['SCPHOTO_DB_USER']
 $dbPort = $envMap['SCPHOTO_DB_PORT']
 $retentionDays = [int]$envMap['BACKUP_RETENTION_DAYS']
 
+if ($dbPort -notmatch '^\d{4,5}$') { throw "Invalid SCPHOTO_DB_PORT value." }
+if ($dbUser -notmatch '^[A-Za-z0-9_-]{1,63}$') { throw "Invalid SCPHOTO_DB_USER value." }
+if ($dbName -notmatch '^[A-Za-z0-9_-]{1,63}$') { throw "Invalid SCPHOTO_DB_NAME value." }
+if ($retentionDays -lt 1 -or $retentionDays -gt 3650) { throw "Invalid BACKUP_RETENTION_DAYS value." }
+
 $tmpFile = Join-Path $backupDir "${dbName}_${timestamp}.dump.part"
 $finalFile = Join-Path $backupDir "${dbName}_${timestamp}.dump"
 

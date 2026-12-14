@@ -17,6 +17,41 @@
 
 import { useEffect, useRef } from "react";
 import { useToast } from "@/components/ui/toast-provider";
+import { readCSRFCookie } from "@/lib/api-client";
+
+const REDACT_QUERY_KEYS = new Set([
+  "code",
+  "state",
+  "nonce",
+  "token",
+  "access_token",
+  "id_token",
+  "secret",
+  "csrf",
+  "key",
+]);
+
+function sanitizeUrlForTelemetry(raw: string): string {
+  try {
+    const u = new URL(raw, typeof window !== "undefined" ? window.location.origin : "https://gallery.example.org");
+    u.hash = "";
+    for (const k of Array.from(u.searchParams.keys())) {
+      const lk = k.toLowerCase();
+      if (REDACT_QUERY_KEYS.has(lk) || lk.includes("token") || lk.includes("secret") || lk.includes("password")) {
+        u.searchParams.set(k, "[REDACTED]");
+      }
+    }
+    return u.toString().slice(0, 500);
+  } catch {
+    return typeof window !== "undefined" ? window.location.origin + window.location.pathname : "";
+  }
+}
+
+function redactSensitiveText(text: string): string {
+  return text
+    .replace(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g, "[EMAIL]")
+    .replace(/([?&](?:code|state|token|access_token|id_token|secret|csrf)=)[^&#\s]+/gi, "$1[REDACTED]");
+}
 
 const SESSION_REPORTED_KEY = "scphoto_auto_reported_fps_v1";
 const MAX_AUTO_REPORTS_PER_SESSION = 4;
@@ -105,8 +140,8 @@ export function AutoErrorReporter() {
       if (typeof window === "undefined") return;
       if (typeof navigator !== "undefined" && !navigator.onLine) return;
 
-      const pageUrl = window.location.pathname + window.location.search;
-      const fp = computeFingerprint(payload.category, payload.title, pageUrl);
+      const pageUrl = sanitizeUrlForTelemetry(window.location.href);
+      const fp = computeFingerprint(payload.category, payload.title, window.location.pathname);
       const reported = loadReportedSet();
       if (reported.has(fp) || inFlightRef.current.has(fp)) return;
       if (reported.size >= MAX_AUTO_REPORTS_PER_SESSION) return;
@@ -116,17 +151,20 @@ export function AutoErrorReporter() {
       saveReportedSet(reported);
 
       try {
+        const headers: Record<string, string> = { "Content-Type": "application/json" };
+        const csrf = readCSRFCookie();
+        if (csrf) headers["X-CSRF-Token"] = csrf;
         const res = await fetch("/api/v1/reports/auto", {
           method: "POST",
           credentials: "include",
-          headers: { "Content-Type": "application/json" },
+          headers,
           body: JSON.stringify({
             category: payload.category,
-            title: payload.title.slice(0, 180),
-            description: payload.description.slice(0, 2800),
-            page_url: window.location.href.slice(0, 500),
+            title: redactSensitiveText(payload.title).slice(0, 180),
+            description: redactSensitiveText(payload.description).slice(0, 2800),
+            page_url: pageUrl,
             error_fingerprint: fp,
-            error_stack: (payload.stack || "").slice(0, 3800),
+            error_stack: redactSensitiveText(payload.stack || "").slice(0, 3800),
           }),
         });
         if (res.ok) {

@@ -19,7 +19,7 @@ RUN addgroup -g 10101 -S scphoto \
     && rm -rf /etc/nginx/conf.d/* /etc/nginx/nginx.conf \
     && mkdir -p /tmp/nginx/client_temp /tmp/nginx/proxy_temp /tmp/nginx/fastcgi_temp \
                 /tmp/nginx/uwsgi_temp /tmp/nginx/scgi_temp \
-                /srv/scphoto/media/thumb /srv/scphoto/media/preview /srv/scphoto/originals/photos \
+                /srv/scphoto/media/originals_cache /srv/scphoto/media/thumb /srv/scphoto/media/preview /srv/scphoto/originals/photos \
     && chown -R 10101:10101 /tmp/nginx /var/cache/nginx /var/log/nginx
 
 COPY infra/nginx/nginx.conf /etc/nginx/nginx.conf

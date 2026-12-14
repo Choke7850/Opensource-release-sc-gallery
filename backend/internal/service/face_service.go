@@ -42,6 +42,11 @@ const (
 	defaultFaceSearchLimit         = 120
 )
 
+type userLockEntry struct {
+	mu   sync.Mutex
+	refs int
+}
+
 type FaceService struct {
 	repo       *repository.FaceRepo
 	serviceURL string
@@ -51,6 +56,34 @@ type FaceService struct {
 
 	mu    sync.RWMutex
 	faces []domain.PhotoFaceRecord
+
+	userLocksMu sync.Mutex
+	userLocks   map[uuid.UUID]*userLockEntry
+}
+
+func (s *FaceService) lockUser(userID uuid.UUID) func() {
+	s.userLocksMu.Lock()
+	if s.userLocks == nil {
+		s.userLocks = make(map[uuid.UUID]*userLockEntry)
+	}
+	entry, ok := s.userLocks[userID]
+	if !ok {
+		entry = &userLockEntry{}
+		s.userLocks[userID] = entry
+	}
+	entry.refs++
+	s.userLocksMu.Unlock()
+
+	entry.mu.Lock()
+	return func() {
+		entry.mu.Unlock()
+		s.userLocksMu.Lock()
+		entry.refs--
+		if entry.refs <= 0 {
+			delete(s.userLocks, userID)
+		}
+		s.userLocksMu.Unlock()
+	}
 }
 
 func NewFaceService(repo *repository.FaceRepo, serviceURL, imgHost string, log *slog.Logger) *FaceService {
@@ -97,6 +130,25 @@ func (s *FaceService) Start(ctx context.Context) {
 			}
 		}
 	}()
+}
+
+func (s *FaceService) EvictPhotos(ids ...uuid.UUID) {
+	if len(ids) == 0 {
+		return
+	}
+	removeSet := make(map[uuid.UUID]struct{}, len(ids))
+	for _, id := range ids {
+		removeSet[id] = struct{}{}
+	}
+	s.mu.Lock()
+	kept := s.faces[:0]
+	for _, rec := range s.faces {
+		if _, drop := removeSet[rec.PhotoID]; !drop {
+			kept = append(kept, rec)
+		}
+	}
+	s.faces = kept
+	s.mu.Unlock()
 }
 
 func (s *FaceService) reloadCache(ctx context.Context) error {
@@ -300,6 +352,8 @@ func (s *FaceService) RecordConsent(ctx context.Context, userID uuid.UUID, age13
 }
 
 func (s *FaceService) RevokeAndDeleteProfile(ctx context.Context, userID uuid.UUID, ip string) error {
+	unlock := s.lockUser(userID)
+	defer unlock()
 	return s.repo.RevokeConsentAndDeleteProfile(ctx, userID, ip)
 }
 
@@ -315,6 +369,10 @@ type extractUploadResponse struct {
 }
 
 func (s *FaceService) SearchBySelfie(ctx context.Context, userID uuid.UUID, filename string, imageBytes []byte, _ bool, threshold float32, ip string) (*domain.FaceSearchResponse, error) {
+	// Serialize per-user biometric enrollment/update requests to eliminate TOCTOU race conditions
+	unlock := s.lockUser(userID)
+	defer unlock()
+
 	consent, err := s.repo.GetActiveConsent(ctx, userID)
 	if err != nil {
 		return nil, err
@@ -331,27 +389,31 @@ func (s *FaceService) SearchBySelfie(ctx context.Context, userID uuid.UUID, file
 		return nil, domain.NewError(http.StatusForbidden, "FACE_BANNED", "บัญชีนี้ถูกระงับสิทธิ์การใช้งานระบบ AI ค้นหาใบหน้าถาวร เนื่องจากตรวจพบการนำภาพใบหน้าบุคคลอื่นมาใช้งานเกินกำหนด (4 ครั้ง)", nil)
 	}
 
-	// Check weekly (1/7d) and monthly (2/30d) change quotas BEFORE allowing an update or re-enrollment
+	// Check weekly (1/7d) and monthly (2/30d) change quotas BEFORE allowing an update or re-enrollment (fail-closed)
 	hasAnchor := len(sec.AnchorEmbedding) == domain.FaceEmbeddingDim
-	priorEnroll, _ := s.repo.HasPriorEnrollment(ctx, userID)
+	priorEnroll, err := s.repo.HasPriorEnrollment(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
 	isChange := hasAnchor || priorEnroll
 	if isChange {
 		c7, c30, nextAt, qErr := s.repo.GetFaceQuotaUsage(ctx, userID)
-		if qErr == nil {
-			if c30 >= domain.FaceMaxChangesPer30Days {
-				msg := "คุณเปลี่ยนรูปใบหน้าครบโควตา 2 ครั้งภายใน 30 วันแล้ว"
-				if nextAt != nil {
-					msg += fmt.Sprintf(" (เปลี่ยนได้อีกครั้งวันที่ %s)", nextAt.Format("02/01/2006 15:04"))
-				}
-				return nil, domain.NewError(http.StatusTooManyRequests, "FACE_MONTHLY_LIMIT", msg, nil)
+		if qErr != nil {
+			return nil, qErr
+		}
+		if c30 >= domain.FaceMaxChangesPer30Days {
+			msg := "คุณเปลี่ยนหรือลบและลงทะเบียนใบหน้าใหม่ครบโควตา 2 ครั้งภายใน 30 วันแล้ว"
+			if nextAt != nil {
+				msg += fmt.Sprintf(" (ทำรายการได้อีกครั้งวันที่ %s)", nextAt.Format("02/01/2006 15:04"))
 			}
-			if c7 >= domain.FaceMaxChangesPer7Days {
-				msg := "คุณเปลี่ยนรูปใบหน้าไปแล้วในสัปดาห์นี้ (จำกัดสัปดาห์ละ 1 ครั้ง)"
-				if nextAt != nil {
-					msg += fmt.Sprintf(" เปลี่ยนได้อีกครั้งวันที่ %s", nextAt.Format("02/01/2006 15:04"))
-				}
-				return nil, domain.NewError(http.StatusTooManyRequests, "FACE_WEEKLY_LIMIT", msg, nil)
+			return nil, domain.NewError(http.StatusTooManyRequests, "FACE_MONTHLY_LIMIT", msg, nil)
+		}
+		if c7 >= domain.FaceMaxChangesPer7Days {
+			msg := "คุณเปลี่ยนหรือลบข้อมูลใบหน้าไปแล้วในสัปดาห์นี้ (จำกัดสัปดาห์ละ 1 ครั้ง)"
+			if nextAt != nil {
+				msg += fmt.Sprintf(" ทำรายการได้อีกครั้งวันที่ %s", nextAt.Format("02/01/2006 15:04"))
 			}
+			return nil, domain.NewError(http.StatusTooManyRequests, "FACE_WEEKLY_LIMIT", msg, nil)
 		}
 	}
 
@@ -382,7 +444,7 @@ func (s *FaceService) SearchBySelfie(ctx context.Context, userID uuid.UUID, file
 	}
 	defer resp.Body.Close()
 
-	rawResp, _ := io.ReadAll(resp.Body)
+	rawResp, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
 	var parsed extractUploadResponse
 	_ = json.Unmarshal(rawResp, &parsed)
 
@@ -404,7 +466,10 @@ func (s *FaceService) SearchBySelfie(ctx context.Context, userID uuid.UUID, file
 	if hasAnchor {
 		simToAnchor = dotProduct(queryVec, sec.AnchorEmbedding)
 		if simToAnchor < ownerFaceIdentityThreshold {
-			strikes, banned, _ := s.repo.RecordMismatchStrike(ctx, userID, simToAnchor, ip)
+			strikes, banned, strikeErr := s.repo.RecordMismatchStrike(ctx, userID, simToAnchor, ip)
+			if strikeErr != nil {
+				s.log.Error("face_mismatch_strike_record_failed", "user_id", userID, "err", strikeErr)
+			}
 			s.log.Warn("face_identity_mismatch", "user_id", userID, "similarity", simToAnchor, "strikes", strikes, "banned", banned, "ip", ip)
 			if banned {
 				return nil, domain.NewError(
@@ -451,7 +516,11 @@ func (s *FaceService) SearchBySavedProfile(ctx context.Context, userID uuid.UUID
 	if consent == nil || !consent.BiometricConsented || !consent.AgeConfirmed13Plus || consent.PolicyVersion != domain.FacePolicyVersion {
 		return nil, domain.NewError(http.StatusForbidden, "CONSENT_REQUIRED", "มีการอัปเดตนโยบายความปลอดภัย AI (v2) กรุณาอ่านและยืนยันเงื่อนไขใหม่ก่อนใช้งาน", nil)
 	}
-	if sec, err := s.repo.GetUserSecurity(ctx, userID); err == nil && sec != nil && sec.IsPermanentlyBanned {
+	sec, err := s.repo.GetUserSecurity(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
+	if sec != nil && sec.IsPermanentlyBanned {
 		return nil, domain.NewError(http.StatusForbidden, "FACE_BANNED", "บัญชีนี้ถูกระงับสิทธิ์การใช้งานระบบ AI ค้นหาใบหน้าถาวร", nil)
 	}
 	started := time.Now()

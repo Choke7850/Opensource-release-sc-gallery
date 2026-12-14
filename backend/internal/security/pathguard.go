@@ -47,14 +47,18 @@ func GenerateShortCode() (string, error) {
 
 // SafeJoin ensures relPath stays strictly inside rootDir without path traversal.
 func SafeJoin(rootDir, relPath string) (string, error) {
+	trimmed := strings.TrimSpace(relPath)
+	if trimmed == "" {
+		return "", fmt.Errorf("empty relative path")
+	}
 	cleanRoot := filepath.Clean(rootDir)
-	cleanRel := filepath.Clean(strings.TrimPrefix(relPath, "/"))
-	if strings.HasPrefix(cleanRel, "..") || filepath.IsAbs(cleanRel) {
+	cleanRel := filepath.Clean(strings.TrimPrefix(trimmed, "/"))
+	if cleanRel == "" || cleanRel == "." || strings.HasPrefix(cleanRel, "..") || filepath.IsAbs(cleanRel) {
 		return "", fmt.Errorf("invalid relative path")
 	}
 	joined := filepath.Join(cleanRoot, cleanRel)
 	relCheck, err := filepath.Rel(cleanRoot, joined)
-	if err != nil || strings.HasPrefix(relCheck, "..") {
+	if err != nil || relCheck == "." || strings.HasPrefix(relCheck, "..") {
 		return "", fmt.Errorf("path escapes root directory")
 	}
 	return joined, nil

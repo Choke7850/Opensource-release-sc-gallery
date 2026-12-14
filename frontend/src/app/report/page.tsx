@@ -122,11 +122,34 @@ function ReportPageContent() {
   const videoInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
+    const sanitizeSameOriginPrefill = (raw: string): string => {
+      const trimmed = raw.trim();
+      if (!trimmed) return "";
+      if (trimmed.startsWith("/") && !trimmed.startsWith("//") && !trimmed.includes("\\")) {
+        return trimmed.slice(0, 500);
+      }
+      try {
+        const u = new URL(trimmed);
+        if (
+          (u.protocol === "https:" || u.protocol === "http:") &&
+          typeof window !== "undefined" &&
+          u.origin === window.location.origin
+        ) {
+          u.hash = "";
+          return u.toString().slice(0, 500);
+        }
+      } catch {
+        // ignore invalid URL
+      }
+      return "";
+    };
     const fromParam = searchParams.get("from");
     if (fromParam) {
-      setPageUrl(fromParam);
+      const safe = sanitizeSameOriginPrefill(fromParam);
+      if (safe) setPageUrl(safe);
     } else if (typeof document !== "undefined" && document.referrer) {
-      setPageUrl(document.referrer);
+      const safe = sanitizeSameOriginPrefill(document.referrer);
+      if (safe) setPageUrl(safe);
     }
     if (searchParams.get("urgent") === "1") {
       setUrgency("urgent");

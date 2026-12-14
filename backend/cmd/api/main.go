@@ -99,6 +99,7 @@ func main() {
 	visionSvc := service.NewVisionService(visionRepo, os.Getenv("FACE_SERVICE_URL"), cfg.GalleryImgHost, log)
 	visionSvc.Start(ctx)
 	gallerySvc.SetVisionService(visionSvc)
+	opsSvc.SetAIServices(faceSvc, visionSvc)
 	issueReportSvc := service.NewIssueReportService(cfg, issueReportRepo, auditRepo, notifSvc, log)
 
 	// Periodic cleanup of expired sessions

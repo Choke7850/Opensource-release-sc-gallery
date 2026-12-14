@@ -548,9 +548,9 @@ export default function SchoolWrappedPage() {
                     {stats.top_photographer?.instagram_handle && (
                       <div>
                         <a
-                          href={`https://www.instagram.com/${stats.top_photographer.instagram_handle.replace(/^@/, "")}`}
+                          href={`https://www.instagram.com/${encodeURIComponent(stats.top_photographer.instagram_handle.replace(/^@/, ""))}`}
                           target="_blank"
-                          rel="noreferrer"
+                          rel="noopener noreferrer"
                           className="inline-flex h-10 items-center gap-2 rounded-full bg-[var(--accent-rose-soft)] px-4 text-xs font-semibold text-[var(--accent-rose)] transition-opacity hover:opacity-85"
                         >
                           <InstagramIcon className="h-4 w-4" />

@@ -135,7 +135,7 @@ func (r *Runner) runSlot(ctx context.Context, slot int) {
 		}(job.ID)
 
 		jobCtx, cancelJob := context.WithTimeout(ctx, 4*time.Minute)
-		err = r.processor.ProcessJob(jobCtx, job)
+		err = r.safeProcessJob(jobCtx, job)
 		cancelJob()
 		stopHB()
 
@@ -145,4 +145,15 @@ func (r *Runner) runSlot(ctx context.Context, slot int) {
 		// Immediately check for next queued job when busy
 		idleTimer.Reset(25 * time.Millisecond)
 	}
+}
+
+func (r *Runner) safeProcessJob(ctx context.Context, job *domain.ImageJob) (err error) {
+	defer func() {
+		if rec := recover(); rec != nil {
+			r.log.Error("worker job panic recovered", "job_id", job.ID, "panic", fmt.Sprint(rec))
+			_ = r.jobs.MarkRetryOrFailed(context.Background(), job.ID, "unexpected image parser error", true)
+			err = fmt.Errorf("panic recovered during job %d", job.ID)
+		}
+	}()
+	return r.processor.ProcessJob(ctx, job)
 }

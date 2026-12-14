@@ -56,6 +56,8 @@ func New(
 	zipRL := middleware.NewIPRateLimiter(rate.Limit(4.0/300.0), 4)            // 4 req / 5 min
 	takedownRL := middleware.NewUserOrIPRateLimiter(rate.Limit(5.0/3600.0), 5) // 5 req / hour
 	errorReportRL := middleware.NewIPRateLimiter(rate.Limit(5.0/300.0), 5)     // 5 req / 5 min
+	videoChunkRL := middleware.NewUserOrIPRateLimiter(rate.Limit(1.0), 24)     // 1 chunk/sec, burst 24
+	meRL := middleware.NewUserOrIPRateLimiter(rate.Limit(10.0), 25)            // 10 req/sec, burst 25
 	uploadRL := middleware.NewUserOrIPRateLimiter(rate.Limit(15.0), 100)
 
 	r.Route("/api/v1", func(v1 chi.Router) {
@@ -90,21 +92,21 @@ func New(
 			pub.Post("/engagement/counts", pubH.GetEngagementCounts)
 		})
 
-		// Public Photo Like (anyone including guests; Same-Origin protected)
-		v1.With(galleryRL.Middleware, middleware.RequireSameOrigin(cfg)).Post("/photos/{id}/like", pubH.TogglePhotoLike)
+		// Public Photo Like (anyone including guests; Same-Origin + CSRF when logged in)
+		v1.With(galleryRL.Middleware, middleware.RequireSameOrigin(cfg), middleware.RequireCSRFIfAuthenticated(authSvc)).Post("/photos/{id}/like", pubH.TogglePhotoLike)
 
-		// Smart Client Download Error Diagnostic Report (rate-limited + Same-Origin)
-		v1.With(errorReportRL.Middleware, middleware.RequireSameOrigin(cfg)).Post("/diagnostics/download-error", pubH.ReportDownloadError)
+		// Smart Client Download Error Diagnostic Report (rate-limited + Same-Origin + CSRF when logged in)
+		v1.With(errorReportRL.Middleware, middleware.RequireSameOrigin(cfg), middleware.RequireCSRFIfAuthenticated(authSvc)).Post("/diagnostics/download-error", pubH.ReportDownloadError)
 
 		// Public System Issue Reports (text-only allows guest; images/video require login+CSRF inside handler) + Auto Error Monitor
 		v1.With(takedownRL.Middleware, middleware.RequireSameOrigin(cfg)).Post("/reports", reportH.SubmitManual)
-		v1.With(errorReportRL.Middleware, middleware.RequireSameOrigin(cfg)).Post("/reports/auto", reportH.SubmitAuto)
+		v1.With(errorReportRL.Middleware, middleware.RequireSameOrigin(cfg), middleware.RequireCSRFIfAuthenticated(authSvc)).Post("/reports/auto", reportH.SubmitAuto)
 		v1.Group(func(rv chi.Router) {
 			rv.Use(middleware.RequireRole(domain.RoleStudent))
 			rv.Use(middleware.RequireCSRF(authSvc))
-			rv.Post("/reports/video/init", reportH.InitVideoUpload)
-			rv.Put("/reports/video/{sessionId}/chunks/{index}", reportH.UploadVideoChunk)
-			rv.Post("/reports/video/{sessionId}/complete", reportH.CompleteVideoUpload)
+			rv.With(takedownRL.Middleware).Post("/reports/video/init", reportH.InitVideoUpload)
+			rv.With(videoChunkRL.Middleware).Put("/reports/video/{sessionId}/chunks/{index}", reportH.UploadVideoChunk)
+			rv.With(takedownRL.Middleware).Post("/reports/video/{sessionId}/complete", reportH.CompleteVideoUpload)
 		})
 
 		// Client UI Movement Beacon (page views, lightbox opens, story exports, zoom, shuffle — Same-Origin)
@@ -116,15 +118,16 @@ func New(
 		v1.With(galleryRL.Middleware).Get("/vision/status", visionH.PublicStatus)
 		v1.Group(func(face chi.Router) {
 			face.Use(middleware.RequireRole(domain.RoleStudent))
-			face.Get("/face/my-photos", faceH.MyPhotos)
-			face.With(middleware.RequireCSRF(authSvc)).Post("/face/consent", faceH.AcceptConsent)
+			face.With(meRL.Middleware).Get("/face/my-photos", faceH.MyPhotos)
+			face.With(meRL.Middleware, middleware.RequireCSRF(authSvc)).Post("/face/consent", faceH.AcceptConsent)
 			face.With(takedownRL.Middleware, middleware.RequireCSRF(authSvc)).Post("/face/search", faceH.SearchBySelfie)
-			face.With(middleware.RequireCSRF(authSvc)).Delete("/face/profile", faceH.DeleteProfile)
+			face.With(meRL.Middleware, middleware.RequireCSRF(authSvc)).Delete("/face/profile", faceH.DeleteProfile)
 		})
 
 		// Logged-in User Favorites, Likes, Wrapped, Event Drop Alerts & Personal Activity History
 		v1.Group(func(me chi.Router) {
 			me.Use(middleware.RequireRole(domain.RoleStudent))
+			me.Use(meRL.Middleware)
 			me.With(middleware.RequireCSRF(authSvc)).Post("/photos/{id}/favorite", pubH.TogglePhotoFavorite)
 			me.With(middleware.RequireCSRF(authSvc)).Post("/events/{id}/drop-alert", pubH.ToggleEventDropAlert)
 			me.Get("/me/likes", pubH.ListMyLikes)
@@ -134,8 +137,8 @@ func New(
 			me.Get("/me/event-alerts", pubH.ListMyEventAlerts)
 		})
 
-		// Bulk ZIP Streaming (strict rate limit + Same-Origin guard + HDD concurrency semaphore inside service)
-		v1.With(zipRL.Middleware, middleware.RequireSameOrigin(cfg)).Post("/downloads/zip", pubH.DownloadBulkZIP)
+		// Bulk ZIP Streaming (strict rate limit + Same-Origin + CSRF when logged in + HDD concurrency semaphore)
+		v1.With(zipRL.Middleware, middleware.RequireSameOrigin(cfg), middleware.RequireCSRFIfAuthenticated(authSvc)).Post("/downloads/zip", pubH.DownloadBulkZIP)
 
 		// Personal Notification Read Receipts
 		v1.With(middleware.RequireRole(domain.RoleStudent), middleware.RequireCSRF(authSvc)).Post("/notifications/{id}/read", pubH.MarkNotificationRead)
@@ -184,10 +187,8 @@ func New(
 				staff.Get("/photographers", admH.ListSelectablePhotographers)
 				staff.Get("/events", admH.ListAllEvents)
 				staff.With(middleware.RequireCSRF(authSvc)).Post("/events", admH.CreateEvent)
-				staff.With(middleware.RequireCSRF(authSvc)).Patch("/events/{id}", admH.UpdateEvent)
 				staff.Get("/events/{id}/albums", admH.ListEventAlbums)
 				staff.With(middleware.RequireCSRF(authSvc)).Post("/events/{id}/albums", admH.CreateAlbum)
-				staff.With(middleware.RequireCSRF(authSvc)).Patch("/albums/{albumId}", admH.UpdateAlbum)
 
 				staff.Get("/photos", admH.ListAdminPhotos)
 				staff.Get("/photos/{id}/detail", admH.GetAdminPhotoDetail)
@@ -196,12 +197,14 @@ func New(
 				staff.With(middleware.RequireCSRF(authSvc)).Post("/photos/bulk-action", admH.BulkAdminPhotos)
 			})
 
-			// Council Admin & Super Admin routes (Takedowns, Users, Announcements, Event/Album Delete)
+			// Council Admin & Super Admin routes (Takedowns, Users, Announcements, Event/Album Update & Delete)
 			adm.Group(func(onlyAdmin chi.Router) {
 				onlyAdmin.Use(middleware.RequireRole(domain.RoleAdmin))
 				onlyAdmin.Use(middleware.RequireCSRF(authSvc))
 
+				onlyAdmin.Patch("/events/{id}", admH.UpdateEvent)
 				onlyAdmin.Delete("/events/{id}", admH.DeleteEvent)
+				onlyAdmin.Patch("/albums/{albumId}", admH.UpdateAlbum)
 				onlyAdmin.Delete("/albums/{albumId}", admH.DeleteAlbum)
 				onlyAdmin.Post("/photos/{id}/reprocess", admH.ReprocessAdminPhoto)
 

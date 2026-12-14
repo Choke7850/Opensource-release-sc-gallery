@@ -132,6 +132,37 @@ func (s *VisionService) TriggerScanNow() {
 	}
 }
 
+func (s *VisionService) EvictPhotos(ids ...uuid.UUID) {
+	if len(ids) == 0 {
+		return
+	}
+	removeSet := make(map[uuid.UUID]struct{}, len(ids))
+	for _, id := range ids {
+		removeSet[id] = struct{}{}
+	}
+	s.mu.Lock()
+	kept := s.vectors[:0]
+	for _, v := range s.vectors {
+		if _, drop := removeSet[v.PhotoID]; !drop {
+			kept = append(kept, v)
+		}
+	}
+	s.vectors = kept
+	s.mu.Unlock()
+}
+
+func (s *VisionService) upsertCachedVector(v repository.CachedVisionVector) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for i := range s.vectors {
+		if s.vectors[i].PhotoID == v.PhotoID {
+			s.vectors[i] = v
+			return
+		}
+	}
+	s.vectors = append(s.vectors, v)
+}
+
 func (s *VisionService) reloadCache(ctx context.Context) error {
 	vecs, err := s.repo.LoadAllActiveVectors(ctx)
 	if err != nil {
@@ -251,13 +282,17 @@ func (s *VisionService) indexPendingBatch(ctx context.Context) {
 			s.log.Warn("vision_upsert_failed", "photo_id", item.PhotoID, "err", err)
 			continue
 		}
+		// Incremental cache update avoids O(N^2) full-table reload every 20 photos
+		s.upsertCachedVector(repository.CachedVisionVector{
+			PhotoID:         item.PhotoID,
+			PrimaryCategory: res.PrimaryCategory,
+			TagsTextLower:   strings.ToLower(tagsText),
+			Embedding:       res.Embedding,
+		})
 		indexedAny = true
 	}
 
 	if indexedAny {
-		if err := s.reloadCache(ctx); err != nil {
-			s.log.Warn("vision_cache_reload_failed", "err", err)
-		}
 		// Immediately continue scanning if more backlog remains
 		s.TriggerScanNow()
 	}
@@ -359,7 +394,13 @@ func (s *VisionService) SemanticSearchPhotoIDs(ctx context.Context, query string
 		return nil
 	}
 
+	if len([]rune(trimmed)) > 100 {
+		trimmed = string([]rune(trimmed)[:100])
+	}
 	tokens := strings.Fields(strings.ToLower(trimmed))
+	if len(tokens) > 8 {
+		tokens = tokens[:8]
+	}
 	scored := make([]scoredPhotoID, 0, len(vecs))
 	var maxSim float32 = -1.0
 

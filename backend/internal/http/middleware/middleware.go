@@ -21,6 +21,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/url"
 	"strings"
 	"sync"
 	"time"
@@ -70,10 +71,23 @@ func GetUser(ctx context.Context) *domain.User {
 	return nil
 }
 
+func isValidRequestID(s string) bool {
+	if len(s) == 0 || len(s) > 64 {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '_' || c == '.') {
+			return false
+		}
+	}
+	return true
+}
+
 func RequestID(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		rid := strings.TrimSpace(r.Header.Get("X-Request-ID"))
-		if rid == "" || len(rid) > 64 {
+		if !isValidRequestID(rid) {
 			rid = uuid.NewString()
 		}
 		w.Header().Set("X-Request-ID", rid)
@@ -84,18 +98,26 @@ func RequestID(next http.Handler) http.Handler {
 
 func RealIP(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		ip := strings.TrimSpace(r.Header.Get("CF-Connecting-IP"))
-		if ip == "" {
-			ip = strings.TrimSpace(r.Header.Get("X-Real-IP"))
+		remoteHost := r.RemoteAddr
+		if host, _, err := net.SplitHostPort(r.RemoteAddr); err == nil {
+			remoteHost = host
 		}
-		if ip == "" {
-			if host, _, err := net.SplitHostPort(r.RemoteAddr); err == nil {
-				ip = host
-			} else {
-				ip = r.RemoteAddr
+		remoteIP := net.ParseIP(strings.TrimSpace(remoteHost))
+		clientIP := remoteHost
+
+		// Only trust proxy-supplied IP headers when the direct peer is an internal/loopback reverse proxy
+		// and the extracted header parses as a valid IP address.
+		if remoteIP != nil && (remoteIP.IsPrivate() || remoteIP.IsLoopback()) {
+			candidate := strings.TrimSpace(r.Header.Get("CF-Connecting-IP"))
+			if candidate == "" {
+				candidate = strings.TrimSpace(r.Header.Get("X-Real-IP"))
+			}
+			if parsed := net.ParseIP(candidate); parsed != nil {
+				clientIP = parsed.String()
 			}
 		}
-		ctx := context.WithValue(r.Context(), ctxKeyClientIP, ip)
+
+		ctx := context.WithValue(r.Context(), ctxKeyClientIP, clientIP)
 		next.ServeHTTP(w, r.WithContext(ctx))
 	})
 }
@@ -169,13 +191,17 @@ func ActivityLog(tele *service.TelemetryService) func(http.Handler) http.Handler
 			clientIP := GetClientIP(r.Context())
 			user := GetUser(r.Context())
 			visitorKey := tele.VisitorKey(clientIP, r.UserAgent())
+			rawQuery := r.URL.RawQuery
+			if strings.HasPrefix(r.URL.Path, "/api/v1/auth/") {
+				rawQuery = ""
+			}
 			tele.ActivityLogs().RecordHTTPRequest(
 				user,
 				visitorKey,
 				clientIP,
 				r.Method,
 				r.URL.Path,
-				r.URL.RawQuery,
+				rawQuery,
 				r.UserAgent(),
 				r.Referer(),
 				GetRequestID(r.Context()),
@@ -208,6 +234,7 @@ func CORS(cfg *config.Config) func(http.Handler) http.Handler {
 	}
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Add("Vary", "Origin")
 			origin := strings.TrimSpace(r.Header.Get("Origin"))
 			if origin != "" && security.SecureContainsFold(allowedOrigins, origin) {
 				w.Header().Set("Access-Control-Allow-Origin", origin)
@@ -215,7 +242,6 @@ func CORS(cfg *config.Config) func(http.Handler) http.Handler {
 				w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS")
 				w.Header().Set("Access-Control-Allow-Headers", "Content-Type, X-CSRF-Token, X-Request-ID")
 				w.Header().Set("Access-Control-Expose-Headers", "Content-Disposition")
-				w.Header().Set("Vary", "Origin")
 			}
 			if r.Method == http.MethodOptions {
 				w.WriteHeader(http.StatusNoContent)
@@ -265,6 +291,9 @@ func RequireSameOrigin(cfg *config.Config) func(http.Handler) http.Handler {
 		"https://" + cfg.GalleryPublicHost,
 		"https://" + cfg.GalleryAdminHost,
 	}
+	if !strings.EqualFold(cfg.AppEnv, "production") {
+		allowedOrigins = append(allowedOrigins, "http://localhost")
+	}
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			switch r.Method {
@@ -272,15 +301,55 @@ func RequireSameOrigin(cfg *config.Config) func(http.Handler) http.Handler {
 				next.ServeHTTP(w, r)
 				return
 			}
-			// Defense-in-depth against cross-site forged mutations (Sec-Fetch-Site + Origin)
-			if secFetch := strings.TrimSpace(r.Header.Get("Sec-Fetch-Site")); secFetch != "" {
-				if security.SecureEqualFold(secFetch, "cross-site") {
+			// Fail-closed defense against cross-site forged mutations (Sec-Fetch-Site, Origin, or Referer)
+			secFetch := strings.TrimSpace(r.Header.Get("Sec-Fetch-Site"))
+			if secFetch != "" && security.SecureEqualFold(secFetch, "cross-site") {
+				writeMiddlewareErr(w, r, domain.ErrCSRFInvalid.HTTPStatus, domain.ErrCSRFInvalid.Code, domain.ErrCSRFInvalid.Message)
+				return
+			}
+			origin := strings.TrimSpace(r.Header.Get("Origin"))
+			if origin != "" {
+				if !security.SecureContainsFold(allowedOrigins, origin) {
 					writeMiddlewareErr(w, r, domain.ErrCSRFInvalid.HTTPStatus, domain.ErrCSRFInvalid.Code, domain.ErrCSRFInvalid.Message)
 					return
 				}
+				next.ServeHTTP(w, r)
+				return
 			}
-			if origin := strings.TrimSpace(r.Header.Get("Origin")); origin != "" {
-				if !security.SecureContainsFold(allowedOrigins, origin) {
+			if ref := strings.TrimSpace(r.Header.Get("Referer")); ref != "" {
+				if parsed, err := url.Parse(ref); err == nil && parsed.Scheme != "" && parsed.Host != "" {
+					refOrigin := parsed.Scheme + "://" + parsed.Host
+					if security.SecureContainsFold(allowedOrigins, refOrigin) {
+						next.ServeHTTP(w, r)
+						return
+					}
+				}
+				writeMiddlewareErr(w, r, domain.ErrCSRFInvalid.HTTPStatus, domain.ErrCSRFInvalid.Code, domain.ErrCSRFInvalid.Message)
+				return
+			}
+			if security.SecureEqualFold(secFetch, "same-origin") {
+				next.ServeHTTP(w, r)
+				return
+			}
+			writeMiddlewareErr(w, r, domain.ErrCSRFInvalid.HTTPStatus, domain.ErrCSRFInvalid.Code, domain.ErrCSRFInvalid.Message)
+		})
+	}
+}
+
+// RequireCSRFIfAuthenticated enforces X-CSRF-Token verification on hybrid guest/member mutation routes
+// whenever the caller presents an authenticated session cookie.
+func RequireCSRFIfAuthenticated(authSvc *service.AuthService) func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch r.Method {
+			case http.MethodGet, http.MethodHead, http.MethodOptions:
+				next.ServeHTTP(w, r)
+				return
+			}
+			if GetUser(r.Context()) != nil {
+				sess := GetSession(r.Context())
+				headerToken := strings.TrimSpace(r.Header.Get("X-CSRF-Token"))
+				if !authSvc.VerifyCSRF(sess, headerToken) {
 					writeMiddlewareErr(w, r, domain.ErrCSRFInvalid.HTTPStatus, domain.ErrCSRFInvalid.Code, domain.ErrCSRFInvalid.Message)
 					return
 				}
@@ -369,15 +438,38 @@ func (rl *RateLimiter) Middleware(next http.Handler) http.Handler {
 	})
 }
 
+const maxRateLimitEntries = 50000
+
 func (rl *RateLimiter) allow(key string) bool {
 	rl.mu.Lock()
 	defer rl.mu.Unlock()
+	now := time.Now()
 	ent, ok := rl.entries[key]
 	if !ok {
+		if len(rl.entries) >= maxRateLimitEntries {
+			// Sweep expired entries first; if still at ceiling, shed oldest 10% to bound RAM strictly
+			cutoff := now.Add(-15 * time.Minute)
+			for k, v := range rl.entries {
+				if v.lastSeen.Before(cutoff) {
+					delete(rl.entries, k)
+				}
+			}
+			if len(rl.entries) >= maxRateLimitEntries {
+				target := maxRateLimitEntries / 10
+				removed := 0
+				for k := range rl.entries {
+					delete(rl.entries, k)
+					removed++
+					if removed >= target {
+						break
+					}
+				}
+			}
+		}
 		ent = &limiterEntry{lim: rate.NewLimiter(rl.limit, rl.burst)}
 		rl.entries[key] = ent
 	}
-	ent.lastSeen = time.Now()
+	ent.lastSeen = now
 	return ent.lim.Allow()
 }
 

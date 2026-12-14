@@ -163,9 +163,9 @@ export default function DirectPhotoPage() {
                     <span>{photo.photographer.display_name}</span>
                     {photo.photographer.instagram_handle && (
                       <a
-                        href={`https://www.instagram.com/${photo.photographer.instagram_handle.replace(/^@/, "")}`}
+                        href={`https://www.instagram.com/${encodeURIComponent(photo.photographer.instagram_handle.replace(/^@/, ""))}`}
                         target="_blank"
-                        rel="noreferrer"
+                        rel="noopener noreferrer"
                         className="rounded-full bg-[var(--accent-rose-soft)] px-2 py-0.5 text-[11px] font-medium text-[var(--accent-rose)]"
                       >
                         IG {photo.photographer.instagram_handle}

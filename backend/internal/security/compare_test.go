@@ -27,7 +27,7 @@ func TestSecureEqualAndContains(t *testing.T) {
 	if SecureEqual("short", "much-longer-string") {
 		t.Fatal("expected SecureEqual to reject differing lengths")
 	}
-	if !SecureEqualFold("  12502@SCHOOL.EXAMPLE.EDU ", "12502@school.example.edu") {
+	if !SecureEqualFold("  10001@SCHOOL.EXAMPLE.EDU ", "10001@school.example.edu") {
 		t.Fatal("expected SecureEqualFold to normalize whitespace and case")
 	}
 	if !HasSecureDomainSuffix("student01@SCHOOL.EXAMPLE.EDU", "school.example.edu") {
@@ -36,7 +36,7 @@ func TestSecureEqualAndContains(t *testing.T) {
 	if HasSecureDomainSuffix("evil@fake-school.example.edu", "school.example.edu") {
 		t.Fatal("expected HasSecureDomainSuffix to reject lookalike domain")
 	}
-	admins := []string{"contact@example.org", "choke16614@gmail.com", "12502@school.example.edu"}
+	admins := []string{"contact@example.org", "choke16614@gmail.com", "10001@school.example.edu"}
 	if !SecureContainsFold(admins, "CHOKE16614@gmail.com") {
 		t.Fatal("expected SecureContainsFold to find allowlisted admin")
 	}

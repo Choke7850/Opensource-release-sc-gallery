@@ -156,7 +156,7 @@ export default function AdminUsersPage() {
             required
             value={email}
             onChange={(e) => setEmail(e.target.value)}
-            placeholder="อีเมล เช่น 12502@school.example.edu หรือ gmail"
+            placeholder="อีเมล เช่น 10001@school.example.edu หรือ gmail"
             className="h-10 rounded-xl border border-[var(--hairline)] bg-[var(--surface-subtle)] px-3 text-xs text-[var(--text-primary)]"
           />
           <input
@@ -339,9 +339,9 @@ export default function AdminUsersPage() {
                       )}
                       {u.instagram_handle && !igDirty && (
                         <a
-                          href={`https://www.instagram.com/${u.instagram_handle.replace(/^@/, "")}`}
+                          href={`https://www.instagram.com/${encodeURIComponent(u.instagram_handle.replace(/^@/, ""))}`}
                           target="_blank"
-                          rel="noreferrer"
+                          rel="noopener noreferrer"
                           aria-label="เปิด IG"
                           className="inline-flex h-8 w-8 items-center justify-center rounded-lg bg-[var(--surface-subtle)] text-[var(--accent-rose)]"
                         >

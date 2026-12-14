@@ -29,6 +29,14 @@ var sensitiveKeys = map[string]struct{}{
 	"authorization": {},
 	"csrf":          {},
 	"client_secret": {},
+	"hmac":          {},
+	"credential":    {},
+	"session":       {},
+	"bearer":        {},
+	"api_key":       {},
+	"apikey":        {},
+	"smtp":          {},
+	"refresh":       {},
 }
 
 func New(levelStr string) *slog.Logger {

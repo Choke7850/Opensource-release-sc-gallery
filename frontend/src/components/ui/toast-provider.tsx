@@ -348,16 +348,33 @@ function SwipeableToastCard({ item, onDismiss }: SwipeableToastCardProps) {
                       </button>
                     )}
 
-                    {item.href && (
-                      <a
-                        href={item.href}
-                        onClick={(e) => e.stopPropagation()}
-                        className="inline-flex items-center gap-1.5 rounded-full bg-[var(--surface-subtle)] px-3 py-1.5 text-[11px] font-medium text-[var(--text-primary)] hover:bg-[var(--surface-hover)]"
-                      >
-                        <span>{item.actionLabel ?? "ดูรายละเอียด"}</span>
-                        <ExternalLink className="h-3 w-3" />
-                      </a>
-                    )}
+                    {item.href && (() => {
+                      const raw = item.href.trim();
+                      const isSafeRel = raw.startsWith("/") && !raw.startsWith("//") && !raw.includes("\\");
+                      let safeHref: string | null = isSafeRel ? raw : null;
+                      if (!safeHref) {
+                        try {
+                          const parsed = new URL(raw);
+                          if (parsed.protocol === "https:" || parsed.protocol === "http:") {
+                            safeHref = parsed.toString();
+                          }
+                        } catch {
+                          safeHref = null;
+                        }
+                      }
+                      if (!safeHref) return null;
+                      return (
+                        <a
+                          href={safeHref}
+                          rel="noopener noreferrer"
+                          onClick={(e) => e.stopPropagation()}
+                          className="inline-flex items-center gap-1.5 rounded-full bg-[var(--surface-subtle)] px-3 py-1.5 text-[11px] font-medium text-[var(--text-primary)] hover:bg-[var(--surface-hover)]"
+                        >
+                          <span>{item.actionLabel ?? "ดูรายละเอียด"}</span>
+                          <ExternalLink className="h-3 w-3" />
+                        </a>
+                      );
+                    })()}
                   </div>
                 )}
               </div>

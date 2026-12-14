@@ -36,12 +36,13 @@ import (
 	"github.com/Choke7850/sc-gallery-oss/internal/logger"
 	"github.com/Choke7850/sc-gallery-oss/internal/queue"
 	"github.com/Choke7850/sc-gallery-oss/internal/repository"
+	"github.com/Choke7850/sc-gallery-oss/internal/security"
 	"github.com/Choke7850/sc-gallery-oss/internal/service"
 	"github.com/Choke7850/sc-gallery-oss/internal/storage"
 )
 
 func main() {
-	cfg, err := config.Load()
+	cfg, err := config.LoadWorker()
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "FATAL worker config validation failed: %v\n", err)
 		os.Exit(1)
@@ -67,10 +68,15 @@ func main() {
 	jobRepo := repository.NewJobRepo(pool)
 	tieredFS := storage.NewTieredFS(cfg.MediaRoot, cfg.OriginalsRoot)
 	vipsProc := imaging.NewVipsProcessor(2)
+	archiver := service.NewHDDArchiver(tieredFS, log)
 	pipeline := service.NewWorkerPipeline(cfg, photoRepo, jobRepo, tieredFS, vipsProc, log)
+	pipeline.SetArchiver(archiver)
+	go archiver.Start(ctx)
 
 	// Internal health & telemetry endpoint on custom port 8084
+	// Basic liveness is open for local Docker HEALTHCHECK; detailed GPU/cgroup metrics require internal HMAC auth.
 	collector := newWorkerMetricsCollector()
+	internalAuth := cfg.WorkerInternalAuthToken()
 	mux := http.NewServeMux()
 	mux.HandleFunc("/healthz", func(w http.ResponseWriter, r *http.Request) {
 		if err := pool.Ping(r.Context()); err != nil {
@@ -78,8 +84,12 @@ func main() {
 			_, _ = w.Write([]byte(`{"status":"db_unavailable"}`))
 			return
 		}
-		counts, _ := jobRepo.Counts(r.Context())
 		w.Header().Set("Content-Type", "application/json")
+		if !security.SecureEqual(strings.TrimSpace(r.Header.Get("X-Internal-Worker-Auth")), internalAuth) {
+			_, _ = w.Write([]byte(`{"status":"ok"}`))
+			return
+		}
+		counts, _ := jobRepo.Counts(r.Context())
 		_ = json.NewEncoder(w).Encode(map[string]any{
 			"status":  "ok",
 			"jobs":    counts,
@@ -91,6 +101,9 @@ func main() {
 		Addr:              fmt.Sprintf(":%d", cfg.WorkerHealthPort),
 		Handler:           mux,
 		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       5 * time.Second,
+		WriteTimeout:      10 * time.Second,
+		IdleTimeout:       30 * time.Second,
 	}
 	go func() {
 		log.Info("scphoto_worker health endpoint listening", "port", cfg.WorkerHealthPort)

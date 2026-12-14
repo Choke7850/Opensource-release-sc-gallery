@@ -127,12 +127,27 @@ export function NotificationBell({
 
   const navigateAction = useCallback(
     (url: string) => {
-      if (!url) return;
+      const trimmed = (url || "").trim();
+      if (!trimmed) return;
       setOpen(false);
-      if (url.startsWith("http://") || url.startsWith("https://")) {
-        window.open(url, "_blank", "noopener,noreferrer");
-      } else {
-        router.push(url);
+      // Relative same-origin path (reject protocol-relative "//")
+      if (trimmed.startsWith("/") && !trimmed.startsWith("//") && !trimmed.includes("\\")) {
+        router.push(trimmed);
+        return;
+      }
+      // Strict HTTPS allowlist for external notification links
+      try {
+        const parsed = new URL(trimmed);
+        const allowedHosts = new Set([
+          "gallery.example.org",
+          "admin.example.org",
+          window.location.hostname,
+        ]);
+        if (parsed.protocol === "https:" && allowedHosts.has(parsed.hostname)) {
+          window.open(parsed.toString(), "_blank", "noopener,noreferrer");
+        }
+      } catch {
+        // Ignore malformed or unsafe URL schemes (e.g. javascript:, data:)
       }
     },
     [router]

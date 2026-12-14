@@ -25,6 +25,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -165,7 +166,7 @@ func (s *ActivityLogService) RecordHTTPRequest(
 		VisitorKey:  visitorKey,
 		Method:      method,
 		Path:        normalizePathForAnalytics(path),
-		QueryString: truncateStr(queryStr, 300),
+		QueryString: truncateStr(sanitizeLoggedQuery(path, queryStr), 300),
 		StatusCode:  statusCode,
 		LatencyMs:   round2(latencyMs),
 		BytesSent:   bytesSent,
@@ -174,7 +175,7 @@ func (s *ActivityLogService) RecordHTTPRequest(
 		DeviceType:  device,
 		BrowserName: browser,
 		OSName:      osName,
-		Referer:     truncateStr(referer, 260),
+		Referer:     truncateStr(sanitizeLoggedReferer(referer), 260),
 		RequestID:   reqID,
 		TargetID:    extractPathTarget(path),
 	}
@@ -201,8 +202,14 @@ func (s *ActivityLogService) RecordClientEvent(
 		act = "client_event"
 	}
 	cat := "user_action"
-	if strings.HasPrefix(pagePath, "/admin") {
+	if user != nil && user.Role.Rank() >= domain.RolePhotographer.Rank() && strings.HasPrefix(pagePath, "/admin") {
 		cat = "admin_action"
+	}
+	safeDetail := detail
+	if len(safeDetail) > 0 {
+		if rawJSON, mErr := json.Marshal(safeDetail); mErr != nil || len(rawJSON) > 2048 {
+			safeDetail = map[string]any{"truncated": true}
+		}
 	}
 	entry := domain.SystemActivityLog{
 		CreatedAt:   time.Now().UTC(),
@@ -220,11 +227,11 @@ func (s *ActivityLogService) RecordClientEvent(
 		DeviceType:  device,
 		BrowserName: browser,
 		OSName:      osName,
-		Referer:     truncateStr(referer, 260),
+		Referer:     truncateStr(sanitizeLoggedReferer(referer), 260),
 		RequestID:   reqID,
 		TargetType:  truncateStr(strings.TrimSpace(targetType), 48),
 		TargetID:    truncateStr(strings.TrimSpace(targetID), 120),
-		Detail:      detail,
+		Detail:      safeDetail,
 	}
 	if user != nil {
 		uid := user.ID
@@ -313,9 +320,10 @@ func (s *ActivityLogService) runScheduledBackupAndPrune() {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
 	if _, err := s.RunBackupNow(ctx, "scheduled"); err != nil {
-		s.log.Warn("scheduled log backup failed", "error", err.Error())
+		s.log.Warn("scheduled log backup failed; skipping retention prune to prevent data loss", "error", err.Error())
+		return
 	}
-	// Strictly enforce 90-day retention ONLY AFTER backup completes
+	// Strictly enforce 90-day retention ONLY AFTER backup succeeds
 	cutoff := time.Now().UTC().Add(-Retention90Days)
 	deleted, err := s.repo.PruneOlderThan(ctx, cutoff)
 	if err == nil && deleted > 0 {
@@ -558,6 +566,41 @@ func extractPathTarget(p string) string {
 		}
 	}
 	return ""
+}
+
+func sanitizeLoggedQuery(path, rawQuery string) string {
+	trimmed := strings.TrimSpace(rawQuery)
+	if trimmed == "" || strings.HasPrefix(path, "/api/v1/auth/") {
+		return ""
+	}
+	vals, err := url.ParseQuery(trimmed)
+	if err != nil {
+		return ""
+	}
+	for k := range vals {
+		lk := strings.ToLower(strings.TrimSpace(k))
+		if lk == "code" || lk == "state" || lk == "nonce" || lk == "verifier" ||
+			strings.Contains(lk, "token") || strings.Contains(lk, "secret") ||
+			strings.Contains(lk, "password") || strings.Contains(lk, "csrf") ||
+			strings.Contains(lk, "session") || lk == "key" || lk == "sig" || lk == "signature" {
+			vals.Set(k, "[REDACTED]")
+		}
+	}
+	return vals.Encode()
+}
+
+func sanitizeLoggedReferer(rawReferer string) string {
+	trimmed := strings.TrimSpace(rawReferer)
+	if trimmed == "" {
+		return ""
+	}
+	parsed, err := url.Parse(trimmed)
+	if err != nil {
+		return ""
+	}
+	parsed.RawQuery = ""
+	parsed.Fragment = ""
+	return parsed.String()
 }
 
 func truncateStr(s string, max int) string {

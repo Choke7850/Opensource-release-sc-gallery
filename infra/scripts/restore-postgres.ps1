@@ -15,7 +15,8 @@
 
 param(
     [Parameter(Mandatory = $true)]
-    [string]$DumpPath
+    [string]$DumpPath,
+    [switch]$SkipChecksum
 )
 
 Set-StrictMode -Version Latest
@@ -26,7 +27,10 @@ if (-not (Test-Path -LiteralPath $DumpPath -PathType Leaf)) {
 }
 
 $shaFile = "${DumpPath}.sha256"
-if (Test-Path -LiteralPath $shaFile -PathType Leaf) {
+if (-not $SkipChecksum) {
+    if (-not (Test-Path -LiteralPath $shaFile -PathType Leaf)) {
+        throw "Missing required SHA-256 checksum sidecar '$shaFile'. Pass -SkipChecksum only if you have independently verified the dump."
+    }
     $expected = (Get-Content -LiteralPath $shaFile -Raw).Trim().Split(' ')[0].ToLowerInvariant()
     $actual = (Get-FileHash -LiteralPath $DumpPath -Algorithm SHA256).Hash.ToLowerInvariant()
     if ($expected -cne $actual) {
@@ -55,6 +59,10 @@ Get-Content -LiteralPath $EnvFile | ForEach-Object {
 $dbName = $envMap['SCPHOTO_DB_NAME']
 $dbUser = $envMap['SCPHOTO_DB_USER']
 $dbPort = $envMap['SCPHOTO_DB_PORT']
+
+if ($dbPort -notmatch '^\d{4,5}$') { throw "Invalid SCPHOTO_DB_PORT value." }
+if ($dbUser -notmatch '^[A-Za-z0-9_-]{1,63}$') { throw "Invalid SCPHOTO_DB_USER value." }
+if ($dbName -notmatch '^[A-Za-z0-9_-]{1,63}$') { throw "Invalid SCPHOTO_DB_NAME value." }
 
 Write-Warning "This will OVERWRITE existing objects in database '$dbName' on scphoto_db:$dbPort."
 $confirm = Read-Host "Type YES-RESTORE to continue"

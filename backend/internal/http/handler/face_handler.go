@@ -45,14 +45,24 @@ func (h *FaceHandler) Status(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var uid *uuid.UUID
+	isAdmin := false
 	if u := middleware.GetUser(r.Context()); u != nil {
 		id := u.ID
 		uid = &id
+		isAdmin = u.Role.Rank() >= domain.RoleAdmin.Rank()
 	}
 	status, err := h.faceSvc.GetStatus(r.Context(), uid)
 	if err != nil {
 		httpserver.WriteError(w, r, err)
 		return
+	}
+	// Never disclose internal AI provider/model identifiers or global indexing counts to non-admin callers
+	if !isAdmin && status != nil {
+		status.Provider = ""
+		status.Model = ""
+		status.IndexedPhotos = 0
+		status.TotalPhotos = 0
+		status.TotalFaces = 0
 	}
 	httpserver.WriteJSON(w, r, http.StatusOK, status)
 }
@@ -94,10 +104,17 @@ func (h *FaceHandler) SearchBySelfie(w http.ResponseWriter, r *http.Request) {
 		httpserver.WriteError(w, r, domain.ErrUnauthorized)
 		return
 	}
+	// Cap total multipart request body and always clean up spilled temporary files
+	r.Body = http.MaxBytesReader(w, r.Body, 16<<20)
 	if err := r.ParseMultipartForm(16 << 20); err != nil {
-		httpserver.WriteError(w, r, domain.NewError(http.StatusBadRequest, "INVALID_MULTIPART", "ไม่สามารถอ่านไฟล์ภาพที่อัปโหลดได้", nil))
+		httpserver.WriteError(w, r, domain.NewError(http.StatusRequestEntityTooLarge, "FILE_TOO_LARGE", "ขนาดภาพใบหน้าต้องไม่เกิน 15 MB หรือไม่สามารถอ่านไฟล์ได้", nil))
 		return
 	}
+	defer func() {
+		if r.MultipartForm != nil {
+			_ = r.MultipartForm.RemoveAll()
+		}
+	}()
 	file, header, err := r.FormFile("file")
 	if err != nil {
 		httpserver.WriteError(w, r, domain.NewError(http.StatusBadRequest, "MISSING_FILE", "กรุณาเลือกรูปภาพใบหน้าก่อนค้นหา", nil))

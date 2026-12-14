@@ -228,9 +228,11 @@ type PhotoRecord struct {
 	EventID          uuid.UUID
 	EventSlug        string
 	EventTitle       string
+	EventIsPublished bool
 	AlbumID          uuid.UUID
 	AlbumSlug        string
 	AlbumTitle       string
+	AlbumIsPublished bool
 	PhotographerID   uuid.UUID
 	PhotographerName string
 	PhotographerNick string

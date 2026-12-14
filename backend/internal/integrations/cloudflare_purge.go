@@ -23,8 +23,12 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"regexp"
+	"strings"
 	"time"
 )
+
+var cloudflareZoneIDPattern = regexp.MustCompile(`^[a-fA-F0-9]{32}$`)
 
 type CloudflarePurger struct {
 	zoneID     string
@@ -34,16 +38,23 @@ type CloudflarePurger struct {
 }
 
 func NewCloudflarePurger(zoneID, apiToken string, log *slog.Logger) *CloudflarePurger {
+	cleanedZone := strings.TrimSpace(zoneID)
+	if cleanedZone != "" && !cloudflareZoneIDPattern.MatchString(cleanedZone) {
+		if log != nil {
+			log.Warn("invalid_cloudflare_zone_id_disabled")
+		}
+		cleanedZone = ""
+	}
 	return &CloudflarePurger{
-		zoneID:     zoneID,
-		apiToken:   apiToken,
+		zoneID:     cleanedZone,
+		apiToken:   strings.TrimSpace(apiToken),
 		httpClient: &http.Client{Timeout: 10 * time.Second},
 		log:        log,
 	}
 }
 
 func (c *CloudflarePurger) Configured() bool {
-	return c.zoneID != "" && c.apiToken != ""
+	return cloudflareZoneIDPattern.MatchString(c.zoneID) && len(c.apiToken) > 0
 }
 
 // PurgeURLs purges specific image URLs (thumb + preview) from Cloudflare Edge Cache immediately on Takedown.

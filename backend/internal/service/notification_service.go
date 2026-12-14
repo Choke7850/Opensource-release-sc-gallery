@@ -65,6 +65,8 @@ type NotificationService struct {
 
 	mu      sync.Mutex
 	buckets map[string]*uploadDigestBucket
+	wg      sync.WaitGroup
+	sem     chan struct{}
 }
 
 func NewNotificationService(
@@ -88,7 +90,18 @@ func NewNotificationService(
 		log:          log,
 		loc:          loc,
 		buckets:      make(map[string]*uploadDigestBucket),
+		sem:          make(chan struct{}, 8),
 	}
+}
+
+func (s *NotificationService) runAsync(fn func()) {
+	s.wg.Add(1)
+	go func() {
+		defer s.wg.Done()
+		s.sem <- struct{}{}
+		defer func() { <-s.sem }()
+		fn()
+	}()
 }
 
 func (s *NotificationService) publicURL(path string) string {
@@ -242,7 +255,7 @@ func (s *NotificationService) NotifyTakedownSubmitted(report *domain.TakedownRep
 	if report == nil || photo == nil || actor == nil {
 		return
 	}
-	go func() {
+	s.runAsync(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
 
@@ -320,12 +333,12 @@ func (s *NotificationService) NotifyTakedownSubmitted(report *domain.TakedownRep
 				{Label: "ติดตามสถานะคำร้องของฉัน", URL: s.publicURL("/my-reports"), Primary: true},
 			},
 		})
-	}()
+	})
 }
 
 // NotifyTakedownResolved emails the student reporter and creates a personal in-app alert when reviewed.
 func (s *NotificationService) NotifyTakedownResolved(reporterUserID uuid.UUID, reporterEmail, photoShortCode string, approved bool, reviewNote, adminName string) {
-	go func() {
+	s.runAsync(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 
@@ -374,7 +387,7 @@ func (s *NotificationService) NotifyTakedownResolved(reporterUserID uuid.UUID, r
 				},
 			})
 		}
-	}()
+	})
 }
 
 // NotifyPhotoUploaded aggregates burst photo uploads per (uploader, event, album) over a 25-second window,
@@ -388,7 +401,7 @@ func (s *NotificationService) NotifyPhotoUploaded(
 	if actor == nil {
 		return
 	}
-	go func() {
+	s.runAsync(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 		defer cancel()
 
@@ -460,7 +473,7 @@ func (s *NotificationService) NotifyPhotoUploaded(
 			}
 		})
 		s.mu.Unlock()
-	}()
+	})
 }
 
 func (s *NotificationService) flushUploadBucket(b *uploadDigestBucket) {
@@ -626,7 +639,7 @@ func (s *NotificationService) NotifyEventCreated(actor *domain.User, ev *domain.
 	if actor == nil || ev == nil {
 		return
 	}
-	go func() {
+	s.runAsync(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 
@@ -677,7 +690,7 @@ func (s *NotificationService) NotifyEventCreated(actor *domain.User, ev *domain.
 				},
 			})
 		}
-	}()
+	})
 }
 
 // NotifyAlbumCreated notifies everyone in-app (when published) and emails the central council mailbox.
@@ -685,7 +698,7 @@ func (s *NotificationService) NotifyAlbumCreated(actor *domain.User, eventID uui
 	if actor == nil || al == nil {
 		return
 	}
-	go func() {
+	s.runAsync(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 
@@ -738,7 +751,7 @@ func (s *NotificationService) NotifyAlbumCreated(actor *domain.User, eventID uui
 				},
 			})
 		}
-	}()
+	})
 }
 
 // NotifyAnnouncementCreated notifies all students/members in-app and emails the central council mailbox.
@@ -746,7 +759,7 @@ func (s *NotificationService) NotifyAnnouncementCreated(actor *domain.User, ann 
 	if actor == nil || ann == nil {
 		return
 	}
-	go func() {
+	s.runAsync(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 
@@ -797,7 +810,7 @@ func (s *NotificationService) NotifyAnnouncementCreated(actor *domain.User, ann 
 				},
 			})
 		}
-	}()
+	})
 }
 
 // NotifyIssueReportSubmitted sends instant in-app notifications to all admins for manual, urgent, or auto-detected system issue reports.
@@ -806,7 +819,7 @@ func (s *NotificationService) NotifyIssueReportSubmitted(rep *domain.IssueReport
 	if rep == nil {
 		return
 	}
-	go func() {
+	s.runAsync(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
 
@@ -847,8 +860,13 @@ func (s *NotificationService) NotifyIssueReportSubmitted(rep *domain.IssueReport
 		if rep.Urgency == domain.IssueUrgencyUrgent {
 			recipients := s.collectAdminAndCouncilEmails(ctx)
 			if len(recipients) > 0 {
+				primaryTo := s.centralEmail()
+				if primaryTo == "" {
+					primaryTo = recipients[0]
+				}
 				s.mailer.Enqueue(integrations.EmailMessage{
-					To:       recipients,
+					To:       []string{primaryTo},
+					Bcc:      recipients,
 					Subject:  fmt.Sprintf("[รายงานปัญหาด่วน %s] %s", rep.TicketCode, rep.Title),
 					Badge:    "รายงานปัญหาด่วน (Urgent)",
 					Accent:   "#e11d48",
@@ -869,7 +887,7 @@ func (s *NotificationService) NotifyIssueReportSubmitted(rep *domain.IssueReport
 				})
 			}
 		}
-	}()
+	})
 }
 
 // NotifyIssueReportUpdated notifies a logged-in reporter when an admin updates their issue report status.
@@ -877,7 +895,7 @@ func (s *NotificationService) NotifyIssueReportUpdated(rep *domain.IssueReport, 
 	if rep == nil || rep.ReporterUserID == nil {
 		return
 	}
-	go func() {
+	s.runAsync(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 
@@ -912,7 +930,7 @@ func (s *NotificationService) NotifyIssueReportUpdated(rep *domain.IssueReport, 
 		if err != nil {
 			s.log.Warn("failed_creating_issue_update_notification", "error", err.Error())
 		}
-	}()
+	})
 }
 
 // SendTestEmail synchronously tests Gmail SMTP delivery and reports exact errors to Super Admins.
@@ -959,5 +977,6 @@ func (s *NotificationService) Shutdown() {
 	for _, b := range pending {
 		s.flushUploadBucket(b)
 	}
+	s.wg.Wait()
 	s.mailer.Close()
 }

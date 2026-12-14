@@ -31,8 +31,14 @@ type SafeEXIF struct {
 	LensModel   string
 }
 
-func ExtractSafeEXIF(absPath string, fallbackTime time.Time, loc *time.Location) SafeEXIF {
-	res := SafeEXIF{TakenAt: fallbackTime}
+func ExtractSafeEXIF(absPath string, fallbackTime time.Time, loc *time.Location) (res SafeEXIF) {
+	res = SafeEXIF{TakenAt: fallbackTime}
+	// Recover from any panic inside goexif when parsing malformed TIFF/EXIF headers
+	defer func() {
+		if r := recover(); r != nil {
+			res = SafeEXIF{TakenAt: fallbackTime}
+		}
+	}()
 
 	f, err := os.Open(absPath)
 	if err != nil {
@@ -82,10 +88,27 @@ func ExtractSafeEXIF(absPath string, fallbackTime time.Time, loc *time.Location)
 		}
 	}
 
+	res.CameraModel = truncateEXIF(res.CameraModel, 120)
+	res.LensModel = truncateEXIF(res.LensModel, 120)
 	return res
 }
 
 func cleanEXIFString(s string) string {
-	s = strings.TrimRight(s, "\x00")
-	return strings.TrimSpace(s)
+	var b strings.Builder
+	b.Grow(len(s))
+	for _, r := range s {
+		if r == 0 || r < 0x20 || r == 0x7f {
+			continue
+		}
+		b.WriteRune(r)
+	}
+	return strings.TrimSpace(b.String())
+}
+
+func truncateEXIF(s string, maxRunes int) string {
+	runes := []rune(s)
+	if len(runes) <= maxRunes {
+		return s
+	}
+	return strings.TrimSpace(string(runes[:maxRunes]))
 }

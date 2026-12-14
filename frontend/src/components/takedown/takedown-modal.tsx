@@ -174,7 +174,7 @@ export function TakedownModal({ photo, onClose }: TakedownModalProps) {
             <a
               href={APP_META.contactInstagramUrl}
               target="_blank"
-              rel="noreferrer"
+              rel="noopener noreferrer"
               className="underline decoration-[var(--hairline)] underline-offset-4 hover:text-[var(--text-primary)]"
             >
               IG: {APP_META.contactInstagramHandle}
@@ -218,6 +218,7 @@ export function TakedownModal({ photo, onClose }: TakedownModalProps) {
             </label>
             <textarea
               rows={3}
+              maxLength={800}
               value={detail}
               onChange={(e) => setDetail(e.target.value)}
               placeholder="ระบุตำแหน่งหรือรายละเอียดเพื่อให้แอดมินตรวจสอบได้รวดเร็วขึ้น..."

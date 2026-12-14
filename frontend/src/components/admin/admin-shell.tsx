@@ -340,7 +340,37 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
         </div>
 
         <main className="relative flex-1 p-4 pb-28 md:p-6 lg:h-full lg:overflow-y-auto lg:p-8 lg:pb-24">
-          {children}
+          {(() => {
+            const matchedNav = NAV_ITEMS.find(
+              (item) =>
+                item.href !== "/admin" &&
+                (pathname === item.href || pathname.startsWith(item.href + "/"))
+            );
+            const requiredRank = matchedNav ? ROLE_RANK[matchedNav.minRole] : 0;
+            const userRank = ROLE_RANK[user.role] ?? 0;
+            if (requiredRank > userRank) {
+              return (
+                <div className="mx-auto mt-12 max-w-md rounded-3xl border border-[var(--hairline)] bg-[var(--surface)] p-8 text-center">
+                  <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-[var(--accent-rose-soft)] text-[var(--accent-rose)]">
+                    <ShieldAlert className="h-6 w-6" />
+                  </div>
+                  <h2 className="mt-4 text-base font-semibold text-[var(--text-primary)]">
+                    ไม่มีสิทธิ์เข้าถึงหน้านี้
+                  </h2>
+                  <p className="mt-1.5 text-xs leading-relaxed text-[var(--text-secondary)]">
+                    หน้านี้จำกัดเฉพาะผู้ดูแลระบบที่มีระดับสิทธิ์สูงกว่าบัญชีปัจจุบันของคุณ
+                  </p>
+                  <Link
+                    href="/admin"
+                    className="mt-5 inline-flex h-9 items-center rounded-full bg-[var(--accent-purple)] px-5 text-xs font-semibold text-white hover:bg-[var(--accent-purple-hover)]"
+                  >
+                    กลับหน้าภาพรวมระบบ
+                  </Link>
+                </div>
+              );
+            }
+            return children;
+          })()}
         </main>
 
         {/* Bottom Scoped Progressive Blur strictly inside main content pane */}

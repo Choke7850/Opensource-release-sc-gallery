@@ -95,23 +95,23 @@ func (r *ActivityLogRepo) QueryLogs(ctx context.Context, f domain.ActivityLogFil
 		conds = append(conds, "severity = "+addArg(f.Severity))
 	}
 	if len(f.Actor) > 0 {
-		like := "%" + strings.TrimSpace(f.Actor) + "%"
+		like := escapeLikePattern(f.Actor)
 		p := addArg(like)
-		conds = append(conds, fmt.Sprintf("(actor_email ILIKE %s OR actor_name ILIKE %s OR visitor_key ILIKE %s OR ip_address ILIKE %s)", p, p, p, p))
+		conds = append(conds, fmt.Sprintf("(actor_email ILIKE %s ESCAPE '\\' OR actor_name ILIKE %s ESCAPE '\\' OR visitor_key ILIKE %s ESCAPE '\\' OR ip_address ILIKE %s ESCAPE '\\')", p, p, p, p))
 	}
 	if len(f.IP) > 0 {
 		conds = append(conds, "ip_address = "+addArg(strings.TrimSpace(f.IP)))
 	}
 	if len(f.Action) > 0 {
-		conds = append(conds, "action ILIKE "+addArg("%"+strings.TrimSpace(f.Action)+"%"))
+		conds = append(conds, "action ILIKE "+addArg(escapeLikePattern(f.Action))+" ESCAPE '\\'")
 	}
 	if f.StatusMin > 0 {
 		conds = append(conds, "status_code >= "+addArg(f.StatusMin))
 	}
 	if len(f.Query) > 0 {
-		like := "%" + strings.TrimSpace(f.Query) + "%"
+		like := escapeLikePattern(f.Query)
 		p := addArg(like)
-		conds = append(conds, fmt.Sprintf("(path ILIKE %s OR action ILIKE %s OR actor_email ILIKE %s OR actor_name ILIKE %s OR ip_address ILIKE %s OR target_id ILIKE %s OR request_id ILIKE %s)", p, p, p, p, p, p, p))
+		conds = append(conds, fmt.Sprintf("(path ILIKE %s ESCAPE '\\' OR action ILIKE %s ESCAPE '\\' OR actor_email ILIKE %s ESCAPE '\\' OR actor_name ILIKE %s ESCAPE '\\' OR ip_address ILIKE %s ESCAPE '\\' OR target_id ILIKE %s ESCAPE '\\' OR request_id ILIKE %s ESCAPE '\\')", p, p, p, p, p, p, p))
 	}
 	if f.BeforeID > 0 {
 		conds = append(conds, "id < "+addArg(f.BeforeID))

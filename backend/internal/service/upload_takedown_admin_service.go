@@ -45,7 +45,26 @@ type UploadTakedownAdminService struct {
 	cfPurge      *integrations.CloudflarePurger
 	webhook      *integrations.WebhookNotifier
 	notifs       *NotificationService
+	faceSvc      *FaceService
+	visionSvc    *VisionService
 	log          *slog.Logger
+}
+
+func (s *UploadTakedownAdminService) SetAIServices(face *FaceService, vision *VisionService) {
+	s.faceSvc = face
+	s.visionSvc = vision
+}
+
+func (s *UploadTakedownAdminService) evictPhotoCaches(ids ...uuid.UUID) {
+	if len(ids) == 0 {
+		return
+	}
+	if s.faceSvc != nil {
+		s.faceSvc.EvictPhotos(ids...)
+	}
+	if s.visionSvc != nil {
+		s.visionSvc.EvictPhotos(ids...)
+	}
 }
 
 func NewUploadTakedownAdminService(
@@ -108,7 +127,8 @@ func (s *UploadTakedownAdminService) ReceivePhotoUpload(
 	photoID := uuid.New()
 	stagingRel, size, det, err := s.fs.WriteStaging(photoID, fileReader, s.cfg.UploadMaxFileBytes)
 	if err != nil {
-		return nil, domain.NewError(http.StatusBadRequest, "INVALID_UPLOAD_FILE", err.Error(), nil)
+		s.log.Warn("photo_staging_write_failed", "photo_id", photoID.String(), "error", err.Error())
+		return nil, domain.NewError(http.StatusBadRequest, "INVALID_UPLOAD_FILE", "ไฟล์รูปภาพไม่ถูกต้อง ไม่รองรับรูปแบบนี้ หรือมีขนาดเกินกำหนด", nil)
 	}
 
 	// Retry up to 3 times if concurrent uploads ever collide on short_code
@@ -186,7 +206,7 @@ func (s *UploadTakedownAdminService) SubmitTakedown(ctx context.Context, actor *
 	if err != nil {
 		return nil, err
 	}
-	if photo == nil || photo.Visibility != domain.VisibilityPublic {
+	if photo == nil || photo.ProcessingStatus != domain.PhotoReady || photo.Visibility != domain.VisibilityPublic || !photo.EventIsPublished || !photo.AlbumIsPublished {
 		return nil, domain.ErrNotFound
 	}
 
@@ -237,6 +257,7 @@ func (s *UploadTakedownAdminService) ApproveTakedown(ctx context.Context, admin 
 	if purgeErr != nil {
 		s.log.Error("cloudflare cache purge failed on takedown", "photo_id", photo.ID, "error", purgeErr.Error())
 	}
+	s.evictPhotoCaches(photo.ID)
 
 	_ = s.audits.Insert(ctx, &admin.ID, admin.Email, "takedown.approve", "takedown_report", reportID.String(),
 		map[string]any{
@@ -302,6 +323,7 @@ func (s *UploadTakedownAdminService) ChangePhotoVisibility(ctx context.Context, 
 			s.log.Error("quarantine move failed", "photo_id", photo.ID, "error", err.Error())
 		}
 		purged, _ = s.purgePhotoFromCDN(ctx, photo)
+		s.evictPhotoCaches(photo.ID)
 	case domain.VisibilityPublic:
 		if err := s.fs.RestoreFromQuarantine(photo.ThumbPath, photo.PreviewPath); err != nil {
 			s.log.Error("quarantine restore failed", "photo_id", photo.ID, "error", err.Error())
@@ -369,6 +391,7 @@ func (s *UploadTakedownAdminService) PermanentDeletePhoto(ctx context.Context, a
 	if err != nil {
 		return false, err
 	}
+	s.evictPhotoCaches(photoID)
 	s.fs.DeletePhotoFiles(paths.ThumbPath, paths.PreviewPath, paths.OriginalPath, paths.StagingPath)
 
 	urls := make([]string, 0, 2)
@@ -516,7 +539,9 @@ func (s *UploadTakedownAdminService) cleanupPhotoRefs(ctx context.Context, refs 
 	}
 	imgBase := s.cfg.ImgBaseURL()
 	urls := make([]string, 0, len(refs)*2)
+	ids := make([]uuid.UUID, 0, len(refs))
 	for _, p := range refs {
+		ids = append(ids, p.ID)
 		s.fs.DeletePhotoFiles(p.ThumbPath, p.PreviewPath, p.OriginalPath, p.ID.String()+".upload")
 		if len(p.ThumbPath) > 0 {
 			urls = append(urls, imgBase+"/thumb/"+p.ThumbPath)
@@ -525,6 +550,7 @@ func (s *UploadTakedownAdminService) cleanupPhotoRefs(ctx context.Context, refs 
 			urls = append(urls, imgBase+"/preview/"+p.PreviewPath)
 		}
 	}
+	s.evictPhotoCaches(ids...)
 	// Purge Cloudflare CDN in chunks of 30 URLs
 	for i := 0; i < len(urls); i += 30 {
 		end := i + 30

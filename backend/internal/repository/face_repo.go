@@ -126,7 +126,12 @@ func (r *FaceRepo) LoadAllActiveFaces(ctx context.Context) ([]domain.PhotoFaceRe
 		SELECT pf.id, pf.photo_id, pf.face_index, pf.bbox_x, pf.bbox_y, pf.bbox_w, pf.bbox_h, pf.det_score, pf.embedding
 		FROM photo_faces pf
 		JOIN photos p ON p.id = pf.photo_id
-		WHERE p.processing_status = 'ready' AND p.visibility = 'public'
+		JOIN events e ON e.id = p.event_id
+		JOIN albums a ON a.id = p.album_id
+		WHERE p.processing_status = 'ready'
+		  AND p.visibility = 'public'
+		  AND e.is_published = TRUE
+		  AND a.is_published = TRUE
 	`)
 	if err != nil {
 		return nil, err
@@ -362,14 +367,15 @@ func (r *FaceRepo) RecordMismatchStrike(ctx context.Context, userID uuid.UUID, s
 }
 
 func (r *FaceRepo) GetFaceQuotaUsage(ctx context.Context, userID uuid.UUID) (changes7d int, changes30d int, nextChangeAt *time.Time, err error) {
-	// Count 'update_ok' plus any re-enroll after a previous PDPA deletion so deleting cannot bypass cooldowns
+	// Count 'update_ok', 'reenroll', AND 'pdpa_delete' so deleting a profile immediately enforces
+	// the 7-day / 30-day cooldown and cannot be abused to clear Face-Lock and search another person.
 	var oldest7d, oldest30d *time.Time
 	err = r.pool.QueryRow(ctx, `
 		SELECT
-			COUNT(*) FILTER (WHERE event_type IN ('update_ok', 'reenroll') AND created_at > NOW() - INTERVAL '7 days') AS c7,
-			COUNT(*) FILTER (WHERE event_type IN ('update_ok', 'reenroll') AND created_at > NOW() - INTERVAL '30 days') AS c30,
-			MIN(created_at) FILTER (WHERE event_type IN ('update_ok', 'reenroll') AND created_at > NOW() - INTERVAL '7 days') AS o7,
-			MIN(created_at) FILTER (WHERE event_type IN ('update_ok', 'reenroll') AND created_at > NOW() - INTERVAL '30 days') AS o30
+			COUNT(*) FILTER (WHERE event_type IN ('update_ok', 'reenroll', 'pdpa_delete') AND created_at > NOW() - INTERVAL '7 days') AS c7,
+			COUNT(*) FILTER (WHERE event_type IN ('update_ok', 'reenroll', 'pdpa_delete') AND created_at > NOW() - INTERVAL '30 days') AS c30,
+			MIN(created_at) FILTER (WHERE event_type IN ('update_ok', 'reenroll', 'pdpa_delete') AND created_at > NOW() - INTERVAL '7 days') AS o7,
+			MIN(created_at) FILTER (WHERE event_type IN ('update_ok', 'reenroll', 'pdpa_delete') AND created_at > NOW() - INTERVAL '30 days') AS o30
 		FROM user_face_change_logs
 		WHERE user_id = $1
 	`, userID).Scan(&changes7d, &changes30d, &oldest7d, &oldest30d)
@@ -477,11 +483,13 @@ func (r *FaceRepo) FetchPhotoCardsByIDs(ctx context.Context, ids []uuid.UUID, im
 			p.download_count, p.like_count, p.favorite_count
 		FROM photos p
 		JOIN events e ON e.id = p.event_id
-		LEFT JOIN albums a ON a.id = p.album_id
+		JOIN albums a ON a.id = p.album_id
 		LEFT JOIN users u ON u.id = p.photographer_id
 		WHERE p.id = ANY($1)
 		  AND p.processing_status = 'ready'
 		  AND p.visibility = 'public'
+		  AND e.is_published = TRUE
+		  AND a.is_published = TRUE
 	`, ids)
 	if err != nil {
 		return nil, err

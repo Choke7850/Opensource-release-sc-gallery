@@ -1020,31 +1020,35 @@ export default function AdminPhotosPage() {
                   โหลดต้นฉบับ
                 </a>
               )}
-              <button
-                type="button"
-                onClick={() => void toggleVisibility(detail)}
-                className="inline-flex h-10 items-center justify-center gap-1.5 rounded-full bg-[var(--surface-subtle)] px-4 text-xs font-medium text-[var(--text-primary)]"
-              >
-                {detail.visibility === "hidden" ? (
-                  <>
-                    <Eye className="h-4 w-4 text-[var(--status-ok)]" />
-                    กู้คืน
-                  </>
-                ) : (
-                  <>
-                    <EyeOff className="h-4 w-4" />
-                    ซ่อน
-                  </>
-                )}
-              </button>
-              <button
-                type="button"
-                onClick={() => setConfirmDeleteIds([detail.id])}
-                className="inline-flex h-10 items-center justify-center gap-1.5 rounded-full bg-[var(--accent-rose-soft)] px-4 text-xs font-semibold text-[var(--accent-rose)]"
-              >
-                <Trash2 className="h-4 w-4" />
-                ลบถาวร
-              </button>
+              {canManagePhoto(detail) && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => void toggleVisibility(detail)}
+                    className="inline-flex h-10 items-center justify-center gap-1.5 rounded-full bg-[var(--surface-subtle)] px-4 text-xs font-medium text-[var(--text-primary)]"
+                  >
+                    {detail.visibility === "hidden" ? (
+                      <>
+                        <Eye className="h-4 w-4 text-[var(--status-ok)]" />
+                        กู้คืน
+                      </>
+                    ) : (
+                      <>
+                        <EyeOff className="h-4 w-4" />
+                        ซ่อน
+                      </>
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setConfirmDeleteIds([detail.id])}
+                    className="inline-flex h-10 items-center justify-center gap-1.5 rounded-full bg-[var(--accent-rose-soft)] px-4 text-xs font-semibold text-[var(--accent-rose)]"
+                  >
+                    <Trash2 className="h-4 w-4" />
+                    ลบถาวร
+                  </button>
+                </>
+              )}
             </div>
           )
         }
@@ -1204,14 +1208,16 @@ export default function AdminPhotosPage() {
                     <Cpu className="h-3.5 w-3.5 text-[var(--status-info)]" />
                     Worker Job #{detail.latest_job.id}
                   </h3>
-                  <button
-                    type="button"
-                    onClick={() => void reprocessPhoto(detail.id, detail.short_code)}
-                    className="inline-flex items-center gap-1 rounded-full bg-[var(--accent-purple-soft)] px-2.5 py-1 text-[11px] font-medium text-[var(--accent-purple)]"
-                  >
-                    <RotateCw className="h-3 w-3" />
-                    แปลงใหม่
-                  </button>
+                  {isAdmin && (
+                    <button
+                      type="button"
+                      onClick={() => void reprocessPhoto(detail.id, detail.short_code)}
+                      className="inline-flex items-center gap-1 rounded-full bg-[var(--accent-purple-soft)] px-2.5 py-1 text-[11px] font-medium text-[var(--accent-purple)]"
+                    >
+                      <RotateCw className="h-3 w-3" />
+                      แปลงใหม่
+                    </button>
+                  )}
                 </div>
                 <p className="tabular-nums text-[11px] text-[var(--text-secondary)]">
                   สถานะ: <strong>{detail.latest_job.status}</strong> • รอบลอง:{" "}

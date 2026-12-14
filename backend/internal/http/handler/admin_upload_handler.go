@@ -19,6 +19,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/mail"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -58,8 +59,8 @@ type AdminUploadHandler struct {
 }
 
 const (
-	standardUploadBatchLimit  = 20
-	standardUploadBatchWindow = 60 * time.Second
+	standardUploadBatchLimit  = 25
+	standardUploadBatchWindow = 30 * time.Second
 )
 
 func (h *AdminUploadHandler) allowStandardUploadBatch(userID uuid.UUID) (bool, int) {
@@ -69,6 +70,24 @@ func (h *AdminUploadHandler) allowStandardUploadBatch(userID uuid.UUID) (bool, i
 	defer h.uploadBatchMu.Unlock()
 	if h.uploadBatchLog == nil {
 		h.uploadBatchLog = make(map[uuid.UUID][]time.Time)
+	}
+	// Periodically prune expired user entries to prevent unbounded memory growth
+	if len(h.uploadBatchLog) > 100 {
+		for uid, timestamps := range h.uploadBatchLog {
+			if uid == userID {
+				continue
+			}
+			active := false
+			for _, ts := range timestamps {
+				if ts.After(cutoff) {
+					active = true
+					break
+				}
+			}
+			if !active {
+				delete(h.uploadBatchLog, uid)
+			}
+		}
 	}
 	prev := h.uploadBatchLog[userID]
 	kept := prev[:0]
@@ -133,7 +152,7 @@ func (h *AdminUploadHandler) UploadPhoto(w http.ResponseWriter, r *http.Request)
 			httpserver.WriteError(w, r, domain.NewError(
 				http.StatusTooManyRequests,
 				"UPLOAD_BATCH_LIMIT_REACHED",
-				"สิทธิ์ช่างภาพและแอดมินอัปโหลดได้ไม่เกินครั้งละ 20 รูป กรุณารอสักครู่ก่อนอัปโหลดชุดถัดไป",
+				"สิทธิ์ช่างภาพและแอดมินอัปโหลดได้ไม่เกิน 25 รูปต่อ 30 วินาที กรุณารอสักครู่ก่อนอัปโหลดชุดถัดไป",
 				map[string]any{
 					"max_batch_photos":    standardUploadBatchLimit,
 					"retry_after_seconds": waitSec,
@@ -190,6 +209,7 @@ func (h *AdminUploadHandler) UploadPhoto(w http.ResponseWriter, r *http.Request)
 }
 
 func (h *AdminUploadHandler) UploadStatus(w http.ResponseWriter, r *http.Request) {
+	user := middleware.GetUser(r.Context())
 	rawIDs := strings.TrimSpace(r.URL.Query().Get("ids"))
 	if rawIDs == "" {
 		httpserver.WriteJSON(w, r, http.StatusOK, []any{})
@@ -205,7 +225,12 @@ func (h *AdminUploadHandler) UploadStatus(w http.ResponseWriter, r *http.Request
 			ids = append(ids, id)
 		}
 	}
-	items, err := h.photos.FindStatusesByIDs(r.Context(), ids, h.cfg.ImgBaseURL())
+	var uploaderScope *uuid.UUID
+	if user != nil && user.Role.Rank() < domain.RoleAdmin.Rank() {
+		uid := user.ID
+		uploaderScope = &uid
+	}
+	items, err := h.photos.FindStatusesByIDs(r.Context(), ids, uploaderScope, h.cfg.ImgBaseURL())
 	if err != nil {
 		httpserver.WriteError(w, r, err)
 		return
@@ -236,10 +261,16 @@ func (h *AdminUploadHandler) ListMyPhotos(w http.ResponseWriter, r *http.Request
 // --- Dashboard ---
 
 func (h *AdminUploadHandler) DashboardStats(w http.ResponseWriter, r *http.Request) {
+	user := middleware.GetUser(r.Context())
 	stats, err := h.opsSvc.DashboardStats(r.Context())
 	if err != nil {
 		httpserver.WriteError(w, r, err)
 		return
+	}
+	// Hide admin-only takedown counts and worker queue internals from photographer role
+	if user != nil && user.Role.Rank() < domain.RoleAdmin.Rank() && stats != nil {
+		stats.OpenTakedowns = 0
+		stats.Jobs = domain.JobCounts{}
 	}
 	httpserver.WriteJSON(w, r, http.StatusOK, stats)
 }
@@ -453,10 +484,16 @@ func (h *AdminUploadHandler) DeleteAlbum(w http.ResponseWriter, r *http.Request)
 // --- Photos Management ---
 
 func (h *AdminUploadHandler) ListAdminPhotos(w http.ResponseWriter, r *http.Request) {
+	user := middleware.GetUser(r.Context())
 	filter, err := parsePhotoFilterFromQuery(r, true)
 	if err != nil {
 		httpserver.WriteError(w, r, err)
 		return
+	}
+	// Scope non-admin photographers strictly to their own uploaded photos (never expose others' hidden/PDPA photos)
+	if user != nil && user.Role.Rank() < domain.RoleAdmin.Rank() {
+		uid := user.ID
+		filter.UploadedByID = &uid
 	}
 	cards, nextCursor, hasMore, err := h.gallerySvc.ListPhotos(r.Context(), filter)
 	if err != nil {
@@ -496,19 +533,49 @@ func (h *AdminUploadHandler) PatchPhoto(w http.ResponseWriter, r *http.Request) 
 		}
 	}
 	if body.AlbumID != nil || body.PhotographerID != nil {
-		if user.Role.Rank() < domain.RoleAdmin.Rank() {
-			body.PhotographerID = nil
-		}
-		if err := h.photos.UpdateMetadata(r.Context(), id, body.AlbumID, body.PhotographerID); err != nil {
+		photo, err := h.photos.FindByIDOrShortCode(r.Context(), id.String())
+		if err != nil {
 			httpserver.WriteError(w, r, err)
 			return
 		}
-		_ = h.audits.Insert(r.Context(), &user.ID, user.Email, "photo.update_metadata", "photo", id.String(), nil, middleware.GetClientIP(r.Context()), middleware.GetRequestID(r.Context()))
+		if photo == nil {
+			httpserver.WriteError(w, r, domain.ErrNotFound)
+			return
+		}
+		// Enforce ownership: non-admin photographers may only update metadata on their own uploaded photos
+		if user.Role.Rank() < domain.RoleAdmin.Rank() && photo.UploadedBy != user.ID {
+			httpserver.WriteError(w, r, domain.NewError(http.StatusForbidden, "EDIT_OWN_ONLY", "คุณสามารถแก้ไขข้อมูลได้เฉพาะรูปที่คุณเป็นผู้อัปโหลดเท่านั้น", nil))
+			return
+		}
+		if user.Role.Rank() < domain.RoleAdmin.Rank() {
+			body.PhotographerID = nil
+		}
+		if body.AlbumID != nil {
+			belongs, bErr := h.eventsAlbums.AlbumBelongsToEvent(r.Context(), *body.AlbumID, photo.EventID)
+			if bErr != nil {
+				httpserver.WriteError(w, r, bErr)
+				return
+			}
+			if !belongs {
+				httpserver.WriteError(w, r, domain.NewError(http.StatusBadRequest, "INVALID_ALBUM_EVENT", "อัลบั้มปลายทางไม่ได้อยู่ในอีเวนต์เดียวกับรูปภาพนี้", nil))
+				return
+			}
+		}
+		if body.AlbumID != nil || body.PhotographerID != nil {
+			if err := h.photos.UpdateMetadata(r.Context(), id, body.AlbumID, body.PhotographerID); err != nil {
+				httpserver.WriteError(w, r, err)
+				return
+			}
+			_ = h.audits.Insert(r.Context(), &user.ID, user.Email, "photo.update_metadata", "photo", id.String(),
+				map[string]any{"album_id": body.AlbumID, "photographer_id": body.PhotographerID},
+				middleware.GetClientIP(r.Context()), middleware.GetRequestID(r.Context()))
+		}
 	}
 	httpserver.WriteJSON(w, r, http.StatusOK, map[string]any{"updated": true, "cache_purged": purged})
 }
 
 func (h *AdminUploadHandler) GetAdminPhotoDetail(w http.ResponseWriter, r *http.Request) {
+	user := middleware.GetUser(r.Context())
 	id, err := uuid.Parse(chi.URLParam(r, "id"))
 	if err != nil {
 		httpserver.WriteError(w, r, domain.ErrNotFound)
@@ -517,6 +584,10 @@ func (h *AdminUploadHandler) GetAdminPhotoDetail(w http.ResponseWriter, r *http.
 	detail, err := h.opsSvc.GetAdminPhotoDetail(r.Context(), id)
 	if err != nil {
 		httpserver.WriteError(w, r, err)
+		return
+	}
+	if user != nil && user.Role.Rank() < domain.RoleAdmin.Rank() && (detail.UploadedBy == nil || *detail.UploadedBy != user.ID) {
+		httpserver.WriteError(w, r, domain.ErrForbidden)
 		return
 	}
 	httpserver.WriteJSON(w, r, http.StatusOK, detail)
@@ -677,10 +748,12 @@ func (h *AdminUploadHandler) InviteUser(w http.ResponseWriter, r *http.Request) 
 		httpserver.WriteError(w, r, err)
 		return
 	}
-	if !body.Role.Valid() || !strings.Contains(body.Email, "@") {
+	cleanAddr, okAddr := validateStrictEmail(body.Email)
+	if !body.Role.Valid() || !okAddr {
 		httpserver.WriteError(w, r, domain.NewError(http.StatusBadRequest, "INVALID_USER", "กรุณาระบุอีเมลและสิทธิ์ผู้ใช้ให้ถูกต้อง", nil))
 		return
 	}
+	body.Email = cleanAddr
 	// Immutable protection for the 3 initial root super_admin emails
 	if h.isImmutableRootAdmin(body.Email) && body.Role != domain.RoleSuperAdmin {
 		httpserver.WriteError(w, r, domain.NewError(http.StatusForbidden, "IMMUTABLE_ROOT_ADMIN", "บัญชีผู้ดูแลระบบหลักนี้ถูกล็อกสิทธิ์ไว้ที่ระดับสูงสุดถาวร ไม่สามารถลดระดับได้", nil))
@@ -746,10 +819,11 @@ func (h *AdminUploadHandler) UpdateUser(w http.ResponseWriter, r *http.Request) 
 		httpserver.WriteError(w, r, domain.ErrNotFound)
 		return
 	}
-	// ONLY super_admin may change roles, active status, or external-domain allowance
-	if (body.Role != nil || body.IsActive != nil || body.AllowExternalDomain != nil) &&
+	// ONLY super_admin may change roles, active status, external-domain allowance, or student_id
+	// (student_id links OAuth role inheritance & admin alert emails, so restricting it prevents privilege escalation)
+	if (body.Role != nil || body.IsActive != nil || body.AllowExternalDomain != nil || body.StudentID != nil) &&
 		admin.Role != domain.RoleSuperAdmin {
-		httpserver.WriteError(w, r, domain.NewError(http.StatusForbidden, "SUPER_ADMIN_ONLY", "เฉพาะแอดมินระดับสูงเท่านั้นที่มีสิทธิ์เปลี่ยนระดับสิทธิ์หรือสถานะผู้ใช้", nil))
+		httpserver.WriteError(w, r, domain.NewError(http.StatusForbidden, "SUPER_ADMIN_ONLY", "เฉพาะแอดมินระดับสูงเท่านั้นที่มีสิทธิ์เปลี่ยนระดับสิทธิ์ สถานะ หรือรหัสนักเรียนของผู้ใช้", nil))
 		return
 	}
 	// Immutable lock on the 3 initial root super_admin emails — NEVER allow downgrade or deactivation
@@ -759,8 +833,8 @@ func (h *AdminUploadHandler) UpdateUser(w http.ResponseWriter, r *http.Request) 
 			return
 		}
 	}
-	// Protect other super_admin accounts from edits by lower-tier admins
-	if target.Role == domain.RoleSuperAdmin && admin.Role != domain.RoleSuperAdmin {
+	// Protect super_admin and peer admin accounts from edits by lower/equal-tier admins
+	if admin.Role != domain.RoleSuperAdmin && target.Role.Rank() >= admin.Role.Rank() && target.ID != admin.ID {
 		httpserver.WriteError(w, r, domain.NewError(http.StatusForbidden, "SUPER_ADMIN_ONLY", "เฉพาะแอดมินระดับสูงเท่านั้นที่แก้ไขบัญชีระดับนี้ได้", nil))
 		return
 	}
@@ -972,7 +1046,8 @@ func (h *AdminUploadHandler) MarkAdminNotificationRead(w http.ResponseWriter, r 
 		httpserver.WriteError(w, r, domain.ErrNotFound)
 		return
 	}
-	if err := h.notifs.MarkRead(r.Context(), user.ID, id); err != nil {
+	includeAdmin := user.Role.Rank() >= domain.RoleAdmin.Rank()
+	if err := h.notifs.MarkRead(r.Context(), user.ID, id, includeAdmin); err != nil {
 		httpserver.WriteError(w, r, err)
 		return
 	}
@@ -1002,6 +1077,13 @@ func (h *AdminUploadHandler) SendTestEmail(w http.ResponseWriter, r *http.Reques
 	target := strings.TrimSpace(body.To)
 	if len(target) == 0 {
 		target = admin.Email
+	} else {
+		cleanTarget, okTarget := validateStrictEmail(target)
+		if !okTarget {
+			httpserver.WriteError(w, r, domain.NewError(http.StatusBadRequest, "INVALID_EMAIL", "รูปแบบอีเมลปลายทางไม่ถูกต้อง", nil))
+			return
+		}
+		target = cleanTarget
 	}
 	if err := h.notifSvc.SendTestEmail(target, admin.DisplayName); err != nil {
 		httpserver.WriteError(w, r, domain.NewError(http.StatusBadGateway, "SMTP_TEST_FAILED", "ไม่สามารถส่งอีเมลทดสอบได้: "+err.Error(), nil))
@@ -1320,4 +1402,19 @@ func (h *AdminUploadHandler) CancelZIPUploadSession(w http.ResponseWriter, r *ht
 		return
 	}
 	httpserver.WriteJSON(w, r, http.StatusOK, map[string]any{"cancelled": true})
+}
+
+func validateStrictEmail(raw string) (string, bool) {
+	trimmed := strings.ToLower(strings.TrimSpace(raw))
+	if len(trimmed) < 3 || len(trimmed) > 254 {
+		return "", false
+	}
+	if strings.ContainsAny(trimmed, "\r\n\t <>\",;:\\") {
+		return "", false
+	}
+	parsed, err := mail.ParseAddress(trimmed)
+	if err != nil || !strings.EqualFold(parsed.Address, trimmed) {
+		return "", false
+	}
+	return trimmed, true
 }

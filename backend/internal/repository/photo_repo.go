@@ -166,6 +166,14 @@ func (r *PhotoRepo) MarkDuplicateDeleted(ctx context.Context, photoID uuid.UUID,
 	return tx.Commit(ctx)
 }
 
+func escapeLikePattern(raw string) string {
+	s := strings.TrimSpace(raw)
+	s = strings.ReplaceAll(s, `\`, `\\`)
+	s = strings.ReplaceAll(s, `%`, `\%`)
+	s = strings.ReplaceAll(s, `_`, `\_`)
+	return "%" + s + "%"
+}
+
 func buildPhotoWhere(f domain.PhotoFilter, skipDate, skipTime, skipAlbum, skipPhotographer, skipOrientation bool) (string, []any) {
 	conds := []string{"1=1"}
 	args := make([]any, 0, 12)
@@ -232,7 +240,7 @@ func buildPhotoWhere(f domain.PhotoFilter, skipDate, skipTime, skipAlbum, skipPh
 		conds = append(conds, "EXISTS (SELECT 1 FROM photo_vision_index pvi WHERE pvi.photo_id = p.id AND pvi.status = 'indexed' AND pvi.primary_category = "+addArg(f.AICategory)+")")
 	}
 	if f.Query != "" {
-		like := "%" + strings.TrimSpace(f.Query) + "%"
+		like := escapeLikePattern(f.Query)
 		p := addArg(like)
 		if len(f.SemanticPhotoIDs) > 0 {
 			semIDs := make([]string, len(f.SemanticPhotoIDs))
@@ -240,9 +248,9 @@ func buildPhotoWhere(f domain.PhotoFilter, skipDate, skipTime, skipAlbum, skipPh
 				semIDs[i] = id.String()
 			}
 			sArg := addArg(semIDs)
-			conds = append(conds, fmt.Sprintf("(p.short_code ILIKE %s OR a.title ILIKE %s OR e.title ILIKE %s OR u.display_name ILIKE %s OR p.camera_model ILIKE %s OR EXISTS (SELECT 1 FROM photo_vision_index pvi WHERE pvi.photo_id = p.id AND pvi.status = 'indexed' AND pvi.tags_text ILIKE %s) OR p.id = ANY(%s::uuid[]))", p, p, p, p, p, p, sArg))
+			conds = append(conds, fmt.Sprintf("(p.short_code ILIKE %s ESCAPE '\\' OR a.title ILIKE %s ESCAPE '\\' OR e.title ILIKE %s ESCAPE '\\' OR u.display_name ILIKE %s ESCAPE '\\' OR p.camera_model ILIKE %s ESCAPE '\\' OR EXISTS (SELECT 1 FROM photo_vision_index pvi WHERE pvi.photo_id = p.id AND pvi.status = 'indexed' AND pvi.tags_text ILIKE %s ESCAPE '\\') OR p.id = ANY(%s::uuid[]))", p, p, p, p, p, p, sArg))
 		} else {
-			conds = append(conds, fmt.Sprintf("(p.short_code ILIKE %s OR a.title ILIKE %s OR e.title ILIKE %s OR u.display_name ILIKE %s OR p.camera_model ILIKE %s OR EXISTS (SELECT 1 FROM photo_vision_index pvi WHERE pvi.photo_id = p.id AND pvi.status = 'indexed' AND pvi.tags_text ILIKE %s))", p, p, p, p, p, p))
+			conds = append(conds, fmt.Sprintf("(p.short_code ILIKE %s ESCAPE '\\' OR a.title ILIKE %s ESCAPE '\\' OR e.title ILIKE %s ESCAPE '\\' OR u.display_name ILIKE %s ESCAPE '\\' OR p.camera_model ILIKE %s ESCAPE '\\' OR EXISTS (SELECT 1 FROM photo_vision_index pvi WHERE pvi.photo_id = p.id AND pvi.status = 'indexed' AND pvi.tags_text ILIKE %s ESCAPE '\\'))", p, p, p, p, p, p))
 		}
 	}
 
@@ -448,39 +456,60 @@ func (r *PhotoRepo) ListRandom(ctx context.Context, eventSlug string, excludeIDs
 		}
 		conds = append(conds, "NOT (p.id = ANY("+addArg(strIDs)+"::uuid[]))")
 	}
-	limitArg := addArg(limit)
+	// Use a random UUIDv4 pivot range scan on the PK B-Tree index instead of full-table ORDER BY RANDOM()
+	pivot := uuid.New()
+	fetchRange := func(op string, lim int) ([]domain.PhotoRecord, error) {
+		qArgs := make([]any, len(args), len(args)+2)
+		copy(qArgs, args)
+		pivotArg := fmt.Sprintf("$%d", len(qArgs)+1)
+		qArgs = append(qArgs, pivot)
+		limArg := fmt.Sprintf("$%d", len(qArgs)+1)
+		qArgs = append(qArgs, lim)
 
-	q := fmt.Sprintf(`
-		SELECT p.id, p.short_code, p.event_id, e.slug, e.title, p.album_id, a.slug, a.title,
-		       p.photographer_id, u.display_name, u.nickname, u.department, u.instagram_handle,
-		       p.uploaded_by, p.original_filename, p.mime_type,
-		       p.original_path, p.preview_path, p.thumb_path, p.blurhash,
-		       COALESCE(p.width, 0), COALESCE(p.height, 0), COALESCE(p.orientation, ''),
-		       p.file_size, p.camera_model, p.lens_model, p.taken_at,
-		       p.processing_status, p.visibility, p.download_count, p.like_count, p.favorite_count, p.uploaded_at
-		FROM photos p
-		JOIN events e ON e.id = p.event_id
-		JOIN albums a ON a.id = p.album_id
-		JOIN users u ON u.id = p.photographer_id
-		WHERE %s
-		ORDER BY RANDOM()
-		LIMIT %s`, strings.Join(conds, " AND "), limitArg)
+		q := fmt.Sprintf(`
+			SELECT p.id, p.short_code, p.event_id, e.slug, e.title, p.album_id, a.slug, a.title,
+			       p.photographer_id, u.display_name, u.nickname, u.department, u.instagram_handle,
+			       p.uploaded_by, p.original_filename, p.mime_type,
+			       p.original_path, p.preview_path, p.thumb_path, p.blurhash,
+			       COALESCE(p.width, 0), COALESCE(p.height, 0), COALESCE(p.orientation, ''),
+			       p.file_size, p.camera_model, p.lens_model, p.taken_at,
+			       p.processing_status, p.visibility, p.download_count, p.like_count, p.favorite_count, p.uploaded_at
+			FROM photos p
+			JOIN events e ON e.id = p.event_id
+			JOIN albums a ON a.id = p.album_id
+			JOIN users u ON u.id = p.photographer_id
+			WHERE %s AND p.id %s %s
+			ORDER BY p.id ASC
+			LIMIT %s`, strings.Join(conds, " AND "), op, pivotArg, limArg)
 
-	rows, err := r.pool.Query(ctx, q, args...)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-
-	out := make([]domain.PhotoRecord, 0, limit)
-	for rows.Next() {
-		rec, err := scanPhotoRecord(rows)
+		rows, err := r.pool.Query(ctx, q, qArgs...)
 		if err != nil {
 			return nil, err
 		}
-		out = append(out, *rec)
+		defer rows.Close()
+		batch := make([]domain.PhotoRecord, 0, lim)
+		for rows.Next() {
+			rec, err := scanPhotoRecord(rows)
+			if err != nil {
+				return nil, err
+			}
+			batch = append(batch, *rec)
+		}
+		return batch, rows.Err()
 	}
-	return out, rows.Err()
+
+	out, err := fetchRange(">=", limit)
+	if err != nil {
+		return nil, err
+	}
+	if len(out) < limit {
+		more, err := fetchRange("<", limit-len(out))
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, more...)
+	}
+	return out, nil
 }
 
 // ComputeFacets returns live count preview, active dates, 24-hour histogram, albums, photographers, and orientations.
@@ -601,7 +630,8 @@ func (r *PhotoRepo) FindByIDOrShortCode(ctx context.Context, idOrCode string) (*
 	}
 
 	q := fmt.Sprintf(`
-		SELECT p.id, p.short_code, p.event_id, e.slug, e.title, p.album_id, a.slug, a.title,
+		SELECT p.id, p.short_code, p.event_id, e.slug, e.title, e.is_published,
+		       p.album_id, a.slug, a.title, a.is_published,
 		       p.photographer_id, u.display_name, u.nickname, u.department, u.instagram_handle,
 		       p.uploaded_by, p.original_filename, p.mime_type,
 		       p.original_path, p.preview_path, p.thumb_path, p.blurhash,
@@ -613,11 +643,24 @@ func (r *PhotoRepo) FindByIDOrShortCode(ctx context.Context, idOrCode string) (*
 		JOIN albums a ON a.id = p.album_id
 		JOIN users u ON u.id = p.photographer_id
 		WHERE %s`, whereClause)
-	rec, err := scanPhotoRecord(r.pool.QueryRow(ctx, q, arg))
+	var rec domain.PhotoRecord
+	err := r.pool.QueryRow(ctx, q, arg).Scan(
+		&rec.ID, &rec.ShortCode, &rec.EventID, &rec.EventSlug, &rec.EventTitle, &rec.EventIsPublished,
+		&rec.AlbumID, &rec.AlbumSlug, &rec.AlbumTitle, &rec.AlbumIsPublished,
+		&rec.PhotographerID, &rec.PhotographerName, &rec.PhotographerNick, &rec.PhotographerDept, &rec.PhotographerIG,
+		&rec.UploadedBy,
+		&rec.OriginalFilename, &rec.MimeType, &rec.OriginalPath, &rec.PreviewPath, &rec.ThumbPath,
+		&rec.BlurHash, &rec.Width, &rec.Height, &rec.Orientation,
+		&rec.FileSize, &rec.CameraModel, &rec.LensModel, &rec.TakenAt,
+		&rec.ProcessingStatus, &rec.Visibility, &rec.DownloadCount, &rec.LikeCount, &rec.FavoriteCount, &rec.UploadedAt,
+	)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}
-	return rec, err
+	if err != nil {
+		return nil, err
+	}
+	return &rec, nil
 }
 
 func (r *PhotoRepo) FindPublicByIDs(ctx context.Context, ids []uuid.UUID) ([]domain.PhotoRecord, error) {
@@ -640,7 +683,8 @@ func (r *PhotoRepo) FindPublicByIDs(ctx context.Context, ids []uuid.UUID) ([]dom
 		WHERE p.id = ANY($1::uuid[])
 		  AND p.processing_status = 'ready'
 		  AND p.visibility = 'public'
-		  AND e.is_published = TRUE`
+		  AND e.is_published = TRUE
+		  AND a.is_published = TRUE`
 	rows, err := r.pool.Query(ctx, q, strIDs)
 	if err != nil {
 		return nil, err
@@ -667,17 +711,22 @@ type UploadStatusItem struct {
 	ThumbURL         string             `json:"thumb_url,omitempty"`
 }
 
-func (r *PhotoRepo) FindStatusesByIDs(ctx context.Context, ids []uuid.UUID, imgBaseURL string) ([]UploadStatusItem, error) {
+func (r *PhotoRepo) FindStatusesByIDs(ctx context.Context, ids []uuid.UUID, uploaderScope *uuid.UUID, imgBaseURL string) ([]UploadStatusItem, error) {
 	strIDs := make([]string, len(ids))
 	for i, id := range ids {
 		strIDs[i] = id.String()
 	}
-	const q = `
+	q := `
 		SELECT p.id, p.short_code, p.processing_status, p.visibility, p.thumb_path,
 		       COALESCE((SELECT j.last_error FROM image_jobs j WHERE j.photo_id = p.id ORDER BY j.id DESC LIMIT 1), '')
 		FROM photos p
 		WHERE p.id = ANY($1::uuid[])`
-	rows, err := r.pool.Query(ctx, q, strIDs)
+	args := []any{strIDs}
+	if uploaderScope != nil {
+		q += ` AND p.uploaded_by = $2`
+		args = append(args, *uploaderScope)
+	}
+	rows, err := r.pool.Query(ctx, q, args...)
 	if err != nil {
 		return nil, err
 	}

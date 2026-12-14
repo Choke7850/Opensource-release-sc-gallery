@@ -1458,9 +1458,9 @@ export function LightboxViewer({
                         {photo.photographer.instagram_handle && (
                           <dd className="mt-1">
                             <a
-                              href={`https://www.instagram.com/${photo.photographer.instagram_handle.replace(/^@/, "")}`}
+                              href={`https://www.instagram.com/${encodeURIComponent(photo.photographer.instagram_handle.replace(/^@/, ""))}`}
                               target="_blank"
-                              rel="noreferrer"
+                              rel="noopener noreferrer"
                               className="inline-flex items-center gap-1 rounded-full bg-[var(--accent-rose-soft)] px-2.5 py-0.5 text-[11px] font-medium text-[var(--accent-rose)] transition-opacity hover:opacity-85"
                             >
                               <span>IG {photo.photographer.instagram_handle}</span>

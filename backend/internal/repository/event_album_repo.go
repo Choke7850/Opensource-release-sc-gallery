@@ -266,7 +266,17 @@ func (r *EventAlbumRepo) DeleteEventWithPhotos(ctx context.Context, eventID uuid
 	}
 	defer tx.Rollback(ctx)
 
+	var lockedID uuid.UUID
+	if err := tx.QueryRow(ctx, `SELECT id FROM events WHERE id = $1 FOR UPDATE`, eventID).Scan(&lockedID); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return domain.ErrNotFound
+		}
+		return err
+	}
 	_, _ = tx.Exec(ctx, `UPDATE events SET cover_photo_id = NULL WHERE id = $1`, eventID)
+	if _, err := tx.Exec(ctx, `DELETE FROM takedown_reports WHERE photo_id IN (SELECT id FROM photos WHERE event_id = $1)`, eventID); err != nil {
+		return err
+	}
 	if _, err := tx.Exec(ctx, `DELETE FROM photos WHERE event_id = $1`, eventID); err != nil {
 		return err
 	}
@@ -287,10 +297,20 @@ func (r *EventAlbumRepo) DeleteAlbumWithPhotos(ctx context.Context, albumID uuid
 	}
 	defer tx.Rollback(ctx)
 
+	var lockedID uuid.UUID
+	if err := tx.QueryRow(ctx, `SELECT id FROM albums WHERE id = $1 FOR UPDATE`, albumID).Scan(&lockedID); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return domain.ErrNotFound
+		}
+		return err
+	}
 	_, _ = tx.Exec(ctx, `
 		UPDATE events SET cover_photo_id = NULL
 		WHERE cover_photo_id IN (SELECT id FROM photos WHERE album_id = $1)
 	`, albumID)
+	if _, err := tx.Exec(ctx, `DELETE FROM takedown_reports WHERE photo_id IN (SELECT id FROM photos WHERE album_id = $1)`, albumID); err != nil {
+		return err
+	}
 	if _, err := tx.Exec(ctx, `DELETE FROM photos WHERE album_id = $1`, albumID); err != nil {
 		return err
 	}

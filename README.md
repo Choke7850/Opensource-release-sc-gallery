@@ -1,6 +1,6 @@
 # SC Gallery — High-Performance School & Event Photo Gallery Platform
 
-> **Source-Available / Non-Commercial Edition (`v2.3.3`)**  
+> **Source-Available / Non-Commercial Edition (`v2.7.4.67`)**  
 > **Copyright (c) 2026 Surayut Chanthabun (Choke / Choke7850) — ToolsCenter**  
 > **License:** [PolyForm Noncommercial License 1.0.0](./LICENSE) — Free for personal, school, educational, and non-profit use. Commercial use requires a separate written license from the author.
 

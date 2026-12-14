@@ -18,8 +18,10 @@ package handler
 import (
 	"encoding/json"
 	"io"
+	"mime"
 	"mime/multipart"
 	"net/http"
+	"path/filepath"
 	"strconv"
 	"strings"
 
@@ -244,10 +246,26 @@ func (h *IssueReportHandler) ServeAttachment(w http.ResponseWriter, r *http.Requ
 		return
 	}
 
+	cleanName := filepath.Base(strings.ReplaceAll(strings.TrimSpace(att.Filename), "\\", "/"))
+	cleanName = strings.Map(func(r rune) rune {
+		if r < 0x20 || r == 0x7f || r == '"' || r == ';' {
+			return -1
+		}
+		return r
+	}, cleanName)
+	if cleanName == "" || cleanName == "." || cleanName == "/" {
+		cleanName = "attachment"
+	}
+
 	w.Header().Set("Content-Type", att.MimeType)
 	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("Content-Security-Policy", "default-src 'none'; sandbox;")
 	w.Header().Set("Cache-Control", "private, no-store, max-age=0")
-	w.Header().Set("Content-Disposition", `inline; filename="`+strings.ReplaceAll(att.Filename, `"`, "")+`"`)
+	if disp := mime.FormatMediaType("inline", map[string]string{"filename": cleanName}); disp != "" {
+		w.Header().Set("Content-Disposition", disp)
+	} else {
+		w.Header().Set("Content-Disposition", `inline; filename="attachment"`)
+	}
 	http.ServeFile(w, r, absPath)
 }
 

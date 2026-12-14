@@ -100,8 +100,14 @@ func (r *EngagementRepo) ToggleLike(ctx context.Context, photoID uuid.UUID, acto
 
 	var shortCode string
 	if err := tx.QueryRow(ctx, `
-		SELECT short_code FROM photos
-		WHERE id = $1 AND processing_status = 'ready' AND visibility = 'public'
+		SELECT p.short_code FROM photos p
+		JOIN events e ON e.id = p.event_id
+		JOIN albums a ON a.id = p.album_id
+		WHERE p.id = $1
+		  AND p.processing_status = 'ready'
+		  AND p.visibility = 'public'
+		  AND e.is_published = TRUE
+		  AND a.is_published = TRUE
 	`, photoID).Scan(&shortCode); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil, "", domain.ErrNotFound
@@ -109,30 +115,41 @@ func (r *EngagementRepo) ToggleLike(ctx context.Context, photoID uuid.UUID, acto
 		return nil, "", err
 	}
 
-	var existingID int64
-	err = tx.QueryRow(ctx, `SELECT id FROM photo_likes WHERE photo_id = $1 AND actor_key = $2`, photoID, actorKey).Scan(&existingID)
+	// Atomic toggle: attempt DELETE first; only decrement if a row was actually deleted.
+	// Otherwise attempt INSERT ON CONFLICT DO NOTHING; only increment if a row was actually inserted.
+	var deletedID int64
+	delErr := tx.QueryRow(ctx, `
+		DELETE FROM photo_likes WHERE photo_id = $1 AND actor_key = $2 RETURNING id
+	`, photoID, actorKey).Scan(&deletedID)
+
 	liked := false
-	if errors.Is(err, pgx.ErrNoRows) {
-		if _, err := tx.Exec(ctx, `
-			INSERT INTO photo_likes (photo_id, actor_key, user_id) VALUES ($1, $2, $3)
-		`, photoID, actorKey, userID); err != nil {
-			return nil, "", err
-		}
-		liked = true
-	} else if err != nil {
-		return nil, "", err
-	} else {
-		if _, err := tx.Exec(ctx, `DELETE FROM photo_likes WHERE id = $1`, existingID); err != nil {
-			return nil, "", err
-		}
+	delta := int64(0)
+	if delErr == nil {
 		liked = false
+		delta = -1
+	} else if errors.Is(delErr, pgx.ErrNoRows) {
+		var insertedID int64
+		insErr := tx.QueryRow(ctx, `
+			INSERT INTO photo_likes (photo_id, actor_key, user_id)
+			VALUES ($1, $2, $3)
+			ON CONFLICT (photo_id, actor_key) DO NOTHING
+			RETURNING id
+		`, photoID, actorKey, userID).Scan(&insertedID)
+		if insErr == nil {
+			liked = true
+			delta = 1
+		} else if errors.Is(insErr, pgx.ErrNoRows) {
+			// Concurrent insert already succeeded
+			liked = true
+			delta = 0
+		} else {
+			return nil, "", insErr
+		}
+	} else {
+		return nil, "", delErr
 	}
 
 	var likeCount int64
-	delta := int64(-1)
-	if liked {
-		delta = 1
-	}
 	if err := tx.QueryRow(ctx, `
 		UPDATE photos
 		SET like_count = GREATEST(0, like_count + $2)
@@ -168,8 +185,14 @@ func (r *EngagementRepo) ToggleFavorite(ctx context.Context, photoID uuid.UUID, 
 
 	var shortCode string
 	if err := tx.QueryRow(ctx, `
-		SELECT short_code FROM photos
-		WHERE id = $1 AND processing_status = 'ready' AND visibility = 'public'
+		SELECT p.short_code FROM photos p
+		JOIN events e ON e.id = p.event_id
+		JOIN albums a ON a.id = p.album_id
+		WHERE p.id = $1
+		  AND p.processing_status = 'ready'
+		  AND p.visibility = 'public'
+		  AND e.is_published = TRUE
+		  AND a.is_published = TRUE
 	`, photoID).Scan(&shortCode); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil, "", domain.ErrNotFound
@@ -177,30 +200,39 @@ func (r *EngagementRepo) ToggleFavorite(ctx context.Context, photoID uuid.UUID, 
 		return nil, "", err
 	}
 
-	var existingID int64
-	err = tx.QueryRow(ctx, `SELECT id FROM photo_favorites WHERE photo_id = $1 AND user_id = $2`, photoID, userID).Scan(&existingID)
+	// Atomic toggle: attempt DELETE first; only decrement if a row was actually deleted.
+	var deletedID int64
+	delErr := tx.QueryRow(ctx, `
+		DELETE FROM photo_favorites WHERE photo_id = $1 AND user_id = $2 RETURNING id
+	`, photoID, userID).Scan(&deletedID)
+
 	favorited := false
-	if errors.Is(err, pgx.ErrNoRows) {
-		if _, err := tx.Exec(ctx, `
-			INSERT INTO photo_favorites (photo_id, user_id) VALUES ($1, $2)
-		`, photoID, userID); err != nil {
-			return nil, "", err
-		}
-		favorited = true
-	} else if err != nil {
-		return nil, "", err
-	} else {
-		if _, err := tx.Exec(ctx, `DELETE FROM photo_favorites WHERE id = $1`, existingID); err != nil {
-			return nil, "", err
-		}
+	delta := int64(0)
+	if delErr == nil {
 		favorited = false
+		delta = -1
+	} else if errors.Is(delErr, pgx.ErrNoRows) {
+		var insertedID int64
+		insErr := tx.QueryRow(ctx, `
+			INSERT INTO photo_favorites (photo_id, user_id)
+			VALUES ($1, $2)
+			ON CONFLICT (photo_id, user_id) DO NOTHING
+			RETURNING id
+		`, photoID, userID).Scan(&insertedID)
+		if insErr == nil {
+			favorited = true
+			delta = 1
+		} else if errors.Is(insErr, pgx.ErrNoRows) {
+			favorited = true
+			delta = 0
+		} else {
+			return nil, "", insErr
+		}
+	} else {
+		return nil, "", delErr
 	}
 
 	var favCount int64
-	delta := int64(-1)
-	if favorited {
-		delta = 1
-	}
 	if err := tx.QueryRow(ctx, `
 		UPDATE photos
 		SET favorite_count = GREATEST(0, favorite_count + $2)

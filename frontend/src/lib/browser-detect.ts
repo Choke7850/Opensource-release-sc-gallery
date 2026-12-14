@@ -222,45 +222,67 @@ export function detectInAppBrowser(rawUA?: string): InAppBrowserInfo {
   return none;
 }
 
+function parseSafeExternalTarget(rawUrl: string): URL | null {
+  try {
+    const u = new URL(rawUrl);
+    if (u.protocol !== "https:" && u.protocol !== "http:") {
+      return null;
+    }
+    if (typeof window !== "undefined" && window.location.host && u.host !== window.location.host) {
+      return null;
+    }
+    return u;
+  } catch {
+    return null;
+  }
+}
+
 export function getCleanCurrentUrl(): string {
   if (typeof window === "undefined") return "https://gallery.example.org";
   try {
     const u = new URL(window.location.href);
     u.searchParams.delete("openExternalBrowser");
+    // Strip hash fragment so untrusted fragments cannot inject Android Intent directives
+    u.hash = "";
     return u.toString();
   } catch {
-    return window.location.href;
+    return window.location.origin;
   }
 }
 
 export function buildLineExternalUrl(rawUrl: string): string {
-  try {
-    const u = new URL(rawUrl);
-    u.searchParams.set("openExternalBrowser", "1");
-    return u.toString();
-  } catch {
-    const sep = rawUrl.includes("?") ? "&" : "?";
-    return `${rawUrl}${sep}openExternalBrowser=1`;
-  }
+  const u = parseSafeExternalTarget(rawUrl);
+  if (!u) return getCleanCurrentUrl();
+  u.searchParams.set("openExternalBrowser", "1");
+  u.hash = "";
+  return u.toString();
 }
 
 export function buildAndroidChromeIntentUrl(rawUrl: string): string {
-  try {
-    const u = new URL(rawUrl);
-    const scheme = u.protocol.replace(":", "") || "https";
-    const target = `${u.host}${u.pathname}${u.search}${u.hash}`;
-    return `intent://${target}#Intent;scheme=${scheme};package=com.android.chrome;S.browser_fallback_url=${encodeURIComponent(rawUrl)};end`;
-  } catch {
-    return rawUrl;
-  }
+  const u = parseSafeExternalTarget(rawUrl);
+  if (!u) return getCleanCurrentUrl();
+  // Never include u.hash before #Intent; so untrusted fragments cannot override Intent parameters
+  u.hash = "";
+  const safeFallback = u.toString();
+  const scheme = u.protocol === "http:" ? "http" : "https";
+  const target = `${u.host}${u.pathname}${u.search}`;
+  return `intent://${target}#Intent;scheme=${scheme};package=com.android.chrome;S.browser_fallback_url=${encodeURIComponent(safeFallback)};end`;
 }
 
 export function buildIOSChromeUrl(rawUrl: string): string {
-  return rawUrl.replace(/^https:\/\//i, "googlechromes://").replace(/^http:\/\//i, "googlechrome://");
+  const u = parseSafeExternalTarget(rawUrl);
+  if (!u) return getCleanCurrentUrl();
+  u.hash = "";
+  const safe = u.toString();
+  return safe.replace(/^https:\/\//i, "googlechromes://").replace(/^http:\/\//i, "googlechrome://");
 }
 
 export function buildIOSSafariUrl(rawUrl: string): string {
-  return rawUrl.replace(/^https:\/\//i, "x-safari-https://").replace(/^http:\/\//i, "x-safari-http://");
+  const u = parseSafeExternalTarget(rawUrl);
+  if (!u) return getCleanCurrentUrl();
+  u.hash = "";
+  const safe = u.toString();
+  return safe.replace(/^https:\/\//i, "x-safari-https://").replace(/^http:\/\//i, "x-safari-http://");
 }
 
 export interface BrowserMenuGuide {

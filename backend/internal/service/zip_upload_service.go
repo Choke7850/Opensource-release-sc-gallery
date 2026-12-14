@@ -37,10 +37,13 @@ import (
 )
 
 const (
-	DefaultZIPChunkSize = 32 * 1024 * 1024 // 32 MiB (safely under Cloudflare 100 MB & Nginx 95 MB limits)
-	MinZIPChunkSize     = 4 * 1024 * 1024  // 4 MiB
-	MaxZIPChunkSize     = 64 * 1024 * 1024 // 64 MiB
-	MaxZIPEntries       = 10000
+	DefaultZIPChunkSize  = 32 * 1024 * 1024       // 32 MiB (safely under Cloudflare 100 MB & Nginx 95 MB limits)
+	MinZIPChunkSize      = 4 * 1024 * 1024        // 4 MiB
+	MaxZIPChunkSize      = 64 * 1024 * 1024       // 64 MiB
+	MaxZIPEntries        = 10000
+	MaxZIPTotalBytes     = 20 * 1024 * 1024 * 1024 // 20 GiB max single archive size
+	MaxZIPExtractedBytes = 30 * 1024 * 1024 * 1024 // 30 GiB cumulative decompressed ceiling (anti-Zip-Bomb)
+	MinSSDSafetyHeadroom = 512 * 1024 * 1024       // 512 MiB minimum free SSD buffer
 )
 
 type ZIPUploadService struct {
@@ -158,8 +161,8 @@ func (s *ZIPUploadService) InitSession(ctx context.Context, actor *domain.User, 
 	if len(cleanName) == 0 || !strings.HasSuffix(strings.ToLower(cleanName), ".zip") {
 		return nil, domain.NewError(http.StatusBadRequest, "INVALID_ZIP_FILENAME", "กรุณาเลือกไฟล์นามสกุล .zip เท่านั้น", nil)
 	}
-	if req.TotalSize < 22 {
-		return nil, domain.NewError(http.StatusBadRequest, "INVALID_ZIP_SIZE", "ขนาดไฟล์ .ZIP ไม่ถูกต้อง", nil)
+	if req.TotalSize < 22 || req.TotalSize > MaxZIPTotalBytes {
+		return nil, domain.NewError(http.StatusBadRequest, "INVALID_ZIP_SIZE", "ขนาดไฟล์ .ZIP ไม่ถูกต้องหรือเกินเพดานความปลอดภัย (สูงสุด 20 GB)", nil)
 	}
 	fp := strings.TrimSpace(req.FileFingerprint)
 	if len(fp) < 8 || len(fp) > 128 {
@@ -220,10 +223,10 @@ func (s *ZIPUploadService) InitSession(ctx context.Context, actor *domain.User, 
 		return &InitZIPResponse{Session: existing, Resumed: true}, nil
 	}
 
-	// Check SSD staging free space (keep at least 512 MB safety headroom)
+	// Check SSD staging free space (require >= 2x archive size + 512 MB headroom for assembly + extraction; fail closed if stat fails)
 	ssdUsage := storage.StatDiskUsage(s.fs.StagingDir())
-	requiredBytes := uint64(req.TotalSize) + 512*1024*1024
-	if ssdUsage.FreeBytes > 0 && ssdUsage.FreeBytes < requiredBytes {
+	requiredBytes := uint64(req.TotalSize)*2 + MinSSDSafetyHeadroom
+	if ssdUsage.TotalBytes == 0 || ssdUsage.FreeBytes < requiredBytes {
 		return nil, domain.NewError(http.StatusInsufficientStorage, "SSD_SPACE_INSUFFICIENT",
 			"พื้นที่ว่างบน SSD Staging ไม่เพียงพอสำหรับขนาดไฟล์ .ZIP นี้ กรุณาลบงานค้างหรือตรวจสอบพื้นที่ดิสก์", nil)
 	}
@@ -463,6 +466,7 @@ func (s *ZIPUploadService) assembleAndExtractAsync(actor *domain.User, sess *dom
 
 	candidates := make([]*zip.File, 0, len(zr.File))
 	skipped := 0
+	var declaredTotal uint64
 	for _, zf := range zr.File {
 		if zf.FileInfo().IsDir() {
 			continue
@@ -474,6 +478,12 @@ func (s *ZIPUploadService) assembleAndExtractAsync(actor *domain.User, sess *dom
 		if zf.UncompressedSize64 > uint64(s.cfg.UploadMaxFileBytes) {
 			skipped++
 			continue
+		}
+		declaredTotal += zf.UncompressedSize64
+		if declaredTotal > MaxZIPExtractedBytes {
+			_ = s.repo.UpdateProgress(ctx, sess.ID, domain.ZIPStatusFailed, 0, 0, skipped, 0,
+				"ขนาดไฟล์ที่แตกออกรวมเกินเพดานความปลอดภัย (ป้องกัน Zip-Bomb)", true)
+			return
 		}
 		candidates = append(candidates, zf)
 	}
@@ -489,22 +499,44 @@ func (s *ZIPUploadService) assembleAndExtractAsync(actor *domain.User, sess *dom
 
 	enqueued := 0
 	failed := 0
+	var actualExtracted uint64
 	for idx, zf := range candidates {
+		// Periodic SSD headroom check during large extractions
+		if idx%50 == 0 {
+			usage := storage.StatDiskUsage(s.fs.StagingDir())
+			if usage.TotalBytes > 0 && usage.FreeBytes < MinSSDSafetyHeadroom {
+				_ = s.repo.UpdateProgress(ctx, sess.ID, domain.ZIPStatusFailed, totalCandidates, enqueued, skipped, failed,
+					"หยุดการแตกไฟล์เนื่องจากพื้นที่ว่างบน SSD Staging เหลือน้อยกว่า 512 MB", true)
+				return
+			}
+		}
 		rc, err := zf.Open()
 		if err != nil {
 			failed++
 			continue
 		}
-		limited := io.LimitReader(rc, s.cfg.UploadMaxFileBytes+1024)
+		maxEntryRead := s.cfg.UploadMaxFileBytes + 1024
+		remainingBudget := int64(MaxZIPExtractedBytes - actualExtracted)
+		if remainingBudget <= 0 {
+			_ = rc.Close()
+			_ = s.repo.UpdateProgress(ctx, sess.ID, domain.ZIPStatusFailed, totalCandidates, enqueued, skipped, failed,
+				"หยุดการแตกไฟล์เนื่องจากขนาดรวมเกินเพดานความปลอดภัย (ป้องกัน Zip-Bomb)", true)
+			return
+		}
+		if remainingBudget < maxEntryRead {
+			maxEntryRead = remainingBudget
+		}
+		counting := &countingReader{r: io.LimitReader(rc, maxEntryRead)}
 		baseName := filepath.Base(strings.ReplaceAll(zf.Name, "\\", "/"))
 		_, upErr := s.opsSvc.ReceivePhotoUpload(
 			ctx, actor, sess.EventID, sess.AlbumID, sess.PhotographerID,
-			baseName, limited, clientIP, reqID,
+			baseName, counting, clientIP, reqID,
 		)
 		_ = rc.Close()
+		actualExtracted += uint64(counting.n)
 
 		if upErr != nil {
-			if ae, ok := domain.AsAppError(upErr); ok && (ae.Code == "UNSUPPORTED_FILE_TYPE" || ae.Code == "UPLOAD_TOO_LARGE") {
+			if ae, ok := domain.AsAppError(upErr); ok && (ae.Code == "UNSUPPORTED_FILE_TYPE" || ae.Code == "UPLOAD_TOO_LARGE" || ae.Code == "INVALID_UPLOAD_FILE") {
 				skipped++
 			} else {
 				failed++
@@ -603,4 +635,15 @@ func isSupportedImageExt(entryName string) bool {
 	default:
 		return false
 	}
+}
+
+type countingReader struct {
+	r io.Reader
+	n int64
+}
+
+func (c *countingReader) Read(p []byte) (int, error) {
+	n, err := c.r.Read(p)
+	c.n += int64(n)
+	return n, err
 }

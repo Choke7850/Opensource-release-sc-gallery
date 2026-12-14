@@ -70,7 +70,7 @@ export default function robots(): MetadataRoute.Robots {
       {
         userAgent: "*",
         allow: ["/", "/events", "/privacy"],
-        disallow: ["/admin", "/admin/", "/api/", "/my-requests"],
+        disallow: ["/admin", "/admin/", "/api/", "/my-reports", "/favorites"],
       },
     ],
     sitemap: "https://gallery.example.org/sitemap.xml",

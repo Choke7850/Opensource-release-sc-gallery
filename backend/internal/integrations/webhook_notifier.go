@@ -22,6 +22,8 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"net/url"
+	"strings"
 	"time"
 )
 
@@ -32,11 +34,33 @@ type WebhookNotifier struct {
 }
 
 func NewWebhookNotifier(webhookURL string, log *slog.Logger) *WebhookNotifier {
+	cleaned := strings.TrimSpace(webhookURL)
+	if cleaned != "" {
+		parsed, err := url.Parse(cleaned)
+		if err != nil || !strings.EqualFold(parsed.Scheme, "https") || parsed.Host == "" {
+			if log != nil {
+				log.Warn("invalid_takedown_webhook_url_disabled")
+			}
+			cleaned = ""
+		}
+	}
 	return &WebhookNotifier{
-		url:        webhookURL,
+		url:        cleaned,
 		httpClient: &http.Client{Timeout: 6 * time.Second},
 		log:        log,
 	}
+}
+
+func sanitizeWebhookText(s string, maxRunes int) string {
+	s = strings.TrimSpace(s)
+	// Prevent Discord/Slack mass-mention injection (@everyone, @here, <@role>)
+	s = strings.ReplaceAll(s, "@", "@\u200b")
+	s = strings.ReplaceAll(s, "<@", "<@\u200b")
+	runes := []rune(s)
+	if len(runes) > maxRunes {
+		return string(runes[:maxRunes]) + "..."
+	}
+	return s
 }
 
 func (w *WebhookNotifier) NotifyTakedownAsync(shortCode, reporterEmail, category, detail string) {
@@ -48,8 +72,15 @@ func (w *WebhookNotifier) NotifyTakedownAsync(shortCode, reporterEmail, category
 		defer cancel()
 
 		msg := fmt.Sprintf("[PDPA Takedown] Photo %s reported by %s | Category: %s | Detail: %s",
-			shortCode, reporterEmail, category, detail)
-		body, _ := json.Marshal(map[string]any{"content": msg})
+			sanitizeWebhookText(shortCode, 32),
+			sanitizeWebhookText(reporterEmail, 120),
+			sanitizeWebhookText(category, 64),
+			sanitizeWebhookText(detail, 500),
+		)
+		body, _ := json.Marshal(map[string]any{
+			"content":          msg,
+			"allowed_mentions": map[string]any{"parse": []string{}},
+		})
 		req, err := http.NewRequestWithContext(ctx, http.MethodPost, w.url, bytes.NewReader(body))
 		if err != nil {
 			return

@@ -16,7 +16,11 @@
 package config
 
 import (
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
+	"net/url"
 	"os"
 	"strconv"
 	"strings"
@@ -235,9 +239,86 @@ func Load() (*Config, error) {
 	return c, nil
 }
 
+// LoadWorker loads strictly the minimal configuration needed by scphoto_worker,
+// avoiding exposure of web/auth/tunnel/SMTP secrets to the image-processing container.
+func LoadWorker() (*Config, error) {
+	c := &Config{}
+	var err error
+
+	if c.AppEnv, err = reqString("APP_ENV"); err != nil {
+		return nil, err
+	}
+	if c.AppTimezone, err = reqString("APP_TIMEZONE"); err != nil {
+		return nil, err
+	}
+	if c.LogLevel, err = reqString("LOG_LEVEL"); err != nil {
+		return nil, err
+	}
+	if c.WorkerHealthPort, err = reqPort("SCPHOTO_WORKER_HEALTH_PORT"); err != nil {
+		return nil, err
+	}
+	if c.DBHost, err = reqString("SCPHOTO_DB_HOST"); err != nil {
+		return nil, err
+	}
+	if c.DBPort, err = reqPort("SCPHOTO_DB_PORT"); err != nil {
+		return nil, err
+	}
+	if c.DBUser, err = reqNonDefaultIdentifier("SCPHOTO_DB_USER"); err != nil {
+		return nil, err
+	}
+	if c.DBName, err = reqNonDefaultIdentifier("SCPHOTO_DB_NAME"); err != nil {
+		return nil, err
+	}
+	if c.DBPassword, err = reqSecret("SCPHOTO_DB_PASSWORD", 24); err != nil {
+		return nil, err
+	}
+	if c.MediaRoot, err = reqString("MEDIA_ROOT"); err != nil {
+		return nil, err
+	}
+	if c.OriginalsRoot, err = reqString("ORIGINALS_ROOT"); err != nil {
+		return nil, err
+	}
+	if c.WorkerConcurrency, err = reqPositiveInt("WORKER_CONCURRENCY"); err != nil {
+		return nil, err
+	}
+	stuckMinutes, err := reqPositiveInt("WORKER_STUCK_TIMEOUT_MINUTES")
+	if err != nil {
+		return nil, err
+	}
+	c.WorkerStuckTimeout = time.Duration(stuckMinutes) * time.Minute
+	if c.WorkerMaxAttempts, err = reqPositiveInt("WORKER_MAX_ATTEMPTS"); err != nil {
+		return nil, err
+	}
+	if c.WorkerHealthPort == c.DBPort {
+		return nil, fmt.Errorf("worker and db ports must be distinct (worker=%d, db=%d)", c.WorkerHealthPort, c.DBPort)
+	}
+	return c, nil
+}
+
+// WorkerInternalAuthToken derives a domain-separated internal authentication token
+// shared strictly between scphoto_api and scphoto_worker for detailed metrics probing.
+func (c *Config) WorkerInternalAuthToken() string {
+	mac := hmac.New(sha256.New, []byte(c.DBPassword))
+	_, _ = mac.Write([]byte("scphoto-worker-internal-metrics-v1"))
+	return hex.EncodeToString(mac.Sum(nil))
+}
+
 func (c *Config) DatabaseURL() string {
-	return fmt.Sprintf("postgres://%s:%s@%s:%d/%s?sslmode=disable&TimeZone=%s",
-		c.DBUser, c.DBPassword, c.DBHost, c.DBPort, c.DBName, c.AppTimezone)
+	sslMode := strings.TrimSpace(os.Getenv("DB_SSLMODE"))
+	if sslMode == "" {
+		sslMode = "disable"
+	}
+	q := url.Values{}
+	q.Set("sslmode", sslMode)
+	q.Set("TimeZone", c.AppTimezone)
+	u := &url.URL{
+		Scheme:   "postgres",
+		User:     url.UserPassword(c.DBUser, c.DBPassword),
+		Host:     fmt.Sprintf("%s:%d", c.DBHost, c.DBPort),
+		Path:     "/" + c.DBName,
+		RawQuery: q.Encode(),
+	}
+	return u.String()
 }
 
 func (c *Config) ImgBaseURL() string {

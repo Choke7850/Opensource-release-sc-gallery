@@ -75,7 +75,7 @@ func (s *AuthService) ResolveAllowedRedirectURI(reqHost string) (string, error) 
 	if security.SecureEqualFold(hostOnly, s.cfg.GalleryAdminHost) {
 		return "https://" + s.cfg.GalleryAdminHost + "/api/v1/auth/callback/google", nil
 	}
-	if security.SecureEqualFold(hostOnly, "localhost") {
+	if !security.SecureEqualFold(s.cfg.AppEnv, "production") && security.SecureEqualFold(hostOnly, "localhost") {
 		return "http://localhost/api/v1/auth/callback/google", nil
 	}
 	return "", domain.NewError(http.StatusBadRequest, "INVALID_AUTH_HOST", "โดเมนต้นทางไม่ได้รับอนุญาตให้เข้าสู่ระบบ", nil)
@@ -84,6 +84,18 @@ func (s *AuthService) ResolveAllowedRedirectURI(reqHost string) (string, error) 
 func sanitizeReturnTo(raw string) string {
 	trimmed := strings.TrimSpace(raw)
 	if trimmed == "" || !strings.HasPrefix(trimmed, "/") || strings.HasPrefix(trimmed, "//") {
+		return "/"
+	}
+	if strings.Contains(trimmed, "\\") {
+		return "/"
+	}
+	for _, r := range trimmed {
+		if r < 0x20 || r == 0x7f {
+			return "/"
+		}
+	}
+	parsed, err := url.Parse(trimmed)
+	if err != nil || parsed.Scheme != "" || parsed.Host != "" || !strings.HasPrefix(parsed.Path, "/") {
 		return "/"
 	}
 	return trimmed
@@ -259,6 +271,14 @@ func (s *AuthService) CompleteGoogleCallback(ctx context.Context, signedCookie, 
 
 	if existing != nil && !existing.IsActive {
 		return nil, domain.NewError(http.StatusForbidden, "ACCOUNT_DISABLED", "บัญชีนี้ถูกระงับการใช้งาน กรุณาติดต่อแอดมินสภานักเรียน", nil)
+	}
+	// Prevent account takeover on recycled emails: refuse login if an already-bound google_sub does not match
+	if existing != nil && existing.GoogleSub != nil && strings.TrimSpace(*existing.GoogleSub) != "" &&
+		!security.SecureEqual(strings.TrimSpace(*existing.GoogleSub), strings.TrimSpace(info.Sub)) {
+		_ = s.audits.Insert(ctx, &existing.ID, info.Email, "auth.google_sub_mismatch", "user", existing.ID.String(),
+			map[string]any{"reason": "bound_subject_mismatch"}, ip, reqID)
+		return nil, domain.NewError(http.StatusForbidden, "ACCOUNT_IDENTITY_MISMATCH",
+			"ข้อมูลยืนยันตัวตน Google ของอีเมลนี้ไม่ตรงกับบัญชีเดิมในระบบ กรุณาติดต่อสภาฝ่าย IT เพื่อตรวจสอบ", nil)
 	}
 
 	// Build rich profile from council record + school student roster

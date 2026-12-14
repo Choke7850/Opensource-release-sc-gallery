@@ -48,6 +48,11 @@ func NewVipsProcessor(vipsConcurrency int) *VipsProcessor {
 	return &VipsProcessor{vipsConcurrency: vipsConcurrency}
 }
 
+const (
+	maxSafeImageSide   = 20000
+	maxSafeImagePixels = 150_000_000 // 150 MP ceiling (well above 45-61MP DSLR, blocks decompression bombs)
+)
+
 func (p *VipsProcessor) ProcessImage(ctx context.Context, srcAbs, thumbDstAbs, previewDstAbs string) (*ProcessResult, error) {
 	if err := os.MkdirAll(filepath.Dir(thumbDstAbs), 0o755); err != nil {
 		return nil, fmt.Errorf("mkdir thumb dir: %w", err)
@@ -60,10 +65,13 @@ func (p *VipsProcessor) ProcessImage(ctx context.Context, srcAbs, thumbDstAbs, p
 	if err != nil {
 		return nil, fmt.Errorf("read image dimensions: %w", err)
 	}
+	if origW > maxSafeImageSide || origH > maxSafeImageSide || int64(origW)*int64(origH) > maxSafeImagePixels {
+		return nil, fmt.Errorf("image dimensions %dx%d exceed safe processing ceiling", origW, origH)
+	}
 
-	// 1. Generate WebP Thumbnail (max 480px width, no upscale '>', Q=78, strip all metadata; vipsthumbnail auto-rotates by default)
+	// 1. Generate WebP Thumbnail (max 480px width, bounded height, no upscale '>', Q=78, strip all metadata)
 	thumbTmp := thumbDstAbs + ".part.webp"
-	if err := p.runVipsThumbnail(ctx, srcAbs, thumbTmp+"[Q=78,strip]", "480x100000>"); err != nil {
+	if err := p.runVipsThumbnail(ctx, srcAbs, thumbTmp+"[Q=78,strip]", "480x4800>"); err != nil {
 		_ = os.Remove(thumbTmp)
 		return nil, fmt.Errorf("generate thumb webp: %w", err)
 	}
@@ -72,9 +80,9 @@ func (p *VipsProcessor) ProcessImage(ctx context.Context, srcAbs, thumbDstAbs, p
 		return nil, fmt.Errorf("finalize thumb webp: %w", err)
 	}
 
-	// 2. Generate WebP Preview (max 1920px width, no upscale '>', Q=84, strip all metadata)
+	// 2. Generate WebP Preview (max 1920px width, bounded height, no upscale '>', Q=84, strip all metadata)
 	previewTmp := previewDstAbs + ".part.webp"
-	if err := p.runVipsThumbnail(ctx, srcAbs, previewTmp+"[Q=84,strip]", "1920x100000>"); err != nil {
+	if err := p.runVipsThumbnail(ctx, srcAbs, previewTmp+"[Q=84,strip]", "1920x16000>"); err != nil {
 		_ = os.Remove(previewTmp)
 		_ = os.Remove(thumbDstAbs)
 		return nil, fmt.Errorf("generate preview webp: %w", err)
@@ -102,15 +110,18 @@ func (p *VipsProcessor) runVipsThumbnail(ctx context.Context, srcAbs, outSpec, s
 	// Note: vipsthumbnail in libvips 8.15+ auto-rotates by default (no --auto-rotate flag).
 	cmd := exec.CommandContext(ctx,
 		"vipsthumbnail",
-		srcAbs,
 		"--size", sizeArg,
 		"--output", outSpec,
+		"--", srcAbs,
 	)
-	cmd.Env = append(os.Environ(), fmt.Sprintf("VIPS_CONCURRENCY=%d", p.vipsConcurrency))
+	cmd.Env = append(os.Environ(),
+		fmt.Sprintf("VIPS_CONCURRENCY=%d", p.vipsConcurrency),
+		"VIPS_DISC_THRESHOLD=100m",
+	)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	if err := cmd.Run(); err != nil {
-		return fmt.Errorf("vipsthumbnail failed: %w (%s)", err, strings.TrimSpace(stderr.String()))
+		return fmt.Errorf("vipsthumbnail failed: %w (%s)", err, sanitizeVipsStderr(stderr.String()))
 	}
 	return nil
 }
@@ -144,14 +155,23 @@ func (p *VipsProcessor) readAutoOrientedDimensions(ctx context.Context, srcAbs s
 }
 
 func (p *VipsProcessor) vipsHeaderField(ctx context.Context, srcAbs, field string) (string, error) {
-	cmd := exec.CommandContext(ctx, "vipsheader", "-f", field, srcAbs)
+	cmd := exec.CommandContext(ctx, "vipsheader", "-f", field, "--", srcAbs)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
 	if err := cmd.Run(); err != nil {
-		return "", fmt.Errorf("vipsheader %s: %w (%s)", field, err, strings.TrimSpace(stderr.String()))
+		return "", fmt.Errorf("vipsheader %s: %w (%s)", field, err, sanitizeVipsStderr(stderr.String()))
 	}
 	return stdout.String(), nil
+}
+
+func sanitizeVipsStderr(raw string) string {
+	s := strings.TrimSpace(raw)
+	s = strings.ReplaceAll(s, "/srv/scphoto/", "[media]/")
+	if len(s) > 220 {
+		s = s[:220] + "..."
+	}
+	return s
 }
 
 func (p *VipsProcessor) computeBlurHash(ctx context.Context, previewAbs string) (string, error) {

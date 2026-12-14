@@ -37,6 +37,20 @@ func NewTakedownRepo(pool *pgxpool.Pool) *TakedownRepo {
 }
 
 func (r *TakedownRepo) Create(ctx context.Context, photoID, reporterUserID uuid.UUID, reporterEmail, category, detail string) (*domain.TakedownReport, error) {
+	// Prevent duplicate open takedown spam by the same reporter on the same photo
+	var existingID uuid.UUID
+	dupErr := r.pool.QueryRow(ctx, `
+		SELECT id FROM takedown_reports
+		WHERE photo_id = $1 AND reporter_user_id = $2 AND status = 'open'
+		LIMIT 1
+	`, photoID, reporterUserID).Scan(&existingID)
+	if dupErr == nil {
+		return nil, domain.NewError(409, "TAKEDOWN_ALREADY_OPEN", "คุณได้ส่งคำร้องขอลบรูปภาพนี้ไว้แล้ว และกำลังอยู่ระหว่างการตรวจสอบโดยแอดมิน", nil)
+	}
+	if !errors.Is(dupErr, pgx.ErrNoRows) {
+		return nil, dupErr
+	}
+
 	const q = `
 		INSERT INTO takedown_reports (photo_id, reporter_user_id, reporter_email, reason_category, reason_detail, status)
 		VALUES ($1, $2, $3, $4, $5, 'open')
@@ -170,7 +184,19 @@ func (r *TakedownRepo) ApproveAndHidePhoto(ctx context.Context, reportID, review
 		return uuid.Nil, err
 	}
 
-	if _, err := tx.Exec(ctx, `UPDATE photos SET visibility = 'hidden', updated_at = NOW() WHERE id = $1`, photoID); err != nil {
+	if _, err := tx.Exec(ctx, `UPDATE photos SET visibility = 'hidden', face_indexed_at = NULL, face_count = 0, updated_at = NOW() WHERE id = $1`, photoID); err != nil {
+		return uuid.Nil, err
+	}
+	// Delete biometric face vectors of PDPA-hidden photo immediately
+	if _, err := tx.Exec(ctx, `DELETE FROM photo_faces WHERE photo_id = $1`, photoID); err != nil {
+		return uuid.Nil, err
+	}
+	// Resolve any other open reports for the same photo atomically
+	if _, err := tx.Exec(ctx, `
+		UPDATE takedown_reports
+		SET status = 'approved', reviewed_by = $2, review_note = COALESCE(NULLIF(review_note, ''), $3), resolved_at = NOW()
+		WHERE photo_id = $1 AND status = 'open'
+	`, photoID, reviewerID, reviewNote); err != nil {
 		return uuid.Nil, err
 	}
 	if err := tx.Commit(ctx); err != nil {

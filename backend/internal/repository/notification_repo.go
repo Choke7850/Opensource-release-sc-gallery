@@ -127,12 +127,19 @@ func (r *NotificationRepo) ListForFeed(ctx context.Context, userID *uuid.UUID, i
 	return items, unread, rows.Err()
 }
 
-func (r *NotificationRepo) MarkRead(ctx context.Context, userID, notificationID uuid.UUID) error {
+func (r *NotificationRepo) MarkRead(ctx context.Context, userID, notificationID uuid.UUID, includeAdmin bool) error {
 	const q = `
 		INSERT INTO notification_reads (notification_id, user_id)
-		VALUES ($1, $2)
+		SELECT n.id, $2::uuid
+		FROM notifications n
+		WHERE n.id = $1::uuid
+		  AND (
+			n.audience = 'all'
+			OR ($3 = TRUE AND n.audience = 'admins')
+			OR (n.audience = 'user' AND n.target_user_id = $2::uuid)
+		  )
 		ON CONFLICT (notification_id, user_id) DO NOTHING`
-	_, err := r.pool.Exec(ctx, q, notificationID, userID)
+	_, err := r.pool.Exec(ctx, q, notificationID, userID, includeAdmin)
 	return err
 }
 

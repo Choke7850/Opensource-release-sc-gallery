@@ -398,17 +398,43 @@ function AdminReportsContent() {
                   {rep.reporter_ip && (
                     <span className="tabular-nums text-[var(--text-muted)]">IP: {rep.reporter_ip}</span>
                   )}
-                  {rep.page_url && (
-                    <a
-                      href={rep.page_url.startsWith("http") ? rep.page_url : undefined}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="inline-flex max-w-full items-center gap-1 truncate text-[var(--accent-purple)] hover:underline"
-                    >
-                      <ExternalLink className="h-3 w-3 shrink-0" />
-                      <span className="truncate">{rep.page_url}</span>
-                    </a>
-                  )}
+                  {rep.page_url && (() => {
+                    let safeHref: string | null = null;
+                    try {
+                      if (rep.page_url.startsWith("/") && !rep.page_url.startsWith("//") && !rep.page_url.includes("\\")) {
+                        safeHref = rep.page_url;
+                      } else {
+                        const parsed = new URL(rep.page_url);
+                        const allowedHosts = new Set(["gallery.example.org", "admin.example.org"]);
+                        if (typeof window !== "undefined" && window.location.hostname) {
+                          allowedHosts.add(window.location.hostname);
+                        }
+                        if ((parsed.protocol === "https:" || parsed.protocol === "http:") && allowedHosts.has(parsed.hostname.toLowerCase())) {
+                          safeHref = parsed.toString();
+                        }
+                      }
+                    } catch {
+                      safeHref = null;
+                    }
+                    if (!safeHref) {
+                      return (
+                        <span className="inline-flex max-w-full items-center gap-1 truncate text-[var(--text-muted)]">
+                          <span className="truncate">{rep.page_url}</span>
+                        </span>
+                      );
+                    }
+                    return (
+                      <a
+                        href={safeHref}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex max-w-full items-center gap-1 truncate text-[var(--accent-purple)] hover:underline"
+                      >
+                        <ExternalLink className="h-3 w-3 shrink-0" />
+                        <span className="truncate">{rep.page_url}</span>
+                      </a>
+                    );
+                  })()}
                 </div>
 
                 {/* Attachment Note */}

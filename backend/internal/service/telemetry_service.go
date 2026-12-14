@@ -23,6 +23,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"io"
 	"log/slog"
 	"math"
 	"net"
@@ -187,18 +188,19 @@ func (s *TelemetryService) backgroundLoop() {
 	}
 }
 
-func (s *TelemetryService) visitorFingerprint(clientIP, userAgent string) string {
+func (s *TelemetryService) visitorFingerprint(clientIP, _ string) string {
+	// Hash strictly by clientIP (ignoring spoofable User-Agent) so a single IP cannot
+	// inflate active visitor metrics, exhaust hourlyVisitorMap, or trigger congestion alerts.
 	mac := hmac.New(sha256.New, s.keyBytes)
+	_, _ = mac.Write([]byte("scphoto-visitor-ip-v2:"))
 	_, _ = mac.Write([]byte(clientIP))
-	_, _ = mac.Write([]byte("|"))
-	_, _ = mac.Write([]byte(userAgent))
 	return hex.EncodeToString(mac.Sum(nil))[:24]
 }
 
 // TrackRequestBegin increments in-flight count and returns a completion callback.
-// Separates Public Gallery active visitors from Admin Portal active staff so admin usage never inflates public congestion.
+// Separates Public Gallery active visitors & API latency from Admin Portal traffic and long-running
+// file upload/ZIP transfer streams so uploads never inflate public P95 ping or trigger false congestion alerts.
 func (s *TelemetryService) TrackRequestBegin(clientIP, userAgent, host, path, method string) func(status int, dur time.Duration) {
-	curInFlight := s.inFlight.Add(1)
 	now := time.Now().UTC()
 	isHealthOrTelemetry := strings.HasPrefix(path, "/api/v1/health") ||
 		strings.HasPrefix(path, "/api/v1/status/traffic") ||
@@ -213,6 +215,18 @@ func (s *TelemetryService) TrackRequestBegin(clientIP, userAgent, host, path, me
 		strings.HasPrefix(path, "/api/v1/photographer") ||
 		(len(s.cfg.GalleryAdminHost) > 0 && security.SecureEqualFold(cleanHost, s.cfg.GalleryAdminHost))
 
+	// Exclude long-running binary uploads/streams from API P95 latency & in-flight congestion checks
+	isLongTransfer := strings.HasPrefix(path, "/api/v1/uploads") ||
+		strings.HasPrefix(path, "/api/v1/downloads/zip") ||
+		strings.HasPrefix(path, "/api/v1/reports/video") ||
+		(path == "/api/v1/reports" && method == http.MethodPost)
+
+	trackPublicInFlight := !isHealthOrTelemetry && !isAdminTraffic && !isLongTransfer
+	var curInFlight int64
+	if trackPublicInFlight {
+		curInFlight = s.inFlight.Add(1)
+	}
+
 	var visitorKey string
 	if len(clientIP) > 0 {
 		visitorKey = s.visitorFingerprint(clientIP, userAgent)
@@ -221,7 +235,9 @@ func (s *TelemetryService) TrackRequestBegin(clientIP, userAgent, host, path, me
 	isPageView := !isAdminTraffic && method == http.MethodGet && (path == "/api/v1/photos" || path == "/api/v1/events")
 
 	return func(status int, dur time.Duration) {
-		s.inFlight.Add(-1)
+		if trackPublicInFlight {
+			s.inFlight.Add(-1)
+		}
 		if isHealthOrTelemetry {
 			// Still record live admin presence when admins monitor /admin/health without inflating public metrics
 			if isAdminTraffic && len(visitorKey) > 0 && strings.HasPrefix(path, "/api/v1/admin/telemetry") {
@@ -248,24 +264,33 @@ func (s *TelemetryService) TrackRequestBegin(clientIP, userAgent, host, path, me
 
 		if len(visitorKey) > 0 {
 			if isAdminTraffic {
-				s.activeAdminVisitorMap[visitorKey] = now
+				if len(s.activeAdminVisitorMap) < 2000 {
+					s.activeAdminVisitorMap[visitorKey] = now
+				}
 			} else {
-				s.activeVisitorMap[visitorKey] = now
-				s.hourlyVisitorMap[visitorKey] = struct{}{}
+				if len(s.activeVisitorMap) < 25000 {
+					s.activeVisitorMap[visitorKey] = now
+				}
+				if len(s.hourlyVisitorMap) < 50000 {
+					s.hourlyVisitorMap[visitorKey] = struct{}{}
+				}
 			}
 		}
 
-		s.recentReqs = append(s.recentReqs, reqSample{at: now, latencyMs: latMs, is4xx: is4xx, is5xx: is5xx})
-		if len(s.recentReqs) > 8000 {
-			s.recentReqs = s.recentReqs[len(s.recentReqs)-4000:]
+		// Record API latency/RPM samples ONLY for normal public API requests (never uploads/streams/admin)
+		if !isAdminTraffic && !isLongTransfer {
+			s.recentReqs = append(s.recentReqs, reqSample{at: now, latencyMs: latMs, is4xx: is4xx, is5xx: is5xx})
+			if len(s.recentReqs) > 8000 {
+				s.recentReqs = s.recentReqs[len(s.recentReqs)-4000:]
+			}
+			s.pendingDelta.LatencySumMs += latMs
+			s.pendingDelta.LatencyCount++
 		}
 
 		s.pendingDelta.RequestsDelta++
 		if isPageView {
 			s.pendingDelta.PageViewsDelta++
 		}
-		s.pendingDelta.LatencySumMs += latMs
-		s.pendingDelta.LatencyCount++
 		if is5xx {
 			s.pendingDelta.Errors5xxDelta++
 		}
@@ -287,6 +312,9 @@ func (s *TelemetryService) RecordSingleDownload(bytesSize int64) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.recentDownloads = append(s.recentDownloads, now)
+	if len(s.recentDownloads) > 5000 {
+		s.recentDownloads = s.recentDownloads[len(s.recentDownloads)-2500:]
+	}
 	s.pendingDelta.SingleDownloads++
 	if bytesSize > 0 {
 		s.pendingDelta.DownloadBytes += bytesSize
@@ -923,6 +951,7 @@ func (s *TelemetryService) probeWorker(ctx context.Context) domain.WorkerTelemet
 	if err != nil {
 		return domain.WorkerTelemetry{Status: "error", Reachable: false}
 	}
+	req.Header.Set("X-Internal-Worker-Auth", s.cfg.WorkerInternalAuthToken())
 	start := time.Now()
 	resp, err := s.client.Do(req)
 	pingMs := float64(time.Since(start).Microseconds()) / 1000.0
@@ -945,7 +974,7 @@ func (s *TelemetryService) probeWorker(ctx context.Context) domain.WorkerTelemet
 			GPUTempC     int     `json:"gpu_temp_c"`
 		} `json:"metrics"`
 	}
-	_ = json.NewDecoder(resp.Body).Decode(&payload)
+	_ = json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&payload)
 	st := payload.Status
 	if len(st) == 0 {
 		st = "ok"

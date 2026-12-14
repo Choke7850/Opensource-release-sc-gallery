@@ -40,6 +40,11 @@ export function middleware(req: NextRequest) {
     return NextResponse.next();
   }
 
+  // On non-admin public domains, strictly block /admin* routes (defense-in-depth host isolation)
+  if (host !== "localhost" && host !== "127.0.0.1" && (pathname === "/admin" || pathname.startsWith("/admin/"))) {
+    return new NextResponse(null, { status: 404 });
+  }
+
   return NextResponse.next();
 }
 

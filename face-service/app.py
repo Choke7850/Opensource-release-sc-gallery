@@ -11,6 +11,7 @@
 #   GitHub: https://github.com/Choke7850
 # ==============================================================================
 
+import hmac
 import io
 import logging
 import os
@@ -20,10 +21,15 @@ from typing import Dict, List, Optional, Tuple
 import cv2
 import numpy as np
 import onnxruntime as ort
-from fastapi import FastAPI, File, HTTPException, UploadFile
+from fastapi import Depends, FastAPI, File, Header, HTTPException, UploadFile
 from insightface.app import FaceAnalysis
-from PIL import Image, ImageOps
+from PIL import Image, ImageOps, UnidentifiedImageError
 from pydantic import BaseModel
+from starlette.concurrency import run_in_threadpool
+
+# Hard cap on decoded pixels to stop decompression bombs before full allocation
+MAX_IMAGE_PIXELS = 30_000_000
+Image.MAX_IMAGE_PIXELS = MAX_IMAGE_PIXELS
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 logger = logging.getLogger("scphoto_ai")
@@ -33,6 +39,14 @@ MODEL_NAME = os.environ.get("FACE_MODEL_NAME", "buffalo_l")
 VISION_MODEL_NAME = os.environ.get("VISION_MODEL_NAME", "google/siglip-base-patch16-256-multilingual")
 MAX_UPLOAD_BYTES = 15 * 1024 * 1024  # 15 MiB cap for selfie uploads
 MIN_DET_SCORE = float(os.environ.get("FACE_MIN_DET_SCORE", "0.52"))
+AI_INTERNAL_TOKEN = os.environ.get("AI_INTERNAL_TOKEN", "").strip()
+
+
+def _verify_internal_token(x_internal_ai_token: Optional[str] = Header(default=None, alias="X-Internal-AI-Token")) -> None:
+    if not AI_INTERNAL_TOKEN:
+        return
+    if not x_internal_ai_token or not hmac.compare_digest(x_internal_ai_token.encode("utf-8"), AI_INTERNAL_TOKEN.encode("utf-8")):
+        raise HTTPException(status_code=403, detail="Forbidden")
 
 app = FastAPI(title="SC Photo AI Face & Vision Service", docs_url=None, redoc_url=None, openapi_url=None)
 
@@ -155,7 +169,7 @@ def _load_vision_model() -> None:
 
         logger.info("Loading Multilingual Vision AI '%s' on %s (%s)...", VISION_MODEL_NAME, device, dtype)
         processor = AutoProcessor.from_pretrained(VISION_MODEL_NAME)
-        model = AutoModel.from_pretrained(VISION_MODEL_NAME, torch_dtype=dtype)
+        model = AutoModel.from_pretrained(VISION_MODEL_NAME, torch_dtype=dtype, use_safetensors=True)
         model.to(device)
         model.eval()
 
@@ -262,6 +276,8 @@ def _normalize_embedding(vec: np.ndarray) -> List[float]:
 def _decode_image_bytes(raw: bytes) -> np.ndarray:
     try:
         with Image.open(io.BytesIO(raw)) as img:
+            if img.width * img.height > MAX_IMAGE_PIXELS:
+                raise HTTPException(status_code=413, detail="Image dimensions exceed safe limit")
             img = ImageOps.exif_transpose(img).convert("RGB")
             max_side = max(img.width, img.height)
             if max_side > 1600:
@@ -269,11 +285,22 @@ def _decode_image_bytes(raw: bytes) -> np.ndarray:
                 img = img.resize((max(1, int(img.width * scale)), max(1, int(img.height * scale))), Image.Resampling.LANCZOS)
             rgb = np.array(img)
             return cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR)
-    except Exception:
+    except HTTPException:
+        raise
+    except Image.DecompressionBombError:
+        raise HTTPException(status_code=413, detail="Image dimensions exceed safe limit")
+    except (UnidentifiedImageError, OSError, ValueError):
         buf = np.frombuffer(raw, dtype=np.uint8)
         bgr = cv2.imdecode(buf, cv2.IMREAD_COLOR)
         if bgr is None:
             raise HTTPException(status_code=400, detail="Unsupported or corrupted image file")
+        h, w = bgr.shape[:2]
+        if h * w > MAX_IMAGE_PIXELS:
+            raise HTTPException(status_code=413, detail="Image dimensions exceed safe limit")
+        max_side = max(w, h)
+        if max_side > 1600:
+            scale = 1600.0 / float(max_side)
+            bgr = cv2.resize(bgr, (max(1, int(w * scale)), max(1, int(h * scale))), interpolation=cv2.INTER_AREA)
         return bgr
 
 
@@ -319,7 +346,7 @@ def health():
     }
 
 
-@app.get("/vision/health")
+@app.get("/vision/health", dependencies=[Depends(_verify_internal_token)])
 def vision_health():
     return {
         "status": "ok" if _vision_ready else ("error" if _vision_error else "loading"),
@@ -328,11 +355,11 @@ def vision_health():
         "model": VISION_MODEL_NAME,
         "embedding_dim": _vision_dim,
         "taxonomy_size": len(VISION_TAXONOMY),
-        "error": _vision_error,
+        "error": "Vision AI initialization failed" if _vision_error else "",
     }
 
 
-@app.get("/vision/taxonomy")
+@app.get("/vision/taxonomy", dependencies=[Depends(_verify_internal_token)])
 def vision_taxonomy():
     grouped: Dict[str, List[str]] = {}
     for tag, cat, _ in VISION_TAXONOMY:
@@ -343,7 +370,7 @@ def vision_taxonomy():
     }
 
 
-@app.post("/vision/analyze-path", response_model=VisionAnalyzePathResponse)
+@app.post("/vision/analyze-path", response_model=VisionAnalyzePathResponse, dependencies=[Depends(_verify_internal_token)])
 def vision_analyze_path(req: ExtractPathRequest):
     if not _vision_ready or _vision_model is None or _vision_processor is None or _vision_proto_matrix is None:
         raise HTTPException(status_code=503, detail="Vision AI model is still initializing")
@@ -354,7 +381,8 @@ def vision_analyze_path(req: ExtractPathRequest):
             pil_img = ImageOps.exif_transpose(img).convert("RGB")
             tone = _compute_dominant_tone(pil_img)
     except Exception as exc:
-        raise HTTPException(status_code=500, detail=f"Failed to read preview image: {exc}")
+        logger.warning("Failed to read preview image for vision analysis: %s", exc)
+        raise HTTPException(status_code=500, detail="Failed to read preview image")
 
     import torch
 
@@ -415,7 +443,7 @@ def vision_analyze_path(req: ExtractPathRequest):
     )
 
 
-@app.post("/vision/embed-text", response_model=VisionEmbedTextResponse)
+@app.post("/vision/embed-text", response_model=VisionEmbedTextResponse, dependencies=[Depends(_verify_internal_token)])
 def vision_embed_text(req: VisionEmbedTextRequest):
     q = (req.query or "").strip()
     if not q:
@@ -442,7 +470,7 @@ def vision_embed_text(req: VisionEmbedTextRequest):
     )
 
 
-@app.post("/extract-path", response_model=ExtractPathResponse)
+@app.post("/extract-path", response_model=ExtractPathResponse, dependencies=[Depends(_verify_internal_token)])
 def extract_path(req: ExtractPathRequest):
     full_path = _resolve_preview_path(req.rel_path)
     try:
@@ -452,7 +480,8 @@ def extract_path(req: ExtractPathRequest):
     except HTTPException:
         raise
     except Exception as exc:
-        raise HTTPException(status_code=500, detail=f"Failed to read image: {exc}")
+        logger.warning("Failed to read image for face extraction: %s", exc)
+        raise HTTPException(status_code=500, detail="Failed to read image")
 
     h, w = bgr.shape[:2]
     fa = get_analyzer()
@@ -491,7 +520,14 @@ def extract_path(req: ExtractPathRequest):
     return ExtractPathResponse(width=w, height=h, faces=out)
 
 
-@app.post("/extract-upload", response_model=ExtractUploadResponse)
+def _extract_upload_sync(raw: bytes):
+    bgr = _decode_image_bytes(raw)
+    fa = get_analyzer()
+    with _model_lock:
+        return fa.get(bgr)
+
+
+@app.post("/extract-upload", response_model=ExtractUploadResponse, dependencies=[Depends(_verify_internal_token)])
 async def extract_upload(file: UploadFile = File(...)):
     raw = await file.read(MAX_UPLOAD_BYTES + 1)
     if len(raw) == 0:
@@ -499,12 +535,8 @@ async def extract_upload(file: UploadFile = File(...)):
     if len(raw) > MAX_UPLOAD_BYTES:
         raise HTTPException(status_code=413, detail="Image too large (max 15 MB)")
 
-    bgr = _decode_image_bytes(raw)
+    detected = await run_in_threadpool(_extract_upload_sync, raw)
     del raw
-
-    fa = get_analyzer()
-    with _model_lock:
-        detected = fa.get(bgr)
 
     valid = []
     for face in detected:

@@ -38,6 +38,7 @@ func New(
 	faceH *handler.FaceHandler,
 	reportH *handler.IssueReportHandler,
 	visionH *handler.VisionHandler,
+	extSubH *handler.ExternalSubmissionHandler,
 ) http.Handler {
 	r := chi.NewRouter()
 
@@ -59,6 +60,7 @@ func New(
 	videoChunkRL := middleware.NewUserOrIPRateLimiter(rate.Limit(1.0), 24)     // 1 chunk/sec, burst 24
 	meRL := middleware.NewUserOrIPRateLimiter(rate.Limit(10.0), 25)            // 10 req/sec, burst 25
 	uploadRL := middleware.NewUserOrIPRateLimiter(rate.Limit(15.0), 100)
+	extSubmitRL := middleware.NewUserOrIPRateLimiter(rate.Limit(6.0), 25)      // 6 uploads/sec, burst 25 for external links
 
 	r.Route("/api/v1", func(v1 chi.Router) {
 		v1.Get("/health", pubH.Health)
@@ -91,6 +93,10 @@ func New(
 			pub.Get("/engagement/mine", pubH.GetEngagementMine)
 			pub.Post("/engagement/counts", pubH.GetEngagementCounts)
 		})
+
+		// External Contributor Upload Links (Public metadata + Same-Origin/Rate-Limited upload into isolated moderation queue)
+		v1.With(galleryRL.Middleware).Get("/submit/{slug}", extSubH.GetPublicLinkInfo)
+		v1.With(extSubmitRL.Middleware, middleware.RequireSameOrigin(cfg), middleware.RequireCSRFIfAuthenticated(authSvc)).Post("/submit/{slug}/upload", extSubH.UploadExternalPhoto)
 
 		// Public Photo Like (anyone including guests; Same-Origin + CSRF when logged in)
 		v1.With(galleryRL.Middleware, middleware.RequireSameOrigin(cfg), middleware.RequireCSRFIfAuthenticated(authSvc)).Post("/photos/{id}/like", pubH.TogglePhotoLike)
@@ -135,6 +141,8 @@ func New(
 			me.Get("/me/activity", pubH.GetMyActivity)
 			me.Get("/me/wrapped", pubH.GetMyWrapped)
 			me.Get("/me/event-alerts", pubH.ListMyEventAlerts)
+			me.Get("/me/notification-preferences", pubH.GetMyNotificationPreferences)
+			me.With(middleware.RequireCSRF(authSvc)).Patch("/me/notification-preferences", pubH.UpdateMyNotificationPreferences)
 		})
 
 		// Bulk ZIP Streaming (strict rate limit + Same-Origin + CSRF when logged in + HDD concurrency semaphore)
@@ -189,6 +197,7 @@ func New(
 				staff.With(middleware.RequireCSRF(authSvc)).Post("/events", admH.CreateEvent)
 				staff.Get("/events/{id}/albums", admH.ListEventAlbums)
 				staff.With(middleware.RequireCSRF(authSvc)).Post("/events/{id}/albums", admH.CreateAlbum)
+				staff.With(middleware.RequireCSRF(authSvc)).Post("/ai/suggest-slug", visionH.SuggestEnglishSlug)
 
 				staff.Get("/photos", admH.ListAdminPhotos)
 				staff.Get("/photos/{id}/detail", admH.GetAdminPhotoDetail)
@@ -216,6 +225,7 @@ func New(
 				onlyAdmin.Patch("/reports/{id}", reportH.UpdateAdmin)
 				onlyAdmin.Get("/reports/{id}/attachments/{attId}", reportH.ServeAttachment)
 
+				onlyAdmin.Get("/ai/analytics", visionH.AdminAIAnalytics)
 				onlyAdmin.Get("/vision/overview", visionH.AdminOverview)
 				onlyAdmin.Get("/vision/photos", visionH.AdminListPhotos)
 				onlyAdmin.Patch("/vision/photos/{id}", visionH.AdminUpdatePhotoContext)
@@ -230,6 +240,18 @@ func New(
 				onlyAdmin.Post("/announcements", admH.CreateAnnouncement)
 				onlyAdmin.Patch("/announcements/{id}", admH.UpdateAnnouncement)
 				onlyAdmin.Delete("/announcements/{id}", admH.DeleteAnnouncement)
+
+				// External Contributor Upload Links & Council Moderation Queue (Admin & Super Admin ONLY)
+				onlyAdmin.Get("/submissions/stats", extSubH.GetStats)
+				onlyAdmin.Get("/submissions/links", extSubH.ListLinks)
+				onlyAdmin.Post("/submissions/links", extSubH.CreateLink)
+				onlyAdmin.Patch("/submissions/links/{id}", extSubH.UpdateLink)
+				onlyAdmin.Delete("/submissions/links/{id}", extSubH.DeleteLink)
+				onlyAdmin.Get("/submissions", extSubH.ListSubmissions)
+				onlyAdmin.Get("/submissions/{id}/media", extSubH.ServeSubmissionMedia)
+				onlyAdmin.Post("/submissions/{id}/rescan", extSubH.RescanSubmission)
+				onlyAdmin.Post("/submissions/approve", extSubH.ApproveSubmissions)
+				onlyAdmin.Post("/submissions/reject", extSubH.RejectSubmissions)
 			})
 
 			// Strict Super Admin-Only System routes (System Health Telemetry, Worker Queue, Audit Logs, SMTP Test)

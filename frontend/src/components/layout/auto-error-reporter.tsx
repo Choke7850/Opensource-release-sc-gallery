@@ -54,7 +54,31 @@ function redactSensitiveText(text: string): string {
 }
 
 const SESSION_REPORTED_KEY = "scphoto_auto_reported_fps_v1";
+const CHUNK_RELOAD_KEY = "scphoto_chunk_reload_at_v1";
 const MAX_AUTO_REPORTS_PER_SESSION = 4;
+
+function isChunkLoadError(message: string): boolean {
+  const m = (message || "").toLowerCase();
+  return (
+    m.includes("chunkloaderror") ||
+    m.includes("loading chunk") ||
+    m.includes("loading css chunk") ||
+    m.includes("failed to fetch dynamically imported module")
+  );
+}
+
+function tryRecoverChunkError(): void {
+  try {
+    const now = Date.now();
+    const prev = Number(window.sessionStorage.getItem(CHUNK_RELOAD_KEY) || "0");
+    if (!Number.isFinite(prev) || now - prev > 60_000) {
+      window.sessionStorage.setItem(CHUNK_RELOAD_KEY, String(now));
+      window.location.reload();
+    }
+  } catch {
+    // ignore storage/reload restrictions
+  }
+}
 
 interface ApiErrorEventDetail {
   path: string;
@@ -190,6 +214,10 @@ export function AutoErrorReporter() {
 
     const onWindowError = (event: ErrorEvent) => {
       const msg = event.message || event.error?.message || "";
+      if (isChunkLoadError(msg)) {
+        tryRecoverChunkError();
+        return;
+      }
       if (isIgnorableNoise(msg, event.filename)) return;
       const stack =
         event.error?.stack ||
@@ -208,6 +236,10 @@ export function AutoErrorReporter() {
         typeof reason === "string"
           ? reason
           : reason?.message || String(reason || "");
+      if (isChunkLoadError(msg)) {
+        tryRecoverChunkError();
+        return;
+      }
       if (isIgnorableNoise(msg)) return;
       // Skip expected 4xx ApiError rejections (e.g., validation / auth errors)
       if (reason && typeof reason === "object" && "status" in reason) {

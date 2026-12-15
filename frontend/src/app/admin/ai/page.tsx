@@ -17,6 +17,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import {
+  BarChart3,
   CheckCircle2,
   Cpu,
   Edit3,
@@ -31,6 +32,7 @@ import {
 } from "lucide-react";
 import { apiFetch, ApiError } from "@/lib/api-client";
 import { useToast } from "@/components/ui/toast-provider";
+import { AIUsageAnalyticsPanel } from "@/components/admin/ai-usage-analytics";
 import type {
   AdminVisionOverview,
   AdminVisionPhotoItem,
@@ -66,6 +68,7 @@ function formatDateTimeTh(iso: string): string {
 export default function AdminVisionAIPage() {
   const { pushToast } = useToast();
 
+  const [activeTab, setActiveTab] = useState<"analytics" | "catalog">("analytics");
   const [overview, setOverview] = useState<AdminVisionOverview | null>(null);
   const [list, setList] = useState<AdminVisionPhotoList | null>(null);
   const [loading, setLoading] = useState(true);
@@ -255,6 +258,41 @@ export default function AdminVisionAIPage() {
           </button>
         </div>
       </div>
+
+      {/* Mode Switcher: AI Usage Analytics vs Photo Context Catalog */}
+      <div className="inline-flex flex-wrap items-center gap-1.5 rounded-full bg-[var(--surface)] p-1.5 ring-1 ring-[var(--hairline)]">
+        <button
+          type="button"
+          onClick={() => setActiveTab("analytics")}
+          className={cn(
+            "inline-flex items-center gap-2 rounded-full px-4 py-2 text-xs font-semibold transition-colors",
+            activeTab === "analytics"
+              ? "bg-[var(--accent-purple)] text-white"
+              : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+          )}
+        >
+          <BarChart3 className="h-3.5 w-3.5" />
+          <span>สถิติและกราฟการใช้งาน AI (Face &amp; Vision)</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => setActiveTab("catalog")}
+          className={cn(
+            "inline-flex items-center gap-2 rounded-full px-4 py-2 text-xs font-semibold transition-colors",
+            activeTab === "catalog"
+              ? "bg-[var(--accent-purple)] text-white"
+              : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+          )}
+        >
+          <Layers className="h-3.5 w-3.5" />
+          <span>จัดการบริบทภาพ &amp; แท็ก AI</span>
+        </button>
+      </div>
+
+      {activeTab === "analytics" && <AIUsageAnalyticsPanel />}
+
+      {activeTab === "catalog" && (
+        <div className="space-y-6">
 
       {/* Live Engine Card */}
       <section className="rounded-3xl border border-[var(--accent-purple)]/30 bg-[var(--surface)] p-5">
@@ -637,6 +675,8 @@ export default function AdminVisionAIPage() {
               </button>
             </div>
           </form>
+        </div>
+      )}
         </div>
       )}
     </div>

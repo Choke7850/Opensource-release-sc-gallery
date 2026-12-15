@@ -1,28 +1,41 @@
-# Release Notes — SC Gallery `v2.7.4.67` (Security Hardening & Storage Performance Release)
+# Release Notes — SC Gallery `v2.8.5` (External Upload Links, Council Moderation Queue, Local AI NSFW Screening, AI Analytics & Notification Settings)
 
 **Release Date:** 2026-12-15  
-**Tag:** `v2.7.4.67`  
+**Tag:** `v2.8.5`  
 **Author & Sole Copyright Holder:** Surayut Chanthabun (Choke / Choke7850) — ToolsCenter  
 **License:** PolyForm Noncommercial License 1.0.0 ([LICENSE](https://github.com/Choke7850/Opensource-release-sc-gallery/blob/main/LICENSE))
 
 ---
 
-## What's New in `v2.7.4.67`
+## What's New in `v2.8.5`
 
-### 1. Comprehensive 4-Phase Security Hardening (43 Findings Remediated)
-- **Auth, RBAC & PDPA Face-Lock**: Per-user Face-Lock mutex and fail-closed DB error handling, `pdpa_delete` quota accounting, Super Admin-only student ID edits, peer-admin edit protection, published-only enforcement across all public/AI/download queries, photographer ownership enforcement, OAuth query redaction in activity logs, and hardened redirect/OAuth state checks.
-- **DoS & Resource Protection**: Decompression bomb pixel caps in `face-service` (`30M` px) and `libvips` (`20000px / 150MP`, `VIPS_DISC_THRESHOLD=100m`), bounded selfie/video/ZIP upload limits with fail-closed SSD checks, mirrored admin Nginx rate limits with buffering disabled, proxy IP trust hardening, worker secret isolation with HMAC internal metrics auth, and strict SMTP address validation.
-- **Privacy, CSRF & Infrastructure Hardening**: Split admin changelog out of public JS bundles, `404` on public `/admin` routes, fail-closed `RequireSameOrigin` + `RequireCSRFIfAuthenticated`, HMAC-signed visitor cookies, atomic SQL engagement toggles, instant AI vector cache eviction on photo hide/delete, 3-zone Docker network segmentation (`scphoto_edge`, `scphoto_app`, `scphoto_data`), `cap_drop: [ALL]`, `pids_limit`, `use_safetensors=True` + optional `X-Internal-AI-Token`, PostgreSQL query/idle-transaction timeouts + connection logging, and security headers on `X-Accel-Redirect` originals.
-- **Defense-in-Depth & Hygiene**: Escaped `ILIKE` wildcards, PK UUIDv4 pivot range scan for random photos, sanitized error responses, production `localhost` gate, `/api/v1/photographer/` blocked on public host, HSTS + rate/connection limits on static image CDN, strict `X-Request-ID`/Webhook/Cloudflare/path validation, hardened backup/restore scripts, and updated Next.js (`^15.5.29`) / React (`^19.3.1`) version floors.
+### 1. External Contributor Upload Links, Printable QR Codes & Council Moderation Queue
+- **Admin Link Manager & Moderation Queue (`/admin/submissions`, `admin` & `super_admin` only)**:
+  - Create shareable external upload links with either a **custom English slug** (with AI slug suggestions) or an automatic **16-character cryptographically random token** (`crypto/rand`) when left blank.
+  - Configure optional total photo quotas, per-uploader limits, active time windows (`starts_at`/`expires_at`), public vs. organizational login requirements, default target Event/Album, and AI NSFW handling mode.
+  - Built-in zero-dependency **QR Code Generator** with instant modal preview and high-resolution downloadable **PNG QR Code** cards.
+- **Public External Upload Page (`/submit/[slug]`)**:
+  - Pre-upload photo staging grid so external contributors can preview and remove files before submitting.
+  - Supports **External Contributor Name + Instagram (`@handle`)** with an explicit **public disclosure consent toggle** (display Name + clickable IG badge publicly, or display anonymously as an unnamed external contributor while keeping records visible only to admins).
+- **Isolated Staging & One-Click Promotion (`000023_create_external_submissions`)**:
+  - External files stay quarantined inside `quarantine/submissions/` (never mounted in Nginx or exposed via `img.example.org`) and are previewed only via authenticated admin streams with `CSP: default-src 'none'; sandbox;`.
+  - Bulk approve into a chosen Event/Album, or enable **AI Auto-Categorize** to automatically sort approved photos into categorized albums under the target Event, or reject with instant physical file deletion.
 
-### 2. SSD Write-Back Cache + Sequential HDD Archiver
-- **Zero-Stall Parallel Uploads**: Validated originals are written into the fast SSD `originals_cache` during concurrent upload bursts (with automatic HDD fallback if SSD free space drops below 10 GiB), eliminating mechanical HDD seek contention when multiple photographers upload simultaneously.
-- **Single-Threaded Sequential Archiver (`HDDArchiver`)**: A background goroutine in `worker` drains cached originals sequentially onto the archive HDD with `fsync` and size verification before removing the SSD copy.
-- **Transparent Zero-404 Downloads**: Single downloads (`/_internal_originals_cache/` with `@fallback_hdd_originals`) and Bulk ZIP streaming read hot originals from SSD first and seamlessly fall back to HDD if archived mid-request.
+### 2. Local GPU AI NSFW Pre-Screening (`Falconsai/nsfw_image_detection` + Multilingual SigLIP)
+- Runs 100% locally inside `face-service` (`POST /vision/moderate-submission`) using `use_safetensors=True` — zero external cloud uploads.
+- Combines a dedicated ViT NSFW image detector with Multilingual SigLIP safety prompts and school-life taxonomy tagging.
+- Defaults to **Quarantine & Blur** mode: high-risk or warning images are automatically blurred behind a click-to-reveal shield in `/admin/submissions` so council admins can safely verify before rejecting or approving.
 
-### 3. Telemetry P95 Fix & Upload Throughput Tuning
-- Fixed false congestion alerts and inflated API P95 latency during uploads by excluding long-running binary uploads/ZIP streams and admin traffic from public API latency sampling.
-- Tuned Nginx upload rate limits (`30r/s`, `burst=200`) and adjusted standard photographer upload batch limits to **25 photos per 30 seconds**.
+### 3. AI English-Only Slug Helper & Quick Album Naming (`/admin/events`)
+- Added Multilingual SigLIP semantic slug suggestions (`POST /vision/suggest-slug` & `/api/v1/admin/ai/suggest-slug`), strict English slug enforcement (`^[a-z0-9]+(?:-[a-z0-9]+)*$`), 1-click album naming presets, and legacy slug warning badges.
+
+### 4. Categorized Settings & Browser/Email Notification Preferences (`000022`)
+- Split user settings into **Display & Floating Controls** and **Notifications** tabs inside `"Settings"`.
+- Added browser notification opt-in with explicit `Notification.requestPermission()` consent + test alert, plus per-user `email_notifications_enabled` persistence (`GET/PATCH /api/v1/me/notification-preferences`) honored by `NotificationService`.
+
+### 5. AI Usage Analytics Dashboard (`/admin/ai`) & Stability Fixes
+- Added `/api/v1/admin/ai/analytics` and interactive SVG charts showing AI adoption timeline, 24-hour frequency, grade-level & top-15 classroom breakdowns, top search queries/categories, and device share.
+- Fixed `NotificationBell` repeated `401` polling after session expiry and added 1-time automatic reload recovery on Next.js `ChunkLoadError`.
 
 ---
 

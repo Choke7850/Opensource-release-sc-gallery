@@ -553,3 +553,41 @@ func (s *VisionService) TriggerRescanMissing(ctx context.Context) (int64, error)
 	s.TriggerScanNow()
 	return resetCount, nil
 }
+
+func (s *VisionService) GetAIUsageAnalytics(ctx context.Context, rangeKey string) (*domain.AIUsageAnalytics, error) {
+	return s.repo.GetAIUsageAnalytics(ctx, rangeKey)
+}
+
+// SuggestEnglishSlugConcepts uses local Multilingual SigLIP to match a Thai/English event or album title
+// against curated English-only slug concepts.
+func (s *VisionService) SuggestEnglishSlugConcepts(ctx context.Context, title, kind string) ([]string, bool) {
+	if s.serviceURL == "" || strings.TrimSpace(title) == "" {
+		return nil, false
+	}
+	payload, _ := json.Marshal(map[string]string{
+		"title": strings.TrimSpace(title),
+		"kind":  strings.TrimSpace(kind),
+	})
+	reqCtx, cancel := context.WithTimeout(ctx, 4*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(reqCtx, http.MethodPost, s.serviceURL+"/vision/suggest-slug", bytes.NewReader(payload))
+	if err != nil {
+		return nil, false
+	}
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := s.httpClient.Do(req)
+	if err != nil {
+		return nil, false
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return nil, false
+	}
+	var out struct {
+		Concepts []string `json:"concepts"`
+	}
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 32*1024)).Decode(&out); err != nil {
+		return nil, false
+	}
+	return out.Concepts, len(out.Concepts) > 0
+}

@@ -73,6 +73,7 @@ func main() {
 	zipUploadRepo := repository.NewZIPUploadRepo(pool)
 	engagementRepo := repository.NewEngagementRepo(pool)
 	issueReportRepo := repository.NewIssueReportRepo(pool)
+	extSubRepo := repository.NewExternalSubmissionRepo(pool)
 
 	// Storage & External Integrations
 	tieredFS := storage.NewTieredFS(cfg.MediaRoot, cfg.OriginalsRoot)
@@ -101,6 +102,7 @@ func main() {
 	gallerySvc.SetVisionService(visionSvc)
 	opsSvc.SetAIServices(faceSvc, visionSvc)
 	issueReportSvc := service.NewIssueReportService(cfg, issueReportRepo, auditRepo, notifSvc, log)
+	extSubSvc := service.NewExternalSubmissionService(cfg, extSubRepo, photoRepo, eventAlbumRepo, auditRepo, tieredFS, os.Getenv("FACE_SERVICE_URL"), log)
 
 	// Periodic cleanup of expired sessions
 	go func() {
@@ -123,10 +125,11 @@ func main() {
 	faceH := handler.NewFaceHandler(faceSvc)
 	reportH := handler.NewIssueReportHandler(authSvc, issueReportSvc)
 	visionH := handler.NewVisionHandler(visionSvc)
+	extSubH := handler.NewExternalSubmissionHandler(cfg, extSubSvc)
 
 	srv := &http.Server{
 		Addr:              fmt.Sprintf(":%d", cfg.APIPort),
-		Handler:           router.New(cfg, log, authSvc, teleSvc, pubH, admH, faceH, reportH, visionH),
+		Handler:           router.New(cfg, log, authSvc, teleSvc, pubH, admH, faceH, reportH, visionH, extSubH),
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       180 * time.Second,
 		WriteTimeout:      600 * time.Second,
@@ -147,6 +150,7 @@ func main() {
 	defer cancel()
 	_ = srv.Shutdown(shutCtx)
 	zipSvc.Shutdown()
+	extSubSvc.Shutdown()
 	teleSvc.Shutdown()
 	activityLogSvc.Shutdown()
 	notifSvc.Shutdown()

@@ -1,12 +1,12 @@
 # Security Policy
 
-**SC Gallery — Open-Source / Source-Available Edition (`v2.7.4.67`)**  
+**SC Gallery — Open-Source / Source-Available Edition (`v2.8.5`)**  
 **Copyright (c) 2026 Surayut Chanthabun (Choke / Choke7850) — ToolsCenter**  
 **License:** PolyForm Noncommercial License 1.0.0 ([LICENSE](./LICENSE))
 
 ---
 
-## Security Architecture Principles (`v2.7.4.67`)
+## Security Architecture Principles (`v2.8.5`)
 
 1. **Zero-Default Secret & Port Policy**: All secrets, database credentials, hostnames, and internal service ports must be explicitly supplied via `.env` (Compose uses strict `${VAR:?...}` assertions with no unsafe fallback defaults).
 2. **Constant-Time Sensitive Comparisons**: Security-sensitive values (CSRF tokens, session tokens, HMAC signatures, OAuth state/nonce, internal worker/AI tokens, and email domain checks) use constant-time helpers (`backend/internal/security`, Python `hmac.compare_digest`) to mitigate timing side-channels.
@@ -25,6 +25,10 @@
 7. **PDPA & Biometric Face-Lock Safeguards**:
    - GPS and sensitive EXIF metadata are stripped automatically from public gallery renditions.
    - AI Face Search requires authenticated organizational login with explicit Age 13+ / guardian acknowledgment and biometric consent (`2026-12-v2`), enforces per-user Face-Lock (1 account = 1 owner face, 1 change/7d, 2 changes/30d, auto-ban at 4 mismatch strikes), processes selfies strictly in RAM, and immediately evicts AI vector caches on photo hide/delete.
+8. **Isolated External Submissions & Local AI NSFW Screening**:
+   - External contributor uploads (`/api/v1/submit/{slug}/upload`) enforce dedicated Nginx (`sc_api_submit`) and Go rate limits, fail-closed `RequireSameOrigin`, `RequireCSRFIfAuthenticated`, atomic `FOR UPDATE` quota enforcement, magic-byte validation, SHA-256 deduplication, and optional 16-character `crypto/rand` link tokens.
+   - Unapproved external files are stored strictly inside `quarantine/submissions/` (unmounted in Nginx), scanned locally by `Falconsai/nsfw_image_detection` + Multilingual SigLIP (`use_safetensors=True`), and previewed exclusively to authenticated `admin` / `super_admin` sessions with `Content-Security-Policy: default-src 'none'; sandbox;` and `X-Content-Type-Options: nosniff`.
+   - Public credit attribution strictly honors each external contributor's explicit disclosure consent (`show_credit_public`).
 
 ---
 

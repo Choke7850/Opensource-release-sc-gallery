@@ -7,6 +7,29 @@ All notable versions, features, UX improvements, security updates, and fixes for
 
 ---
 
+## [v2.8.5] — 2026-12-15 (External Upload Links, Council Moderation Queue, Local AI NSFW Screening, AI Analytics & Notification Preferences)
+### Added
+- **External Contributor Upload Links, Printable QR Codes & Council Moderation Queue (`000023_create_external_submissions.up.sql`)**:
+  - Added Admin & Super Admin portal (`/admin/submissions`) with sidebar pending-review badge, link lifecycle management, and bulk moderation queue.
+  - Supports custom English-only link slugs (with Multilingual SigLIP AI slug suggestions) or automatic **16-character cryptographically random tokens** (`crypto/rand`) when left blank, optional total & per-uploader quotas, active time windows (`starts_at`/`expires_at`), public vs. organizational login gates, and printable high-resolution **PNG QR Code** cards (`UploadLinkQrModal`).
+  - Added public external contributor upload page (`/submit/[slug]`) with pre-upload staging thumbnails, contributor Name + Instagram inputs, and an explicit **public credit disclosure consent toggle** (public external credit with clickable `@IG` vs. anonymous external attribution).
+  - External uploads are stored in isolated `quarantine/submissions/` storage (never exposed via Nginx / static image CDN) and served only to authenticated admins via `GET /api/v1/admin/submissions/{id}/media` with `Content-Security-Policy: default-src 'none'; sandbox;` and `X-Content-Type-Options: nosniff`.
+  - Admins can approve photos into a chosen Event/Album OR enable **AI Auto-Categorize** to automatically create/match categorized albums under the target Event, or reject them with instant file removal and full audit logging.
+- **Local GPU AI NSFW Pre-Screening (`face-service/app.py`)**:
+  - Added local two-layer moderation (`POST /vision/moderate-submission`) combining a dedicated ViT NSFW classifier (`Falconsai/nsfw_image_detection`, `use_safetensors=True`) with Multilingual SigLIP safety prompts & school-life taxonomy categorization.
+  - Defaults to **Quarantine & Blur** mode so council admins can inspect flagged/blurred uploads safely before deciding (with optional per-link `auto_reject` mode).
+- **AI English-Only Slug Helper & Quick Album Naming (`/admin/events`)**:
+  - Added `POST /vision/suggest-slug` (55 pre-encoded school/event concepts on Multilingual SigLIP) and `POST /api/v1/admin/ai/suggest-slug`, strict `^[a-z0-9]+(?:-[a-z0-9]+)*$` enforcement, 1-click date album presets, and legacy non-English slug warning badges.
+- **Categorized Settings & Browser/Email Notification Preferences (`000022_add_user_notification_preferences.up.sql`)**:
+  - Refactored UI settings into a categorized `"Settings"` modal (`Display & Floating Controls` + `Notifications`), added browser notification toggle with explicit `Notification.requestPermission()` flow + test notification, and persisted per-user `email_notifications_enabled` preferences (`GET/PATCH /api/v1/me/notification-preferences`) respected by `NotificationService` `Bcc` dispatches.
+- **AI Usage Analytics Dashboard (`/admin/ai`)**:
+  - Added `GET /api/v1/admin/ai/analytics?range=24h|7d|30d|90d` and interactive SVG charts covering total usage timeline, 24-hour frequency breakdown, grade-level & top-15 classroom adoption, top queries/categories, and device share.
+### Fixed & Hardened
+- **NotificationBell 401 Loop & Stale Chunk Recovery**: Stopped background admin notification polling after `401/403` responses (`authBlockedRef`) and added 1-time automatic reload recovery on Next.js `ChunkLoadError` in `AutoErrorReporter`.
+- **External Upload Abuse & Telemetry Hardening**: Added dedicated Nginx (`sc_api_submit`, `95m`, `proxy_request_buffering off`) and Go rate limiters, Same-Origin + CSRFIfAuthenticated checks, atomic `FOR UPDATE` quota enforcement, SHA-256 deduplication, and excluded `/api/v1/submit/` from public API P95 congestion calculations.
+
+---
+
 ## [v2.7.4.67] — 2026-12-15 (Security Hardening & Storage Performance Release)
 ### Security Hardening (4-Phase Audit Remediation — 43 Findings Closed)
 - **Phase 1 — Auth, RBAC, PDPA Face-Lock & Draft Isolation**:

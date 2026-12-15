@@ -37,17 +37,20 @@ func NewPhotoRepo(pool *pgxpool.Pool) *PhotoRepo {
 }
 
 type PendingUploadInput struct {
-	PhotoID          uuid.UUID
-	ShortCode        string
-	EventID          uuid.UUID
-	AlbumID          uuid.UUID
-	PhotographerID   uuid.UUID
-	UploadedBy       uuid.UUID
-	OriginalFilename string
-	MimeType         string
-	FileSize         int64
-	StagingRelPath   string
-	MaxAttempts      int
+	PhotoID                 uuid.UUID
+	ShortCode               string
+	EventID                 uuid.UUID
+	AlbumID                 uuid.UUID
+	PhotographerID          uuid.UUID
+	UploadedBy              uuid.UUID
+	OriginalFilename        string
+	MimeType                string
+	FileSize                int64
+	StagingRelPath          string
+	MaxAttempts             int
+	IsExternalSubmission    bool
+	ExternalCreditName      string
+	ExternalCreditInstagram string
 }
 
 // CreatePendingWithJob atomically records the pending photo and enqueues its image_job in a single transaction.
@@ -61,11 +64,13 @@ func (r *PhotoRepo) CreatePendingWithJob(ctx context.Context, in PendingUploadIn
 	const insPhoto = `
 		INSERT INTO photos (
 			id, short_code, event_id, album_id, photographer_id, uploaded_by,
-			original_filename, mime_type, file_size, processing_status, visibility
-		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'pending', 'public')`
+			original_filename, mime_type, file_size, processing_status, visibility,
+			is_external_submission, external_credit_name, external_credit_instagram
+		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'pending', 'public', $10, $11, $12)`
 	if _, err := tx.Exec(ctx, insPhoto,
 		in.PhotoID, in.ShortCode, in.EventID, in.AlbumID, in.PhotographerID, in.UploadedBy,
 		in.OriginalFilename, in.MimeType, in.FileSize,
+		in.IsExternalSubmission, in.ExternalCreditName, in.ExternalCreditInstagram,
 	); err != nil {
 		return 0, err
 	}
@@ -328,7 +333,8 @@ func (r *PhotoRepo) ListByFilter(ctx context.Context, f domain.PhotoFilter) ([]d
 		       p.original_path, p.preview_path, p.thumb_path, p.blurhash,
 		       COALESCE(p.width, 0), COALESCE(p.height, 0), COALESCE(p.orientation, ''),
 		       p.file_size, p.camera_model, p.lens_model, p.taken_at,
-		       p.processing_status, p.visibility, p.download_count, p.like_count, p.favorite_count, p.uploaded_at
+		       p.processing_status, p.visibility, p.download_count, p.like_count, p.favorite_count, p.uploaded_at,
+		       p.is_external_submission, p.external_credit_name, p.external_credit_instagram
 		FROM photos p
 		JOIN events e ON e.id = p.event_id
 		JOIN albums a ON a.id = p.album_id
@@ -391,7 +397,8 @@ func (r *PhotoRepo) ListTrending(ctx context.Context, eventSlug string, limit in
 		       p.original_path, p.preview_path, p.thumb_path, p.blurhash,
 		       COALESCE(p.width, 0), COALESCE(p.height, 0), COALESCE(p.orientation, ''),
 		       p.file_size, p.camera_model, p.lens_model, p.taken_at,
-		       p.processing_status, p.visibility, p.download_count, p.like_count, p.favorite_count, p.uploaded_at
+		       p.processing_status, p.visibility, p.download_count, p.like_count, p.favorite_count, p.uploaded_at,
+		       p.is_external_submission, p.external_credit_name, p.external_credit_instagram
 		FROM photos p
 		JOIN events e ON e.id = p.event_id
 		JOIN albums a ON a.id = p.album_id
@@ -473,7 +480,8 @@ func (r *PhotoRepo) ListRandom(ctx context.Context, eventSlug string, excludeIDs
 			       p.original_path, p.preview_path, p.thumb_path, p.blurhash,
 			       COALESCE(p.width, 0), COALESCE(p.height, 0), COALESCE(p.orientation, ''),
 			       p.file_size, p.camera_model, p.lens_model, p.taken_at,
-			       p.processing_status, p.visibility, p.download_count, p.like_count, p.favorite_count, p.uploaded_at
+			       p.processing_status, p.visibility, p.download_count, p.like_count, p.favorite_count, p.uploaded_at,
+			       p.is_external_submission, p.external_credit_name, p.external_credit_instagram
 			FROM photos p
 			JOIN events e ON e.id = p.event_id
 			JOIN albums a ON a.id = p.album_id
@@ -637,7 +645,8 @@ func (r *PhotoRepo) FindByIDOrShortCode(ctx context.Context, idOrCode string) (*
 		       p.original_path, p.preview_path, p.thumb_path, p.blurhash,
 		       COALESCE(p.width, 0), COALESCE(p.height, 0), COALESCE(p.orientation, ''),
 		       p.file_size, p.camera_model, p.lens_model, p.taken_at,
-		       p.processing_status, p.visibility, p.download_count, p.like_count, p.favorite_count, p.uploaded_at
+		       p.processing_status, p.visibility, p.download_count, p.like_count, p.favorite_count, p.uploaded_at,
+		       p.is_external_submission, p.external_credit_name, p.external_credit_instagram
 		FROM photos p
 		JOIN events e ON e.id = p.event_id
 		JOIN albums a ON a.id = p.album_id
@@ -653,6 +662,7 @@ func (r *PhotoRepo) FindByIDOrShortCode(ctx context.Context, idOrCode string) (*
 		&rec.BlurHash, &rec.Width, &rec.Height, &rec.Orientation,
 		&rec.FileSize, &rec.CameraModel, &rec.LensModel, &rec.TakenAt,
 		&rec.ProcessingStatus, &rec.Visibility, &rec.DownloadCount, &rec.LikeCount, &rec.FavoriteCount, &rec.UploadedAt,
+		&rec.IsExternalSubmission, &rec.ExternalCreditName, &rec.ExternalCreditInstagram,
 	)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
@@ -675,7 +685,8 @@ func (r *PhotoRepo) FindPublicByIDs(ctx context.Context, ids []uuid.UUID) ([]dom
 		       p.original_path, p.preview_path, p.thumb_path, p.blurhash,
 		       COALESCE(p.width, 0), COALESCE(p.height, 0), COALESCE(p.orientation, ''),
 		       p.file_size, p.camera_model, p.lens_model, p.taken_at,
-		       p.processing_status, p.visibility, p.download_count, p.like_count, p.favorite_count, p.uploaded_at
+		       p.processing_status, p.visibility, p.download_count, p.like_count, p.favorite_count, p.uploaded_at,
+		       p.is_external_submission, p.external_credit_name, p.external_credit_instagram
 		FROM photos p
 		JOIN events e ON e.id = p.event_id
 		JOIN albums a ON a.id = p.album_id
@@ -937,6 +948,7 @@ func scanPhotoRecord(row pgx.Row) (*domain.PhotoRecord, error) {
 		&rec.BlurHash, &rec.Width, &rec.Height, &rec.Orientation,
 		&rec.FileSize, &rec.CameraModel, &rec.LensModel, &rec.TakenAt,
 		&rec.ProcessingStatus, &rec.Visibility, &rec.DownloadCount, &rec.LikeCount, &rec.FavoriteCount, &rec.UploadedAt,
+		&rec.IsExternalSubmission, &rec.ExternalCreditName, &rec.ExternalCreditInstagram,
 	)
 	if err != nil {
 		return nil, err

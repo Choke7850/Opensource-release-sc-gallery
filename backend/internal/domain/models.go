@@ -217,9 +217,10 @@ type PhotoCard struct {
 	LikeCount        int64             `json:"like_count"`
 	FavoriteCount    int64             `json:"favorite_count"`
 	UploadedAt       time.Time         `json:"uploaded_at"`
-	ProcessingStatus PhotoStatus       `json:"processing_status,omitempty"`
-	Visibility       PhotoVisibility   `json:"visibility,omitempty"`
-	UploadedBy       *uuid.UUID        `json:"uploaded_by,omitempty"`
+	ProcessingStatus     PhotoStatus       `json:"processing_status,omitempty"`
+	Visibility           PhotoVisibility   `json:"visibility,omitempty"`
+	UploadedBy           *uuid.UUID        `json:"uploaded_by,omitempty"`
+	IsExternalSubmission bool              `json:"is_external_submission,omitempty"`
 }
 
 type PhotoRecord struct {
@@ -254,10 +255,13 @@ type PhotoRecord struct {
 	TakenAt          time.Time
 	ProcessingStatus PhotoStatus
 	Visibility       PhotoVisibility
-	DownloadCount    int64
-	LikeCount        int64
-	FavoriteCount    int64
-	UploadedAt       time.Time
+	DownloadCount           int64
+	LikeCount               int64
+	FavoriteCount           int64
+	UploadedAt              time.Time
+	IsExternalSubmission    bool
+	ExternalCreditName      string
+	ExternalCreditInstagram string
 }
 
 type PhotoFilter struct {

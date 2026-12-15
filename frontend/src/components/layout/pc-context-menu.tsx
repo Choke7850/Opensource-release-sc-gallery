@@ -279,7 +279,7 @@ export function PcContextMenu() {
         className="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 font-medium text-[var(--text-primary)] hover:bg-[var(--surface-subtle)]"
       >
         <SlidersHorizontal className="h-3.5 w-3.5 text-[var(--text-secondary)]" />
-        <span>ตั้งค่าการแสดงผล & ปุ่มลอย</span>
+        <span>การตั้งค่า</span>
       </button>
 
       <button

@@ -137,6 +137,7 @@ export interface PhotoCard {
   processing_status?: "pending" | "ready" | "failed";
   visibility?: "public" | "hidden" | "deleted";
   uploaded_by?: string;
+  is_external_submission?: boolean;
 }
 
 export interface DateFacet {
@@ -783,4 +784,201 @@ export interface AdminVisionPhotoList {
   total: number;
   limit: number;
   offset: number;
+}
+
+export type AIAnalyticsRange = "24h" | "7d" | "30d" | "90d";
+
+export interface AIUsageSummary {
+  total_unique_users: number;
+  face_search_users: number;
+  vision_search_users: number;
+  total_face_consented: number;
+  total_face_profiles: number;
+  total_face_banned: number;
+  total_ai_searches: number;
+  face_searches: number;
+  vision_text_searches: number;
+  vision_category_filters: number;
+  face_avg_latency_ms: number;
+  vision_avg_latency_ms: number;
+  peak_hour: number;
+  peak_hour_count: number;
+}
+
+export interface AIUsageTimelinePoint {
+  label: string;
+  bucket_iso: string;
+  face_searches: number;
+  vision_text: number;
+  vision_category: number;
+  unique_users: number;
+}
+
+export interface AIUsageHourBucket {
+  hour: number;
+  label: string;
+  face_searches: number;
+  vision_searches: number;
+  total: number;
+}
+
+export interface AIUsageGradeBucket {
+  grade: string;
+  unique_users: number;
+  face_users: number;
+  vision_users: number;
+  consented_users: number;
+  face_searches: number;
+  vision_searches: number;
+  total_uses: number;
+}
+
+export interface AIUsageClassroomBucket {
+  class_room: string;
+  grade: string;
+  unique_users: number;
+  consented_users: number;
+  face_searches: number;
+  vision_searches: number;
+  total_uses: number;
+}
+
+export interface AIUsageQueryStat {
+  query: string;
+  count: number;
+  unique_users: number;
+}
+
+export interface AIUsageCategoryStat {
+  category: string;
+  count: number;
+  unique_users: number;
+}
+
+export interface AIUsageDeviceStat {
+  device: string;
+  count: number;
+  unique_users: number;
+}
+
+export interface AIUsageAnalytics {
+  range: AIAnalyticsRange;
+  generated_at: string;
+  summary: AIUsageSummary;
+  timeline: AIUsageTimelinePoint[];
+  hourly_frequency: AIUsageHourBucket[];
+  by_grade: AIUsageGradeBucket[];
+  top_classrooms: AIUsageClassroomBucket[];
+  top_queries: AIUsageQueryStat[];
+  top_categories: AIUsageCategoryStat[];
+  by_device: AIUsageDeviceStat[];
+}
+
+export type NSFWStatus = "pending" | "safe" | "warning" | "nsfw" | "manual_review";
+export type SubmissionStatus = "pending" | "approved" | "rejected";
+
+export interface ExternalUploadLink {
+  id: string;
+  slug: string;
+  is_random_token: boolean;
+  title: string;
+  description: string;
+  created_by: string;
+  created_by_name?: string;
+  require_login: boolean;
+  max_photos?: number | null;
+  max_per_uploader?: number | null;
+  uploaded_count: number;
+  pending_count: number;
+  approved_count: number;
+  rejected_count: number;
+  flagged_count: number;
+  starts_at?: string | null;
+  expires_at?: string | null;
+  default_event_id?: string | null;
+  default_event_title?: string;
+  default_album_id?: string | null;
+  default_album_title?: string;
+  ai_nsfw_mode: "quarantine" | "auto_reject";
+  is_active: boolean;
+  share_url: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface PublicUploadLinkInfo {
+  slug: string;
+  title: string;
+  description: string;
+  require_login: boolean;
+  max_photos?: number | null;
+  max_per_uploader?: number | null;
+  uploaded_count: number;
+  remaining_photos?: number | null;
+  user_uploaded_count: number;
+  user_remaining_photos?: number | null;
+  starts_at?: string | null;
+  expires_at?: string | null;
+  is_active: boolean;
+  can_upload: boolean;
+  closed_reason?: string;
+  upload_max_file_bytes: number;
+  ai_nsfw_mode: "quarantine" | "auto_reject";
+  logged_in: boolean;
+  logged_in_name?: string;
+  logged_in_instagram?: string;
+}
+
+export interface ExternalSubmission {
+  id: string;
+  link_id: string;
+  link_slug?: string;
+  link_title?: string;
+  contributor_user_id?: string | null;
+  contributor_email?: string;
+  contributor_name: string;
+  contributor_instagram?: string;
+  show_credit_public: boolean;
+  note?: string;
+  original_filename: string;
+  mime_type: string;
+  file_size: number;
+  width: number;
+  height: number;
+  nsfw_status: NSFWStatus;
+  nsfw_score: number;
+  nsfw_labels: string[];
+  ai_suggested_category?: string;
+  ai_tags: { tag: string; category: string; score: number }[];
+  ai_scene_summary?: string;
+  status: SubmissionStatus;
+  reviewed_by?: string | null;
+  reviewed_by_name?: string;
+  reviewed_at?: string | null;
+  reject_reason?: string;
+  promoted_photo_id?: string | null;
+  promoted_short_code?: string;
+  promoted_event_id?: string | null;
+  promoted_album_id?: string | null;
+  default_event_id?: string | null;
+  default_album_id?: string | null;
+  preview_url: string;
+  original_url: string;
+  created_at: string;
+}
+
+export interface ExternalSubmissionStats {
+  total_links: number;
+  active_links: number;
+  pending_count: number;
+  flagged_pending_count: number;
+  approved_count: number;
+  rejected_count: number;
+}
+
+export interface ApproveSubmissionsResult {
+  approved_count: number;
+  failed_count: number;
+  photo_ids: string[];
+  errors?: string[];
 }

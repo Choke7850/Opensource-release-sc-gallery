@@ -47,8 +47,10 @@ func (fs *TieredFS) StagingDir() string        { return filepath.Join(fs.mediaRo
 func (fs *TieredFS) OriginalsCacheDir() string { return filepath.Join(fs.mediaRoot, "originals_cache") }
 func (fs *TieredFS) ThumbDir() string          { return filepath.Join(fs.mediaRoot, "thumb") }
 func (fs *TieredFS) PreviewDir() string        { return filepath.Join(fs.mediaRoot, "preview") }
-func (fs *TieredFS) QuarantineDir() string     { return filepath.Join(fs.mediaRoot, "quarantine") }
-func (fs *TieredFS) OriginalsDir() string      { return fs.originalsRoot }
+func (fs *TieredFS) QuarantineDir() string      { return filepath.Join(fs.mediaRoot, "quarantine") }
+func (fs *TieredFS) SubmissionsDir() string     { return filepath.Join(fs.mediaRoot, "quarantine", "submissions") }
+func (fs *TieredFS) SubmissionsThumbDir() string { return filepath.Join(fs.mediaRoot, "quarantine", "submissions", "thumbs") }
+func (fs *TieredFS) OriginalsDir() string       { return fs.originalsRoot }
 
 // ShardedRelPath creates a 2-level hash-sharded relative path using UUID hex characters:
 // e.g. a1/b2/a1b2c3d4-....webp
@@ -137,8 +139,8 @@ func (fs *TieredFS) ResolveOriginalCache(relPath string) (string, error) {
 	return security.SafeJoin(fs.OriginalsCacheDir(), relPath)
 }
 
-// ResolveOriginalReadable checks the PM883 SSD write-back cache first for hot newly-uploaded photos,
-// falling back to the Seagate Exos HDD archive.
+// ResolveOriginalReadable checks the Primary SSD write-back cache first for hot newly-uploaded photos,
+// falling back to the Archive HDD archive.
 func (fs *TieredFS) ResolveOriginalReadable(relPath string) (absPath string, inCache bool, err error) {
 	cachePath, err := fs.ResolveOriginalCache(relPath)
 	if err != nil {
@@ -331,6 +333,131 @@ func (fs *TieredFS) DeletePhotoFiles(thumbRel, previewRel, origRel, stagingRel s
 	}
 	if stagingRel != "" {
 		fs.RemoveStaging(stagingRel)
+	}
+}
+
+// WriteSubmission streams an external submission into isolated quarantine/submissions (never exposed via Nginx),
+// validating magic bytes, enforcing maxBytes, and computing SHA-256 in a single pass.
+func (fs *TieredFS) WriteSubmission(submissionID uuid.UUID, src io.Reader, maxBytes int64) (relName string, size int64, shaSum []byte, det *DetectedImage, err error) {
+	det, head, err := DetectReader(src)
+	if err != nil {
+		return "", 0, nil, nil, err
+	}
+
+	relName = submissionID.String() + ".upload"
+	destPath, err := security.SafeJoin(fs.SubmissionsDir(), relName)
+	if err != nil {
+		return "", 0, nil, nil, err
+	}
+	if err := os.MkdirAll(filepath.Dir(destPath), 0o755); err != nil {
+		return "", 0, nil, nil, fmt.Errorf("create submissions dir: %w", err)
+	}
+
+	tmpPath := destPath + ".part"
+	f, err := os.OpenFile(tmpPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o640)
+	if err != nil {
+		return "", 0, nil, nil, fmt.Errorf("open submission file: %w", err)
+	}
+
+	cleanup := func() {
+		_ = f.Close()
+		_ = os.Remove(tmpPath)
+	}
+
+	hasher := sha256.New()
+	mw := io.MultiWriter(f, hasher)
+
+	nHead, err := mw.Write(head)
+	if err != nil {
+		cleanup()
+		return "", 0, nil, nil, fmt.Errorf("write submission header: %w", err)
+	}
+
+	limited := io.LimitReader(src, maxBytes-int64(nHead)+1)
+	nRest, err := io.CopyBuffer(mw, limited, make([]byte, 256*1024))
+	if err != nil {
+		cleanup()
+		return "", 0, nil, nil, fmt.Errorf("stream submission: %w", err)
+	}
+	total := int64(nHead) + nRest
+	if total > maxBytes {
+		cleanup()
+		return "", 0, nil, nil, fmt.Errorf("file exceeds maximum allowed size (%d bytes)", maxBytes)
+	}
+
+	if err := f.Sync(); err != nil {
+		cleanup()
+		return "", 0, nil, nil, fmt.Errorf("sync submission file: %w", err)
+	}
+	if err := f.Close(); err != nil {
+		_ = os.Remove(tmpPath)
+		return "", 0, nil, nil, err
+	}
+	if err := os.Rename(tmpPath, destPath); err != nil {
+		_ = os.Remove(tmpPath)
+		return "", 0, nil, nil, fmt.Errorf("finalize submission file: %w", err)
+	}
+	return relName, total, hasher.Sum(nil), det, nil
+}
+
+func (fs *TieredFS) WriteSubmissionThumb(submissionID uuid.UUID, jpgBytes []byte) (string, error) {
+	if len(jpgBytes) == 0 {
+		return "", nil
+	}
+	relName := submissionID.String() + ".jpg"
+	destPath, err := security.SafeJoin(fs.SubmissionsThumbDir(), relName)
+	if err != nil {
+		return "", err
+	}
+	if err := os.MkdirAll(filepath.Dir(destPath), 0o755); err != nil {
+		return "", fmt.Errorf("create submission thumbs dir: %w", err)
+	}
+	tmpPath := destPath + ".part"
+	if err := os.WriteFile(tmpPath, jpgBytes, 0o640); err != nil {
+		return "", err
+	}
+	if err := os.Rename(tmpPath, destPath); err != nil {
+		_ = os.Remove(tmpPath)
+		return "", err
+	}
+	return relName, nil
+}
+
+func (fs *TieredFS) ResolveSubmission(relName string) (string, error) {
+	return security.SafeJoin(fs.SubmissionsDir(), relName)
+}
+
+func (fs *TieredFS) ResolveSubmissionThumb(relName string) (string, error) {
+	return security.SafeJoin(fs.SubmissionsThumbDir(), relName)
+}
+
+// PromoteSubmissionToStaging moves an approved external submission atomically into the main worker staging queue.
+func (fs *TieredFS) PromoteSubmissionToStaging(submissionRel string, photoID uuid.UUID) (string, error) {
+	srcPath, err := fs.ResolveSubmission(submissionRel)
+	if err != nil {
+		return "", err
+	}
+	stagingRel := photoID.String() + ".upload"
+	dstPath, err := fs.ResolveStaging(stagingRel)
+	if err != nil {
+		return "", err
+	}
+	if err := AtomicMoveCrossDevice(srcPath, dstPath); err != nil {
+		return "", err
+	}
+	return stagingRel, nil
+}
+
+func (fs *TieredFS) RemoveSubmissionFiles(stagingRel, thumbRel string) {
+	if stagingRel != "" {
+		if p, err := fs.ResolveSubmission(stagingRel); err == nil {
+			_ = os.Remove(p)
+		}
+	}
+	if thumbRel != "" {
+		if p, err := fs.ResolveSubmissionThumb(thumbRel); err == nil {
+			_ = os.Remove(p)
+		}
 	}
 }
 

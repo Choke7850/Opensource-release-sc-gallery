@@ -1060,6 +1060,65 @@ func (h *PublicAuthHandler) MarkAllNotificationsRead(w http.ResponseWriter, r *h
 	httpserver.WriteJSON(w, r, http.StatusOK, map[string]any{"read_all": true})
 }
 
+func (h *PublicAuthHandler) GetMyNotificationPreferences(w http.ResponseWriter, r *http.Request) {
+	user := middleware.GetUser(r.Context())
+	if user == nil {
+		httpserver.WriteError(w, r, domain.ErrUnauthorized)
+		return
+	}
+	prefs, err := h.notifs.GetUserPreferences(r.Context(), user.ID)
+	if err != nil {
+		httpserver.WriteError(w, r, err)
+		return
+	}
+	httpserver.WriteJSON(w, r, http.StatusOK, prefs)
+}
+
+func (h *PublicAuthHandler) UpdateMyNotificationPreferences(w http.ResponseWriter, r *http.Request) {
+	user := middleware.GetUser(r.Context())
+	if user == nil {
+		httpserver.WriteError(w, r, domain.ErrUnauthorized)
+		return
+	}
+	var body struct {
+		EmailEnabled       *bool `json:"email_enabled"`
+		EmailUploads       *bool `json:"email_uploads"`
+		EmailAnnouncements *bool `json:"email_announcements"`
+		EmailAccount       *bool `json:"email_account"`
+		BrowserEnabled     *bool `json:"browser_enabled"`
+	}
+	if err := httpserver.DecodeJSON(r, &body, 8*1024); err != nil {
+		httpserver.WriteError(w, r, err)
+		return
+	}
+	cur, err := h.notifs.GetUserPreferences(r.Context(), user.ID)
+	if err != nil {
+		httpserver.WriteError(w, r, err)
+		return
+	}
+	if body.EmailEnabled != nil {
+		cur.EmailEnabled = *body.EmailEnabled
+	}
+	if body.EmailUploads != nil {
+		cur.EmailUploads = *body.EmailUploads
+	}
+	if body.EmailAnnouncements != nil {
+		cur.EmailAnnouncements = *body.EmailAnnouncements
+	}
+	if body.EmailAccount != nil {
+		cur.EmailAccount = *body.EmailAccount
+	}
+	if body.BrowserEnabled != nil {
+		cur.BrowserEnabled = *body.BrowserEnabled
+	}
+	saved, err := h.notifs.UpsertUserPreferences(r.Context(), cur)
+	if err != nil {
+		httpserver.WriteError(w, r, err)
+		return
+	}
+	httpserver.WriteJSON(w, r, http.StatusOK, saved)
+}
+
 func isLocalHost(hostHeader string) bool {
 	h := strings.ToLower(strings.TrimSpace(hostHeader))
 	if idx := strings.IndexByte(h, ':'); idx > 0 {

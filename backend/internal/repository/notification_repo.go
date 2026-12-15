@@ -17,9 +17,12 @@ package repository
 
 import (
 	"context"
+	"errors"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/Choke7850/sc-gallery-oss/internal/domain"
 )
@@ -156,4 +159,99 @@ func (r *NotificationRepo) MarkAllRead(ctx context.Context, userID uuid.UUID, in
 		ON CONFLICT (notification_id, user_id) DO NOTHING`
 	_, err := r.pool.Exec(ctx, q, userID, includeAdmin)
 	return err
+}
+
+type UserNotificationPreferences struct {
+	UserID             uuid.UUID `json:"user_id"`
+	EmailEnabled       bool      `json:"email_enabled"`
+	EmailUploads       bool      `json:"email_uploads"`
+	EmailAnnouncements bool      `json:"email_announcements"`
+	EmailAccount       bool      `json:"email_account"`
+	BrowserEnabled     bool      `json:"browser_enabled"`
+	UpdatedAt          time.Time `json:"updated_at"`
+}
+
+func (r *NotificationRepo) GetUserPreferences(ctx context.Context, userID uuid.UUID) (*UserNotificationPreferences, error) {
+	const q = `
+		SELECT user_id, email_enabled, email_uploads, email_announcements, email_account, browser_enabled, updated_at
+		FROM user_notification_preferences
+		WHERE user_id = $1`
+	var p UserNotificationPreferences
+	err := r.pool.QueryRow(ctx, q, userID).Scan(
+		&p.UserID, &p.EmailEnabled, &p.EmailUploads, &p.EmailAnnouncements, &p.EmailAccount, &p.BrowserEnabled, &p.UpdatedAt,
+	)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return &UserNotificationPreferences{
+			UserID:             userID,
+			EmailEnabled:       false,
+			EmailUploads:       true,
+			EmailAnnouncements: true,
+			EmailAccount:       true,
+			BrowserEnabled:     false,
+		}, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &p, nil
+}
+
+func (r *NotificationRepo) UpsertUserPreferences(ctx context.Context, p *UserNotificationPreferences) (*UserNotificationPreferences, error) {
+	const q = `
+		INSERT INTO user_notification_preferences (
+			user_id, email_enabled, email_uploads, email_announcements, email_account, browser_enabled, updated_at
+		)
+		VALUES ($1, $2, $3, $4, $5, $6, NOW())
+		ON CONFLICT (user_id) DO UPDATE SET
+			email_enabled       = EXCLUDED.email_enabled,
+			email_uploads       = EXCLUDED.email_uploads,
+			email_announcements = EXCLUDED.email_announcements,
+			email_account       = EXCLUDED.email_account,
+			browser_enabled     = EXCLUDED.browser_enabled,
+			updated_at          = NOW()
+		RETURNING user_id, email_enabled, email_uploads, email_announcements, email_account, browser_enabled, updated_at`
+	var out UserNotificationPreferences
+	err := r.pool.QueryRow(ctx, q,
+		p.UserID, p.EmailEnabled, p.EmailUploads, p.EmailAnnouncements, p.EmailAccount, p.BrowserEnabled,
+	).Scan(
+		&out.UserID, &out.EmailEnabled, &out.EmailUploads, &out.EmailAnnouncements, &out.EmailAccount, &out.BrowserEnabled, &out.UpdatedAt,
+	)
+	if err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+// ListOptedInEmails returns deduplicated active user emails that explicitly opted into email notifications for a given topic.
+func (r *NotificationRepo) ListOptedInEmails(ctx context.Context, topic string) ([]string, error) {
+	var col string
+	switch topic {
+	case "uploads":
+		col = "p.email_uploads"
+	case "announcements":
+		col = "p.email_announcements"
+	default:
+		return nil, nil
+	}
+	q := `
+		SELECT DISTINCT LOWER(TRIM(u.email))
+		FROM user_notification_preferences p
+		JOIN users u ON u.id = p.user_id
+		WHERE p.email_enabled = TRUE
+		  AND ` + col + ` = TRUE
+		  AND u.is_active = TRUE
+		  AND TRIM(u.email) <> ''`
+	rows, err := r.pool.Query(ctx, q)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make([]string, 0, 32)
+	for rows.Next() {
+		var em string
+		if err := rows.Scan(&em); err == nil && em != "" {
+			out = append(out, em)
+		}
+	}
+	return out, rows.Err()
 }

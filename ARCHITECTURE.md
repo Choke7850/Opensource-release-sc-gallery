@@ -1,6 +1,6 @@
 # System Architecture
 
-**SC Gallery — Open-Source / Source-Available Edition (`v2.7.4.67`)**  
+**SC Gallery — Open-Source / Source-Available Edition (`v2.8.5`)**  
 **Copyright (c) 2026 Surayut Chanthabun (Choke / Choke7850) — ToolsCenter**  
 **License:** PolyForm Noncommercial License 1.0.0 ([LICENSE](./LICENSE))
 
@@ -17,10 +17,10 @@ flowchart TD
     Proxy -->|"/api/v1/*"| API["Go REST API (scphoto_app + scphoto_data)"]
     Proxy -->|"Static WebP & X-Accel-Redirect"| Media["SSD Cache & HDD Archive Volumes"]
     API --> DB[("PostgreSQL 16 (scphoto_data)")]
-    API -->|"Face & Vision AI"| Face["Python InsightFace + SigLIP Service (scphoto_data)"]
+    API -->|"Face, Vision & NSFW AI"| Face["Python InsightFace + SigLIP + ViT NSFW Service (scphoto_data)"]
     Worker["Go Media Worker + Sequential HDD Archiver (scphoto_data)"] --> DB
     Worker --> Media
-    Face -->|"Read-Only Previews"| Media
+    Face -->|"Read-Only Previews & Quarantine"| Media
 ```
 
 ---
@@ -37,7 +37,8 @@ flowchart TD
 ### B. AI Face-Lock Search & Multilingual Vision AI Pipeline
 1. **InsightFace (`buffalo_l`) + Face-Lock**: Background indexing extracts 512-dimensional face vectors into `photo_faces` for sub-20ms in-memory cosine similarity search. Authenticated users must accept PDPA/Age 13+ consent (`2026-12-v2`) and are protected by 1-account-1-face anchoring, 7d/30d update quotas, and auto-ban at 4 mismatch strikes.
 2. **Multilingual Vision AI (`google/siglip-base-patch16-256-multilingual`, `use_safetensors=True`)**: Automatically classifies each photo into a 43-tag / 10-category school-life taxonomy + 768-dim semantic embeddings (`photo_vision_index`) powering Hybrid Thai/English semantic + keyword search.
-3. **Instant Cache Eviction**: Hiding or deleting photos, events, or albums immediately evicts vectors from in-memory Face and Vision caches.
+3. **Local AI NSFW Pre-Screening & External Moderation Queue**: External contributor uploads via `/submit/[slug]` are quarantined in `quarantine/submissions/` (never exposed via Nginx), scanned locally on GPU/CPU by `Falconsai/nsfw_image_detection` + Multilingual SigLIP (`/vision/moderate-submission`), blurred in `/admin/submissions` when flagged, and promoted atomically into `staging` + `photos` + `image_jobs` only upon council approval (with optional AI auto-categorized album creation and contributor credit disclosure controls).
+4. **Instant Cache Eviction**: Hiding or deleting photos, events, or albums immediately evicts vectors from in-memory Face and Vision caches.
 
 ### C. 90-Day Comprehensive Observability, Issue Reporting & Automated Backup
 1. **Clean Telemetry Separation**: Public API P95 latency and active visitor congestion metrics exclude admin traffic and long-running binary uploads/ZIP streams so uploads never trigger false congestion alerts.

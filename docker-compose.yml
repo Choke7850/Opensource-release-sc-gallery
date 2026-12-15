@@ -139,10 +139,16 @@ services:
     environment:
       TZ: ${APP_TIMEZONE:?APP_TIMEZONE must be set}
       PREVIEW_ROOT: /srv/scphoto/media/preview
+      SUBMISSIONS_ROOT: /srv/scphoto/media/quarantine/submissions
       FACE_MODEL_NAME: ${FACE_MODEL_NAME:?FACE_MODEL_NAME must be set}
       FACE_MIN_DET_SCORE: ${FACE_MIN_DET_SCORE:?FACE_MIN_DET_SCORE must be set}
+      VISION_MODEL_NAME: ${VISION_MODEL_NAME:?VISION_MODEL_NAME must be set}
+      NSFW_MODEL_NAME: ${NSFW_MODEL_NAME:?NSFW_MODEL_NAME must be set}
+      AI_INTERNAL_TOKEN: ${AI_INTERNAL_TOKEN}
+      HF_HOME: /home/scphoto/.insightface/hf_cache
     volumes:
       - ${HOST_SSD_MEDIA_ROOT:?HOST_SSD_MEDIA_ROOT must be set}/preview:/srv/scphoto/media/preview:ro
+      - ${HOST_SSD_MEDIA_ROOT:?HOST_SSD_MEDIA_ROOT must be set}/quarantine:/srv/scphoto/media/quarantine:ro
       - scphoto_face_models:/home/scphoto/.insightface
     networks:
       - scphoto_data

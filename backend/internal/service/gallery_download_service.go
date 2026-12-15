@@ -92,10 +92,27 @@ func (s *GalleryDownloadService) ToPhotoCard(rec domain.PhotoRecord, includeAdmi
 		CameraModel:   rec.CameraModel,
 		LensModel:     rec.LensModel,
 		TakenAt:       rec.TakenAt,
-		DownloadCount: rec.DownloadCount,
-		LikeCount:     rec.LikeCount,
-		FavoriteCount: rec.FavoriteCount,
-		UploadedAt:    rec.UploadedAt,
+		DownloadCount:        rec.DownloadCount,
+		LikeCount:            rec.LikeCount,
+		FavoriteCount:        rec.FavoriteCount,
+		UploadedAt:           rec.UploadedAt,
+		IsExternalSubmission: rec.IsExternalSubmission,
+	}
+	if rec.IsExternalSubmission {
+		if strings.TrimSpace(rec.ExternalCreditName) != "" {
+			card.Photographer = domain.PhotographerBrief{
+				ID:              uuid.Nil,
+				DisplayName:     rec.ExternalCreditName,
+				Department:      "ผู้ส่งภาพภายนอก",
+				InstagramHandle: rec.ExternalCreditInstagram,
+			}
+		} else {
+			card.Photographer = domain.PhotographerBrief{
+				ID:          uuid.Nil,
+				DisplayName: "ผู้ส่งภาพภายนอก (ไม่ประสงค์ออกนาม)",
+				Department:  "ภาพจากบุคคลภายนอก",
+			}
+		}
 	}
 	if rec.ThumbPath != "" {
 		card.ThumbURL = imgBase + "/thumb/" + rec.ThumbPath
@@ -322,7 +339,7 @@ func (s *GalleryDownloadService) StreamBulkZIP(ctx context.Context, w http.Respo
 		}
 		f, err := os.Open(absPath)
 		if err != nil && inCache && os.IsNotExist(err) {
-			// Archiver moved the file from SSD cache to Exos HDD right before open; transparently open HDD copy
+			// Archiver moved the file from SSD cache to Archive HDD right before open; transparently open HDD copy
 			if hddPath, hErr := s.fs.ResolveOriginal(rec.OriginalPath); hErr == nil {
 				f, err = os.Open(hddPath)
 			}

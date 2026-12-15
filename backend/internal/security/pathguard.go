@@ -25,6 +25,7 @@ import (
 )
 
 const shortCodeAlphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+const randomLinkAlphabet = "abcdefghjkmnpqrstuvwxyz23456789"
 
 var shardedRelPathPattern = regexp.MustCompile(`^[a-f0-9]{2}/[a-f0-9]{2}/[a-f0-9-]{36}\.(webp|jpg|jpeg|png|heic)$`)
 
@@ -41,6 +42,24 @@ func GenerateShortCode() (string, error) {
 			return "", fmt.Errorf("generate short code: %w", err)
 		}
 		b.WriteByte(shortCodeAlphabet[n.Int64()])
+	}
+	return b.String(), nil
+}
+
+// GenerateRandomLinkToken creates a cryptographically secure lowercase alphanumeric link token (default 16 chars).
+func GenerateRandomLinkToken(length int) (string, error) {
+	if length < 16 {
+		length = 16
+	}
+	maxVal := big.NewInt(int64(len(randomLinkAlphabet)))
+	var b strings.Builder
+	b.Grow(length)
+	for i := 0; i < length; i++ {
+		n, err := rand.Int(rand.Reader, maxVal)
+		if err != nil {
+			return "", fmt.Errorf("generate random link slug: %w", err)
+		}
+		b.WriteByte(randomLinkAlphabet[n.Int64()])
 	}
 	return b.String(), nil
 }

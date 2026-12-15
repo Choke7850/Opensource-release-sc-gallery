@@ -469,7 +469,7 @@ export function PublicHeader({
                           className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-xs font-medium text-[var(--text-primary)] transition-colors hover:bg-[var(--surface-subtle)]"
                         >
                           <SlidersHorizontal className="h-4 w-4 text-[var(--text-secondary)]" />
-                          <span>ตั้งค่าการแสดงผล & ปุ่มลอย</span>
+                          <span>การตั้งค่า</span>
                         </button>
                         <Link
                           href="/guide"

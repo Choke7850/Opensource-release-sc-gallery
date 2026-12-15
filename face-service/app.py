@@ -11,10 +11,12 @@
 #   GitHub: https://github.com/Choke7850
 # ==============================================================================
 
+import base64
 import hmac
 import io
 import logging
 import os
+import re
 import threading
 from typing import Dict, List, Optional, Tuple
 
@@ -35,8 +37,10 @@ logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(mess
 logger = logging.getLogger("scphoto_ai")
 
 PREVIEW_ROOT = os.path.realpath(os.environ.get("PREVIEW_ROOT", "/srv/scphoto/media/preview"))
+SUBMISSIONS_ROOT = os.path.realpath(os.environ.get("SUBMISSIONS_ROOT", "/srv/scphoto/media/quarantine/submissions"))
 MODEL_NAME = os.environ.get("FACE_MODEL_NAME", "buffalo_l")
 VISION_MODEL_NAME = os.environ.get("VISION_MODEL_NAME", "google/siglip-base-patch16-256-multilingual")
+NSFW_MODEL_NAME = os.environ.get("NSFW_MODEL_NAME", "Falconsai/nsfw_image_detection")
 MAX_UPLOAD_BYTES = 15 * 1024 * 1024  # 15 MiB cap for selfie uploads
 MIN_DET_SCORE = float(os.environ.get("FACE_MIN_DET_SCORE", "0.52"))
 AI_INTERNAL_TOKEN = os.environ.get("AI_INTERNAL_TOKEN", "").strip()
@@ -64,6 +68,83 @@ _vision_error: str = ""
 _vision_dim: int = 768
 _vision_lock = threading.Lock()
 _vision_proto_matrix: Optional[np.ndarray] = None  # shape (N_tags, 768), L2-normalized
+_slug_concept_matrix: Optional[np.ndarray] = None  # shape (N_concepts, 768), L2-normalized
+_safety_prompt_matrix: Optional[np.ndarray] = None  # shape (N_safety, 768), L2-normalized
+
+# --- Dedicated Local ViT NSFW Classifier state (Falconsai/nsfw_image_detection) ---
+_nsfw_model = None
+_nsfw_processor = None
+_nsfw_ready: bool = False
+_nsfw_error: str = ""
+_nsfw_lock = threading.Lock()
+
+# Bilingual zero-shot safety prompts (corroborating layer alongside dedicated ViT NSFW model)
+SAFETY_PROMPTS: List[Tuple[str, str, str]] = [
+    ("nsfw", "ภาพโป๊เปลือย / เนื้อหาทางเพศ", "explicit nudity pornography naked genitals sexual content ภาพโป๊เปลือยอนาจาร"),
+    ("nsfw", "เนื้อหาลามกอนาจาร", "explicit adult nsfw naked body erotic photo ภาพเปลือยลามก"),
+    ("warning", "การแต่งกายล่อแหลม / ควรตรวจสอบ", "revealing lingerie underwear swimsuit provocative sensual pose ชุดชั้นในล่อแหลม"),
+    ("warning", "ความรุนแรง / เลือด / อาวุธ", "graphic violence gore blood injury weapon fight ความรุนแรงเลือดอาวุธ"),
+    ("safe", "safe_school", "normal school students event sports ceremony portrait group photo กิจกรรมโรงเรียนปกติ"),
+    ("safe", "safe_general", "normal everyday landscape scenery building food camera photo ภาพถ่ายทั่วไปปกติ"),
+]
+
+# Curated English-only school/event/album slug concepts for Multilingual SigLIP semantic matching
+SLUG_CONCEPTS: List[Tuple[str, str]] = [
+    ("sports-day", "school sports day competition กีฬาสี การแข่งขันกีฬาภายใน"),
+    ("parade", "school parade march banners flags ขบวนพาเหรด เดินขบวน"),
+    ("cheerleader", "cheerleader cheering performance เชียร์ลีดเดอร์ ลีดเดอร์"),
+    ("cheering-stand", "cheering stand crowd students สแตนด์เชียร์ กองเชียร์"),
+    ("opening-ceremony", "formal opening ceremony assembly พิธีเปิด งานเปิด"),
+    ("closing-ceremony", "closing ceremony finale พิธีปิด"),
+    ("award-ceremony", "award trophy medal certificate ceremony มอบรางวัล เกียรติบัตร ถ้วยรางวัล"),
+    ("royal-tribute", "Thai royal tribute respect ceremony เทิดพระเกียรติ ถวายพระพร วันเฉลิม"),
+    ("wai-kru", "Thai teacher appreciation wai kru ceremony วันไหว้ครู พิธีไหว้ครู"),
+    ("graduation", "high school graduation farewell ceremony ปัจฉิมนิเทศ วันปัจฉิม จบการศึกษา"),
+    ("orientation", "new student orientation welcome day ปฐมนิเทศ รับน้อง ต้อนรับนักเรียนใหม่"),
+    ("mothers-day", "Thai mothers day ceremony วันแม่แห่งชาติ วันแม่"),
+    ("fathers-day", "Thai fathers day ceremony วันพ่อแห่งชาติ วันพ่อ"),
+    ("teachers-day", "teachers day event วันครู"),
+    ("science-day", "science week fair exhibition วันวิทยาศาสตร์ สัปดาห์วิทยาศาสตร์"),
+    ("thai-language-day", "Thai language cultural day วันภาษาไทย"),
+    ("sunthorn-phu-day", "Sunthorn Phu poetry costume day วันสุนทรภู่"),
+    ("christmas", "Christmas celebration Santa party วันคริสต์มาส คริสต์มาส"),
+    ("new-year", "New Year celebration party วันปีใหม่ งานปีใหม่"),
+    ("loy-krathong", "Loy Krathong festival Thai dress วันลอยกระทง ลอยกระทง"),
+    ("songkran", "Songkran Thai new year water festival วันสงกรานต์ รดน้ำดำหัว"),
+    ("valentine", "Valentine day roses love event วันวาเลนไทน์"),
+    ("halloween", "Halloween costume party วันฮาโลวีน"),
+    ("childrens-day", "childrens day school event วันเด็กแห่งชาติ"),
+    ("music-concert", "school band music concert stage วงดนตรี คอนเสิร์ต การแสดงดนตรี"),
+    ("stage-show", "stage performance dance show การแสดงบนเวที เวทีการแสดง"),
+    ("thai-dance", "Thai traditional dance performance รำไทย นาฏศิลป์"),
+    ("football", "football soccer match field ฟุตบอล ฟุตซอล"),
+    ("basketball", "basketball game court บาสเกตบอล"),
+    ("volleyball", "volleyball match game วอลเลย์บอล"),
+    ("athletics", "track field running race athletics กรีฑา วิ่งแข่ง วิ่งผลัด"),
+    ("traditional-games", "fun traditional games tug of war กีฬาพื้นบ้าน ชักเย่อ กีฬาฮาเฮ"),
+    ("esports", "esports gaming tournament อีสปอร์ต แข่งเกม"),
+    ("student-council", "student council committee activity สภานักเรียน คณะกรรมการสภา"),
+    ("election", "student council election voting เลือกตั้งสภานักเรียน เลือกตั้งประธาน"),
+    ("volunteer", "volunteer community service charity จิตอาสา บำเพ็ญประโยชน์"),
+    ("camp", "student camp outdoor activity ค่ายกิจกรรม เข้าค่าย"),
+    ("scout-camp", "boy girl scout camp ลูกเสือ เนตรนารี ยุวกาชาด"),
+    ("ethics-camp", "morality dharma meditation camp ค่ายคุณธรรม อบรมคุณธรรม"),
+    ("merit-making", "Buddhist merit making ceremony ทำบุญตักบาตร พิธีสงฆ์ วันพระ"),
+    ("exhibition", "academic art exhibition showcase นิทรรศการ เปิดบ้านวิชาการ Open House"),
+    ("open-house", "school open house academic fair เปิดบ้านโรงเรียน Open House"),
+    ("workshop", "training seminar workshop lecture อบรม สัมมนา เวิร์กชอป บรรยาย"),
+    ("field-trip", "student field trip excursion ทัศนศึกษา ดูงานนอกสถานที่"),
+    ("festival-booth", "school festival food market booth ซุ้มกิจกรรม ตลาดนัด ออกบูธ"),
+    ("contest", "academic singing talent competition การประกวด การแข่งขัน รอบชิงชนะเลิศ"),
+    ("classroom", "classroom learning group study ห้องเรียน การเรียนการสอน"),
+    ("morning-assembly", "morning flag assembly หน้าเสาธง กิจกรรมหน้าเสาธง"),
+    ("meeting", "conference meeting assembly ประชุมผู้ปกครอง ประชุมนักเรียน"),
+    ("highlights", "best moments highlights collection ภาพไฮไลต์ ภาพประทับใจ รวมภาพ"),
+    ("behind-the-scenes", "behind the scenes staff preparation เบื้องหลัง การเตรียมงาน ทีมงาน"),
+    ("portrait", "student portrait candid photo ภาพบุคคล พอร์ตเทรต"),
+    ("group-photo", "class group photo friends ถ่ายรูปหมู่ ถ่ายรูปกลุ่มเพื่อน"),
+    ("activity", "general school student activity กิจกรรมโรงเรียน กิจกรรมนักเรียน"),
+]
 
 # Curated School-Life Thai + English Zero-Shot Taxonomy (44 tags across 10 primary categories)
 # Each entry: (thai_tag, primary_category, bilingual_prompt_for_siglip)
@@ -156,9 +237,39 @@ def get_analyzer() -> FaceAnalysis:
         return _analyzer
 
 
+def _load_nsfw_model() -> None:
+    """Loads dedicated lightweight ViT NSFW image detector on GPU (fp16) or CPU fallback."""
+    global _nsfw_model, _nsfw_processor, _nsfw_ready, _nsfw_error
+    try:
+        import torch
+        from transformers import AutoImageProcessor, AutoModelForImageClassification
+
+        use_cuda = torch.cuda.is_available()
+        device = "cuda" if use_cuda else "cpu"
+        dtype = torch.float16 if use_cuda else torch.float32
+
+        logger.info("Loading Local NSFW Classifier '%s' on %s (%s)...", NSFW_MODEL_NAME, device, dtype)
+        processor = AutoImageProcessor.from_pretrained(NSFW_MODEL_NAME)
+        model = AutoModelForImageClassification.from_pretrained(NSFW_MODEL_NAME, torch_dtype=dtype, use_safetensors=True)
+        model.to(device)
+        model.eval()
+
+        with _nsfw_lock:
+            _nsfw_processor = processor
+            _nsfw_model = model
+            _nsfw_ready = True
+            _nsfw_error = ""
+        logger.info("Local NSFW Classifier ready: model=%s device=%s", NSFW_MODEL_NAME, device)
+    except Exception as exc:
+        logger.warning("Local NSFW Classifier unavailable (will rely on SigLIP safety layer): %s", exc)
+        with _nsfw_lock:
+            _nsfw_ready = False
+            _nsfw_error = str(exc)
+
+
 def _load_vision_model() -> None:
     """Loads Multilingual SigLIP in fp16 on GPU (or fp32 on CPU fallback) and pre-encodes taxonomy prompts."""
-    global _vision_model, _vision_processor, _vision_device, _vision_ready, _vision_error, _vision_dim, _vision_proto_matrix
+    global _vision_model, _vision_processor, _vision_device, _vision_ready, _vision_error, _vision_dim, _vision_proto_matrix, _slug_concept_matrix, _safety_prompt_matrix
     try:
         import torch
         from transformers import AutoModel, AutoProcessor
@@ -175,6 +286,8 @@ def _load_vision_model() -> None:
 
         # Pre-encode all school-life taxonomy text prompts once into a normalized (N, D) matrix
         prompts = [item[2] for item in VISION_TAXONOMY]
+        slug_prompts = [item[1] for item in SLUG_CONCEPTS]
+        safety_prompts = [item[2] for item in SAFETY_PROMPTS]
         with torch.no_grad():
             inputs = processor(text=prompts, padding="max_length", truncation=True, return_tensors="pt")
             inputs = {k: v.to(device) for k, v in inputs.items()}
@@ -182,12 +295,26 @@ def _load_vision_model() -> None:
             text_feats = text_feats / text_feats.norm(p=2, dim=-1, keepdim=True).clamp(min=1e-8)
             proto_np = text_feats.float().cpu().numpy().astype(np.float32)
 
+            slug_inputs = processor(text=slug_prompts, padding="max_length", truncation=True, return_tensors="pt")
+            slug_inputs = {k: v.to(device) for k, v in slug_inputs.items()}
+            slug_feats = model.get_text_features(**slug_inputs)
+            slug_feats = slug_feats / slug_feats.norm(p=2, dim=-1, keepdim=True).clamp(min=1e-8)
+            slug_np = slug_feats.float().cpu().numpy().astype(np.float32)
+
+            safety_inputs = processor(text=safety_prompts, padding="max_length", truncation=True, return_tensors="pt")
+            safety_inputs = {k: v.to(device) for k, v in safety_inputs.items()}
+            safety_feats = model.get_text_features(**safety_inputs)
+            safety_feats = safety_feats / safety_feats.norm(p=2, dim=-1, keepdim=True).clamp(min=1e-8)
+            safety_np = safety_feats.float().cpu().numpy().astype(np.float32)
+
         with _vision_lock:
             _vision_processor = processor
             _vision_model = model
             _vision_device = f"CUDA ({torch.cuda.get_device_name(0)})" if use_cuda else "CPU"
             _vision_dim = int(proto_np.shape[1])
             _vision_proto_matrix = proto_np
+            _slug_concept_matrix = slug_np
+            _safety_prompt_matrix = safety_np
             _vision_ready = True
             _vision_error = ""
 
@@ -198,6 +325,8 @@ def _load_vision_model() -> None:
             _vision_dim,
             len(VISION_TAXONOMY),
         )
+        # Load dedicated NSFW ViT model right after SigLIP so VRAM allocation is sequential and stable
+        _load_nsfw_model()
     except Exception as exc:
         logger.exception("Failed to load Multilingual Vision AI: %s", exc)
         with _vision_lock:
@@ -263,6 +392,29 @@ class VisionEmbedTextRequest(BaseModel):
 class VisionEmbedTextResponse(BaseModel):
     embedding: List[float]
     model: str
+
+
+class VisionSuggestSlugRequest(BaseModel):
+    title: str
+    kind: str = "event"
+
+
+class VisionSuggestSlugResponse(BaseModel):
+    concepts: List[str]
+    model: str
+
+
+class ModerateSubmissionResponse(BaseModel):
+    width: int
+    height: int
+    nsfw_status: str
+    nsfw_score: float
+    nsfw_labels: List[str]
+    primary_category: str
+    tags: List[VisionTagOut]
+    scene_summary: str
+    thumb_b64: str = ""
+    nsfw_model_used: str = ""
 
 
 def _normalize_embedding(vec: np.ndarray) -> List[float]:
@@ -332,6 +484,18 @@ def _resolve_preview_path(rel_path: str) -> str:
     return full_path
 
 
+def _resolve_submission_path(rel_path: str) -> str:
+    rel = (rel_path or "").strip().lstrip("/\\")
+    if not rel or ".." in rel or "/" in rel or "\\" in rel:
+        raise HTTPException(status_code=400, detail="Invalid submission path")
+    full_path = os.path.realpath(os.path.join(SUBMISSIONS_ROOT, rel))
+    if not full_path.startswith(SUBMISSIONS_ROOT + os.sep):
+        raise HTTPException(status_code=403, detail="Path outside submissions root")
+    if not os.path.isfile(full_path):
+        raise HTTPException(status_code=404, detail="Submission file not found")
+    return full_path
+
+
 @app.get("/health")
 def health():
     ready = _analyzer is not None
@@ -343,6 +507,8 @@ def health():
         "vision_ready": _vision_ready,
         "vision_model": VISION_MODEL_NAME,
         "vision_device": _vision_device,
+        "nsfw_ready": _nsfw_ready,
+        "nsfw_model": NSFW_MODEL_NAME,
     }
 
 
@@ -467,6 +633,210 @@ def vision_embed_text(req: VisionEmbedTextRequest):
     return VisionEmbedTextResponse(
         embedding=_normalize_embedding(emb_np),
         model=VISION_MODEL_NAME,
+    )
+
+
+@app.post("/vision/suggest-slug", response_model=VisionSuggestSlugResponse, dependencies=[Depends(_verify_internal_token)])
+def vision_suggest_slug(req: VisionSuggestSlugRequest):
+    q = re.sub(r"\s+", " ", (req.title or "").strip())
+    if not q:
+        raise HTTPException(status_code=400, detail="Title is required")
+    if len(q) > 200:
+        q = q[:200]
+    if not _vision_ready or _vision_model is None or _vision_processor is None or _slug_concept_matrix is None:
+        raise HTTPException(status_code=503, detail="Vision AI model is still initializing")
+
+    import torch
+
+    with _vision_lock:
+        device = next(_vision_model.parameters()).device
+        inputs = _vision_processor(text=[q], padding="max_length", truncation=True, return_tensors="pt")
+        inputs = {k: v.to(device) for k, v in inputs.items()}
+        with torch.no_grad():
+            text_feats = _vision_model.get_text_features(**inputs)
+            text_feats = text_feats / text_feats.norm(p=2, dim=-1, keepdim=True).clamp(min=1e-8)
+            emb_np = text_feats.float().cpu().numpy()[0].astype(np.float32)
+        sims = _slug_concept_matrix @ emb_np
+
+    order = np.argsort(-sims)
+    top_concepts: List[str] = []
+    for idx_val in order[:5]:
+        i = int(idx_val)
+        if float(sims[i]) >= 0.05 or len(top_concepts) < 3:
+            top_concepts.append(SLUG_CONCEPTS[i][0])
+    return VisionSuggestSlugResponse(concepts=top_concepts, model=VISION_MODEL_NAME)
+
+
+def _encode_preview_thumb_b64(pil_img: Image.Image) -> str:
+    try:
+        thumb = pil_img.copy()
+        thumb.thumbnail((560, 560), Image.Resampling.LANCZOS)
+        buf = io.BytesIO()
+        thumb.save(buf, format="JPEG", quality=82, optimize=True)
+        return base64.b64encode(buf.getvalue()).decode("ascii")
+    except Exception:
+        return ""
+
+
+@app.post("/vision/moderate-submission", response_model=ModerateSubmissionResponse, dependencies=[Depends(_verify_internal_token)])
+def vision_moderate_submission(req: ExtractPathRequest):
+    full_path = _resolve_submission_path(req.rel_path)
+    try:
+        with Image.open(full_path) as img:
+            if img.width * img.height > MAX_IMAGE_PIXELS:
+                raise HTTPException(status_code=413, detail="Image dimensions exceed safe limit")
+            pil_img = ImageOps.exif_transpose(img).convert("RGB")
+            orig_w, orig_h = pil_img.size
+    except HTTPException:
+        raise
+    except Image.DecompressionBombError:
+        raise HTTPException(status_code=413, detail="Image dimensions exceed safe limit")
+    except (UnidentifiedImageError, OSError, ValueError):
+        # Gracefully mark HEIC or unsupported preview decoding for manual council review
+        return ModerateSubmissionResponse(
+            width=0,
+            height=0,
+            nsfw_status="manual_review",
+            nsfw_score=0.0,
+            nsfw_labels=["ไม่สามารถถอดรหัสตัวอย่างภาพเพื่อสแกนอัตโนมัติได้ (รอตรวจสอบด้วยสายตา)"],
+            primary_category="ภาพจากผู้ส่งภายนอก",
+            tags=[],
+            scene_summary="รอสภาตรวจสอบภาพด้วยสายตา",
+            thumb_b64="",
+            nsfw_model_used="none",
+        )
+
+    thumb_b64 = _encode_preview_thumb_b64(pil_img)
+    nsfw_score = 0.0
+    nsfw_status = "safe"
+    nsfw_labels: List[str] = []
+    nsfw_model_used = "siglip-fallback"
+
+    import torch
+
+    # Layer 1: Dedicated local ViT NSFW classifier (Falconsai/nsfw_image_detection)
+    vit_nsfw_prob: Optional[float] = None
+    if _nsfw_ready and _nsfw_model is not None and _nsfw_processor is not None:
+        try:
+            with _nsfw_lock:
+                device = next(_nsfw_model.parameters()).device
+                dtype = next(_nsfw_model.parameters()).dtype
+                inputs = _nsfw_processor(images=pil_img, return_tensors="pt")
+                inputs = {k: (v.to(device=device, dtype=dtype) if v.is_floating_point() else v.to(device)) for k, v in inputs.items()}
+                with torch.no_grad():
+                    logits = _nsfw_model(**inputs).logits
+                    probs = torch.softmax(logits.float(), dim=-1)[0].cpu().numpy()
+                id2label = getattr(_nsfw_model.config, "id2label", {}) or {}
+                nsfw_idx = None
+                for idx_k, lbl in id2label.items():
+                    if str(lbl).strip().lower() == "nsfw":
+                        nsfw_idx = int(idx_k)
+                        break
+                if nsfw_idx is None and len(probs) >= 2:
+                    nsfw_idx = 1
+                if nsfw_idx is not None and nsfw_idx < len(probs):
+                    vit_nsfw_prob = float(probs[nsfw_idx])
+                    nsfw_model_used = NSFW_MODEL_NAME
+        except Exception as exc:
+            logger.warning("Local ViT NSFW inference failed: %s", exc)
+
+    # Layer 2: Multilingual SigLIP taxonomy categorization + corroborating safety check
+    primary_category = "ภาพจากผู้ส่งภายนอก"
+    top_tags: List[VisionTagOut] = []
+    scene_summary = ""
+    siglip_risk_score = 0.0
+    siglip_flagged_label = ""
+    siglip_flagged_level = ""
+
+    if _vision_ready and _vision_model is not None and _vision_processor is not None and _vision_proto_matrix is not None:
+        with _vision_lock:
+            device = next(_vision_model.parameters()).device
+            dtype = next(_vision_model.parameters()).dtype
+            inputs = _vision_processor(images=pil_img, return_tensors="pt")
+            inputs = {k: (v.to(device=device, dtype=dtype) if v.is_floating_point() else v.to(device)) for k, v in inputs.items()}
+            with torch.no_grad():
+                img_feats = _vision_model.get_image_features(**inputs)
+                img_feats = img_feats / img_feats.norm(p=2, dim=-1, keepdim=True).clamp(min=1e-8)
+                emb_np = img_feats.float().cpu().numpy()[0].astype(np.float32)
+
+            sims = _vision_proto_matrix @ emb_np
+            try:
+                scale = float(_vision_model.logit_scale.exp().float().item())
+                bias = float(_vision_model.logit_bias.float().item())
+                probs = 1.0 / (1.0 + np.exp(-np.clip(sims * scale + bias, -20.0, 20.0)))
+            except Exception:
+                shifted = (sims - float(sims.max())) * 18.0
+                exps = np.exp(shifted)
+                probs = exps / np.maximum(exps.sum(), 1e-8)
+
+            safety_sims = _safety_prompt_matrix @ emb_np if _safety_prompt_matrix is not None else None
+
+        order = np.argsort(-sims)
+        primary_category = ""
+        for idx_val in order[:10]:
+            i = int(idx_val)
+            tag_label, cat_label, _ = VISION_TAXONOMY[i]
+            score = float(probs[i])
+            sim = float(sims[i])
+            if primary_category == "" and cat_label != "สีและบรรยากาศ":
+                primary_category = cat_label
+            if len(top_tags) < 5 and (len(top_tags) < 3 or score >= 0.08 or sim >= 0.09):
+                conf = round(max(min(score, 0.99), min(max((sim + 0.05) * 2.5, 0.12), 0.95)), 4)
+                top_tags.append(VisionTagOut(tag=tag_label, category=cat_label, score=conf))
+
+        if not primary_category:
+            primary_category = VISION_TAXONOMY[int(order[0])][1]
+        summary_tags = [t.tag for t in top_tags[:4]]
+        scene_summary = f"{primary_category} • {', '.join(summary_tags)}" if summary_tags else primary_category
+
+        if safety_sims is not None and len(safety_sims) == len(SAFETY_PROMPTS):
+            safe_baseline = max(float(safety_sims[4]), float(safety_sims[5]))
+            for idx_s in range(4):
+                lvl, th_label, _ = SAFETY_PROMPTS[idx_s]
+                margin = float(safety_sims[idx_s]) - safe_baseline
+                if margin > 0.025:
+                    est = min(0.99, max(0.35, 0.50 + margin * 4.5))
+                    if est > siglip_risk_score:
+                        siglip_risk_score = est
+                        siglip_flagged_label = th_label
+                        siglip_flagged_level = lvl
+
+    if vit_nsfw_prob is not None:
+        nsfw_score = round(max(vit_nsfw_prob, siglip_risk_score * 0.85), 4)
+        if vit_nsfw_prob >= 0.72:
+            nsfw_status = "nsfw"
+            nsfw_labels.append("ตรวจพบภาพโป๊เปลือยหรือเนื้อหาทางเพศชัดเจน")
+        elif vit_nsfw_prob >= 0.35:
+            nsfw_status = "warning"
+            nsfw_labels.append("ตรวจพบความเสี่ยงเนื้อหาล่อแหลม / ควรตรวจสอบก่อนอนุมัติ")
+        elif siglip_flagged_level == "warning" and siglip_risk_score >= 0.58:
+            nsfw_status = "warning"
+            nsfw_labels.append(siglip_flagged_label)
+        else:
+            nsfw_status = "safe"
+    else:
+        nsfw_score = round(siglip_risk_score, 4)
+        if siglip_flagged_level == "nsfw" and siglip_risk_score >= 0.65:
+            nsfw_status = "nsfw"
+            nsfw_labels.append(siglip_flagged_label)
+        elif siglip_risk_score >= 0.48 and siglip_flagged_label:
+            nsfw_status = "warning"
+            nsfw_labels.append(siglip_flagged_label)
+        elif not _vision_ready:
+            nsfw_status = "manual_review"
+            nsfw_labels.append("โมเดล AI กำลังเตรียมพร้อม — รอตรวจสอบด้วยสายตา")
+
+    return ModerateSubmissionResponse(
+        width=orig_w,
+        height=orig_h,
+        nsfw_status=nsfw_status,
+        nsfw_score=nsfw_score,
+        nsfw_labels=nsfw_labels,
+        primary_category=primary_category,
+        tags=top_tags,
+        scene_summary=scene_summary,
+        thumb_b64=thumb_b64,
+        nsfw_model_used=nsfw_model_used,
     )
 
 

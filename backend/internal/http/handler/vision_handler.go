@@ -132,3 +132,40 @@ func (h *VisionHandler) AdminRescanMissing(w http.ResponseWriter, r *http.Reques
 		"reset_failed": reset,
 	})
 }
+
+// AdminAIAnalytics handles GET /api/v1/admin/ai/analytics?range=24h|7d|30d|90d
+func (h *VisionHandler) AdminAIAnalytics(w http.ResponseWriter, r *http.Request) {
+	rangeKey := r.URL.Query().Get("range")
+	res, err := h.visionSvc.GetAIUsageAnalytics(r.Context(), rangeKey)
+	if err != nil {
+		httpserver.WriteError(w, r, err)
+		return
+	}
+	httpserver.WriteJSON(w, r, http.StatusOK, res)
+}
+
+// SuggestEnglishSlug handles POST /api/v1/admin/ai/suggest-slug (accessible to Photographer+)
+func (h *VisionHandler) SuggestEnglishSlug(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Title string `json:"title"`
+		Kind  string `json:"kind"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 8<<10)).Decode(&body); err != nil {
+		httpserver.WriteError(w, r, domain.NewError(http.StatusBadRequest, "INVALID_JSON", "ข้อมูลคำขอไม่ถูกต้อง", nil))
+		return
+	}
+	title := strings.TrimSpace(body.Title)
+	if title == "" {
+		httpserver.WriteJSON(w, r, http.StatusOK, map[string]any{"concepts": []string{}, "ai_powered": false})
+		return
+	}
+	if h.visionSvc == nil {
+		httpserver.WriteJSON(w, r, http.StatusOK, map[string]any{"concepts": []string{}, "ai_powered": false})
+		return
+	}
+	concepts, ok := h.visionSvc.SuggestEnglishSlugConcepts(r.Context(), title, body.Kind)
+	httpserver.WriteJSON(w, r, http.StatusOK, map[string]any{
+		"concepts":   concepts,
+		"ai_powered": ok,
+	})
+}

@@ -1,6 +1,6 @@
 # SC Gallery — High-Performance School & Event Photo Gallery Platform
 
-> **Source-Available / Non-Commercial Edition (`v2.7.4.67`)**  
+> **Source-Available / Non-Commercial Edition (`v2.8.5`)**  
 > **Copyright (c) 2026 Surayut Chanthabun (Choke / Choke7850) — ToolsCenter**  
 > **License:** [PolyForm Noncommercial License 1.0.0](./LICENSE) — Free for personal, school, educational, and non-profit use. Commercial use requires a separate written license from the author.
 
@@ -28,7 +28,7 @@
 - **End-of-Gallery Continuation Picker**: When reaching the bottom of an event feed, lets users either append photos from another event directly below or jump into another event / Shuffle mode seamlessly.
 - **Multi-Select & Streaming Zero-RAM ZIP Download**: Select multiple photos across the grid and download them as a live-streamed `.zip` archive with zero full-archive RAM buffering.
 - **Smart PC Right-Click Context Menu**: Context-aware desktop menu anywhere on the site — right-clicking a photo offers instant Original Download, Full Page View, and Copy Link; right-clicking anywhere provides 1-click access to AI Face Search, Shuffle, Favorites, Wrapped, Events, Display Settings, Theme Toggle, and Privacy Policy.
-- **Customizable UI Preferences**: User-controlled display modal to toggle the floating AI button, adjust button size/position, or scale the entire website's font size (`Small / Normal / Large`) with instant persistence.
+- **Categorized Settings & Notification Preferences**: User-controlled `"Settings"` modal split into **Display & Floating Controls** and **Notifications** tabs — supporting opt-in browser notifications (with explicit `Notification.requestPermission()` prompt and test alert) and opt-in email delivery preferences for logged-in members.
 - **Light / Dark Theme & In-App Browser Guard**: Smooth theme switching and helpful guidance when opened inside restricted social media in-app browsers.
 
 ### 2. Engagement, Discovery & Social Sharing
@@ -61,6 +61,13 @@
 - **Batch Photo Uploader & Unlimited Resumable `.ZIP` Uploader (`/admin/upload`)**:
   - Multi-file drag-and-drop uploader (JPEG, PNG, HEIC) with photographer credit assignment and instant event/album creation.
   - Super Admin Resumable Chunked `.ZIP` Uploader (32 MB auto-chunking, automatic network-drop resume, server-side async extraction into the worker pipeline, fully compatible with both **Mobile iOS/Android** and Desktop).
+- **External Contributor Upload Links, Printable QR Codes & Council Moderation Queue (`/admin/submissions`, `/submit/[slug]`)**:
+  - Council Admins and Super Admins can create shareable external upload links with custom English slugs (assisted by Multilingual SigLIP AI slug suggestions) or automatic 16-character cryptographically random tokens (`crypto/rand`), optional total/per-uploader quotas, active time windows, public vs. organizational login gates, and printable PNG QR Codes.
+  - External uploads are quarantined in isolated storage (never exposed via the image CDN), automatically screened on the local GPU by `Falconsai/nsfw_image_detection` + Multilingual SigLIP for NSFW/inappropriate content (blurred by default in the moderation UI), and support contributor Name + Instagram credit with explicit public-disclosure consent (or anonymous attribution).
+  - Admins can bulk-approve photos into a chosen Event/Album or let Vision AI auto-categorize and sort them into categorized albums automatically, or reject them with instant file deletion.
+- **AI Vision Analytics & English-Only Slug Helper (`/admin/ai`, `/admin/events`)**:
+  - Detailed AI usage analytics dashboard with multi-series timeline SVG charts, 24-hour frequency distributions, grade-level & classroom breakdowns, top queries/categories, and device share.
+  - AI-assisted English-only slug generator (`POST /vision/suggest-slug`), 1-click album naming presets, and legacy slug warnings.
 - **Photo, Event, Album & User Management (`/admin/photos`, `/admin/events`, `/admin/users`)**: Full CRUD, visibility toggling, cover selection, photographer Instagram handles, and department/role management.
 - **Takedown Moderation & Announcements (`/admin/takedowns`, `/admin/announcements`)**: Review/approve/reject PDPA removal requests with audit trails and manage pinned site-wide announcements.
 - **Worker Queue Monitor (`/admin/jobs`)**: Live visibility into background WebP/thumbnail conversion jobs with single and bulk retry controls.
@@ -83,15 +90,15 @@ Every folder below contains its own detailed `README.md` documenting every file 
 
 | Directory | Purpose |
 | :--- | :--- |
-| [`backend/`](./backend/README.md) | Go 1.23 REST API, Worker binary, PostgreSQL migrations (`000001`–`000018`), RBAC, ZIP streaming, AI indexer, and 90-day telemetry engine |
-| [`frontend/`](./frontend/README.md) | Next.js 15 App Router UI, Virtualized Gallery, Mobile Lightbox, IG Story Canvas, AI Face Search Modal, Admin Suite, and `/admin/health` SVG Charts |
-| [`face-service/`](./face-service/README.md) | Internal Python FastAPI microservice running InsightFace (`buffalo_l`) with optional CUDA acceleration and RAM-only selfie extraction |
+| [`backend/`](./backend/README.md) | Go 1.23 REST API, Worker binary + Sequential HDD Archiver, PostgreSQL migrations (`000001`–`000023`), RBAC, ZIP streaming, External Submissions Moderation, AI indexers, and 90-day telemetry engine |
+| [`frontend/`](./frontend/README.md) | Next.js 15 App Router UI, Virtualized Gallery, Mobile Lightbox, IG Story Canvas, AI Face/Vision Search, External Upload Portal (`/submit/[slug]`), Admin Suite (`/admin/submissions`, `/admin/ai`, `/admin/health`) |
+| [`face-service/`](./face-service/README.md) | Internal Python FastAPI microservice running InsightFace (`buffalo_l`), Multilingual SigLIP Vision AI, and local ViT NSFW moderation (`Falconsai/nsfw_image_detection`) with optional CUDA acceleration |
 | [`infra/`](./infra/README.md) | Container Dockerfiles, Nginx reverse-proxy templates, PostgreSQL tuning template, and sanitized operational scripts |
 
 See also:
 - [`ARCHITECTURE.md`](./ARCHITECTURE.md) — High-level system architecture & data flow diagrams
-- [`CHANGELOG.md`](./CHANGELOG.md) — Full version history (`v1.0.0` through `v2.3.3`)
-- [`RELEASE_NOTES.md`](./RELEASE_NOTES.md) — Public release highlights for `v2.3.3`
+- [`CHANGELOG.md`](./CHANGELOG.md) — Full version history (`v1.0.0` through `v2.8.5`)
+- [`RELEASE_NOTES.md`](./RELEASE_NOTES.md) — Public release highlights for `v2.8.5`
 - [`SECURITY.md`](./SECURITY.md) — Security design, PDPA safeguards, and reporting policy
 
 ---

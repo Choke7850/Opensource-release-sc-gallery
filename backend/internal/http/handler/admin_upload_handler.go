@@ -22,6 +22,7 @@ import (
 	"net/mail"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -277,6 +278,22 @@ func (h *AdminUploadHandler) DashboardStats(w http.ResponseWriter, r *http.Reque
 
 // --- Events & Albums ---
 
+var englishSlugRegex = regexp.MustCompile(`^[a-z0-9]+(?:-[a-z0-9]+)*$`)
+
+func normalizeAndValidateEnglishSlug(raw string) (string, error) {
+	s := strings.ToLower(strings.TrimSpace(raw))
+	s = strings.Trim(s, "/")
+	if len(s) < 1 || len(s) > 80 || !englishSlugRegex.MatchString(s) {
+		return "", domain.NewError(
+			http.StatusBadRequest,
+			"INVALID_SLUG",
+			"รหัสลิงก์ (slug) ต้องเป็นภาษาอังกฤษตัวพิมพ์เล็ก ตัวเลข และขีดกลาง (-) เท่านั้น เช่น sports-69 หรือ day-11-dec-69",
+			nil,
+		)
+	}
+	return s, nil
+}
+
 func (h *AdminUploadHandler) ListAllEvents(w http.ResponseWriter, r *http.Request) {
 	items, err := h.eventsAlbums.ListEvents(r.Context(), false, h.cfg.ImgBaseURL())
 	if err != nil {
@@ -304,6 +321,12 @@ func (h *AdminUploadHandler) CreateEvent(w http.ResponseWriter, r *http.Request)
 		httpserver.WriteError(w, r, domain.NewError(http.StatusBadRequest, "INVALID_EVENT", "กรุณาระบุชื่อกิจกรรม รหัสลิงก์ (slug) และวันที่จัดกิจกรรมให้ครบถ้วน", nil))
 		return
 	}
+	cleanSlug, slugErr := normalizeAndValidateEnglishSlug(body.Slug)
+	if slugErr != nil {
+		httpserver.WriteError(w, r, slugErr)
+		return
+	}
+	body.Slug = cleanSlug
 	pub := true
 	if body.IsPublished != nil {
 		pub = *body.IsPublished
@@ -341,6 +364,14 @@ func (h *AdminUploadHandler) UpdateEvent(w http.ResponseWriter, r *http.Request)
 	if err := httpserver.DecodeJSON(r, &body, 32*1024); err != nil {
 		httpserver.WriteError(w, r, err)
 		return
+	}
+	if body.Slug != nil {
+		cleanSlug, slugErr := normalizeAndValidateEnglishSlug(*body.Slug)
+		if slugErr != nil {
+			httpserver.WriteError(w, r, slugErr)
+			return
+		}
+		body.Slug = &cleanSlug
 	}
 	ev, err := h.eventsAlbums.UpdateEvent(r.Context(), id, body.Slug, body.Title, body.Description, body.EventDate, body.CoverPhotoID, body.ClearCover, body.Priority, body.IsPublished)
 	if err != nil {
@@ -412,6 +443,12 @@ func (h *AdminUploadHandler) CreateAlbum(w http.ResponseWriter, r *http.Request)
 		httpserver.WriteError(w, r, domain.NewError(http.StatusBadRequest, "INVALID_ALBUM", "กรุณาระบุชื่ออัลบั้มและรหัสลิงก์ (slug) ให้ครบถ้วน", nil))
 		return
 	}
+	cleanSlug, slugErr := normalizeAndValidateEnglishSlug(body.Slug)
+	if slugErr != nil {
+		httpserver.WriteError(w, r, slugErr)
+		return
+	}
+	body.Slug = cleanSlug
 	pub := true
 	if body.IsPublished != nil {
 		pub = *body.IsPublished
@@ -447,6 +484,14 @@ func (h *AdminUploadHandler) UpdateAlbum(w http.ResponseWriter, r *http.Request)
 	if err := httpserver.DecodeJSON(r, &body, 32*1024); err != nil {
 		httpserver.WriteError(w, r, err)
 		return
+	}
+	if body.Slug != nil {
+		cleanSlug, slugErr := normalizeAndValidateEnglishSlug(*body.Slug)
+		if slugErr != nil {
+			httpserver.WriteError(w, r, slugErr)
+			return
+		}
+		body.Slug = &cleanSlug
 	}
 	al, err := h.eventsAlbums.UpdateAlbum(r.Context(), albumID, body.Slug, body.Title, body.Description, body.SortOrder, body.Priority, body.IsPublished)
 	if err != nil {

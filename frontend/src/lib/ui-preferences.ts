@@ -21,6 +21,7 @@ export interface UiPreferences {
   aiDockPosition: AiDockPosition;
   aiDockSize: ControlSize;
   fontScale: ControlSize;
+  browserNotifications: boolean;
 }
 
 export const DEFAULT_UI_PREFS: UiPreferences = {
@@ -28,6 +29,7 @@ export const DEFAULT_UI_PREFS: UiPreferences = {
   aiDockPosition: "bottom-right",
   aiDockSize: "md",
   fontScale: "md",
+  browserNotifications: false,
 };
 
 const STORAGE_KEY = "scphoto_ui_preferences_v1";
@@ -57,6 +59,10 @@ export function loadUiPreferences(): UiPreferences {
         parsed.fontScale === "sm" || parsed.fontScale === "md" || parsed.fontScale === "lg"
           ? parsed.fontScale
           : DEFAULT_UI_PREFS.fontScale,
+      browserNotifications:
+        typeof parsed.browserNotifications === "boolean"
+          ? parsed.browserNotifications
+          : DEFAULT_UI_PREFS.browserNotifications,
     };
   } catch {
     return DEFAULT_UI_PREFS;
@@ -89,5 +95,43 @@ export function openAiFaceModal(): void {
 export function openUiSettingsModal(): void {
   if (typeof window !== "undefined") {
     window.dispatchEvent(new Event(OPEN_UI_SETTINGS_EVENT));
+  }
+}
+
+export type BrowserNotifPermissionState = "granted" | "denied" | "default" | "unsupported";
+
+export function getBrowserNotificationPermission(): BrowserNotifPermissionState {
+  if (typeof window === "undefined" || typeof Notification === "undefined") {
+    return "unsupported";
+  }
+  return Notification.permission;
+}
+
+export function sendNativeBrowserNotification(
+  title: string,
+  body?: string,
+  tag?: string,
+  actionUrl?: string
+): boolean {
+  if (typeof window === "undefined" || typeof Notification === "undefined") return false;
+  const prefs = loadUiPreferences();
+  if (!prefs.browserNotifications || Notification.permission !== "granted") return false;
+  try {
+    const n = new Notification(title, {
+      body: body || undefined,
+      icon: "/logo.svg",
+      tag: tag || undefined,
+    });
+    n.onclick = () => {
+      window.focus();
+      const target = (actionUrl || "").trim();
+      if (target.startsWith("/") && !target.startsWith("//") && !target.includes("\\")) {
+        window.location.href = target;
+      }
+      n.close();
+    };
+    return true;
+  } catch {
+    return false;
   }
 }

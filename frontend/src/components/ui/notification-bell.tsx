@@ -31,10 +31,11 @@ import {
   MailCheck,
   X,
 } from "lucide-react";
-import { apiFetch } from "@/lib/api-client";
+import { apiFetch, ApiError } from "@/lib/api-client";
 import { formatThaiDateTime } from "@/lib/date-bkk";
 import { useAuth } from "@/hooks/use-auth";
 import { useToast } from "@/components/ui/toast-provider";
+import { sendNativeBrowserNotification } from "@/lib/ui-preferences";
 import type { AppNotification, NotificationFeedResponse } from "@/types/api";
 import { cn } from "@/lib/utils";
 
@@ -121,6 +122,11 @@ export function NotificationBell({
   const initializedRef = useRef(false);
   const seenIdsRef = useRef<Set<string>>(new Set());
   const containerRef = useRef<HTMLDivElement | null>(null);
+  const authBlockedRef = useRef(false);
+
+  useEffect(() => {
+    authBlockedRef.current = false;
+  }, [user?.id, mode]);
 
   const feedEndpoint =
     mode === "admin" ? "/api/v1/admin/notifications?limit=30" : "/api/v1/notifications?limit=25";
@@ -178,7 +184,7 @@ export function NotificationBell({
   );
 
   const fetchFeed = useCallback(async () => {
-    if (mode === "admin" && !user) return;
+    if (mode === "admin" && (!user || authBlockedRef.current)) return;
     try {
       const res = await apiFetch<NotificationFeedResponse>(feedEndpoint);
       const rawList = res.data?.items ?? [];
@@ -223,9 +229,13 @@ export function NotificationBell({
               }
             : undefined,
         });
+        sendNativeBrowserNotification(n.title, n.message || undefined, n.id, actionUrl);
       }
-    } catch {
-      // keep silent on network hiccups during background poll
+    } catch (err) {
+      // Stop background admin polling if session expired (401/403) to avoid noisy 401 bursts
+      if (mode === "admin" && err instanceof ApiError && (err.status === 401 || err.status === 403)) {
+        authBlockedRef.current = true;
+      }
     }
   }, [feedEndpoint, markSingleRead, mode, navigateAction, pushToast, user]);
 

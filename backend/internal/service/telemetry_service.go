@@ -217,6 +217,7 @@ func (s *TelemetryService) TrackRequestBegin(clientIP, userAgent, host, path, me
 
 	// Exclude long-running binary uploads/streams from API P95 latency & in-flight congestion checks
 	isLongTransfer := strings.HasPrefix(path, "/api/v1/uploads") ||
+		strings.HasPrefix(path, "/api/v1/submit/") ||
 		strings.HasPrefix(path, "/api/v1/downloads/zip") ||
 		strings.HasPrefix(path, "/api/v1/reports/video") ||
 		(path == "/api/v1/reports" && method == http.MethodPost)
@@ -409,7 +410,7 @@ func (s *TelemetryService) collectOnce(ctx context.Context) {
 	var memStats runtime.MemStats
 	runtime.ReadMemStats(&memStats)
 
-	// 5. Disk usage (SSD Samsung PM883 mounted at thumb/ & HDD Originals)
+	// 5. Disk usage (SSD Primary SSD mounted at thumb/ & HDD Originals)
 	ssdDisk := storage.StatDiskUsage(s.fs.ThumbDir())
 	hddDisk := storage.StatDiskUsage(s.fs.OriginalsDir())
 

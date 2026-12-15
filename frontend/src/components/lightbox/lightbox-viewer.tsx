@@ -1447,7 +1447,7 @@ export function LightboxViewer({
                       <Camera className="mt-0.5 h-4 w-4 shrink-0 text-[var(--text-muted)]" />
                       <div className="min-w-0">
                         <dt className="text-[11px] text-[var(--text-muted)]">
-                          ช่างภาพ / เจ้าของภาพ
+                          {photo.is_external_submission ? "ผู้ส่งภาพภายนอก (ผ่านการตรวจรับโดยสภา)" : "ช่างภาพ / เจ้าของภาพ"}
                         </dt>
                         <dd className="font-medium">{photo.photographer.display_name}</dd>
                         {photo.photographer.department && (

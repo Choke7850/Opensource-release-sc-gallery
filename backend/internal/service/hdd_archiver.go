@@ -29,8 +29,8 @@ import (
 	"github.com/Choke7850/sc-gallery-oss/internal/storage"
 )
 
-// HDDArchiver drains validated original photos from the Samsung PM883 SSD write-back cache
-// onto the Seagate Exos HDD using a single sequential writer so concurrent upload bursts
+// HDDArchiver drains validated original photos from the Primary SSD write-back cache
+// onto the Archive HDD using a single sequential writer so concurrent upload bursts
 // never stall on mechanical disk seeks.
 type HDDArchiver struct {
 	fs     *storage.TieredFS
@@ -130,7 +130,7 @@ func (a *HDDArchiver) sweep(ctx context.Context) {
 
 	moved := 0
 	var totalBytes int64
-	buf := make([]byte, 1024*1024) // 1 MiB sequential buffer optimal for Exos HDD streaming
+	buf := make([]byte, 1024*1024) // 1 MiB sequential buffer optimal for Archive HDD streaming
 
 	for _, item := range pending {
 		if ctx.Err() != nil {

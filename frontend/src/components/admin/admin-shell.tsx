@@ -23,6 +23,7 @@ import {
   LayoutDashboard,
   Activity,
   UploadCloud,
+  Link2,
   Calendar,
   Images,
   Sparkles,
@@ -49,7 +50,8 @@ import { NotificationBell } from "@/components/ui/notification-bell";
 import { ProgressiveBlur } from "@/components/ui/progressive-blur";
 import { SoftwareInfoSheet } from "@/components/layout/software-info";
 import { APP_META } from "@/lib/app-meta";
-import { ROLE_LABELS_TH, type UserRole } from "@/types/api";
+import { ROLE_LABELS_TH, isAdminRole, type ExternalSubmissionStats, type UserRole } from "@/types/api";
+import { apiFetch } from "@/lib/api-client";
 import { cn } from "@/lib/utils";
 
 const ADMIN_INNER_BLUR = [0.4, 0.8, 1.5, 2.5, 4, 7, 11];
@@ -71,6 +73,7 @@ const NAV_ITEMS: {
   { href: "/admin", label: "ภาพรวมระบบ", shortLabel: "ภาพรวม", icon: LayoutDashboard, minRole: "photographer" },
   { href: "/admin/health", label: "สุขภาพระบบ & สถิติ", shortLabel: "สุขภาพ", icon: Activity, minRole: "super_admin" },
   { href: "/admin/upload", label: "อัปโหลดรูป", shortLabel: "อัปโหลด", icon: UploadCloud, minRole: "photographer" },
+  { href: "/admin/submissions", label: "ลิงก์รับรูป & ตรวจรับ", shortLabel: "รับรูปนอก", icon: Link2, minRole: "admin" },
   { href: "/admin/events", label: "อีเวนต์และอัลบั้ม", shortLabel: "อีเวนต์", icon: Calendar, minRole: "photographer" },
   { href: "/admin/photos", label: "จัดการรูปภาพ", shortLabel: "รูปภาพ", icon: Images, minRole: "photographer" },
   { href: "/admin/ai", label: "AI วิเคราะห์ภาพ", shortLabel: "AI ภาพ", icon: Sparkles, minRole: "admin" },
@@ -91,7 +94,26 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
   const [aboutOpen, setAboutOpen] = useState(false);
   const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
   const [drawerSettled, setDrawerSettled] = useState(false);
+  const [pendingSubmissions, setPendingSubmissions] = useState(0);
   const drawerDragControls = useDragControls();
+
+  useEffect(() => {
+    if (!user || !isAdminRole(user.role)) return;
+    let active = true;
+    const loadStats = () => {
+      apiFetch<ExternalSubmissionStats>("/api/v1/admin/submissions/stats")
+        .then((res) => {
+          if (active) setPendingSubmissions(res.data?.pending_count ?? 0);
+        })
+        .catch(() => {});
+    };
+    loadStats();
+    const timer = window.setInterval(loadStats, 45000);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+    };
+  }, [user, pathname]);
 
   useEffect(() => {
     setMobileDrawerOpen(false);
@@ -248,7 +270,17 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
                 )}
               >
                 <Icon className="h-4 w-4 shrink-0" />
-                <span>{item.label}</span>
+                <span className="flex-1 truncate">{item.label}</span>
+                {item.href === "/admin/submissions" && pendingSubmissions > 0 && (
+                  <span
+                    className={cn(
+                      "tabular-nums rounded-full px-1.5 py-0.5 text-[10px] font-bold leading-none",
+                      active ? "bg-white/25 text-white" : "bg-[var(--accent-rose)] text-white"
+                    )}
+                  >
+                    {pendingSubmissions > 99 ? "99+" : pendingSubmissions}
+                  </span>
+                )}
               </Link>
             );
           })}

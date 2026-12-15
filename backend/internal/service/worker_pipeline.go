@@ -133,8 +133,8 @@ func (p *WorkerPipeline) ProcessJob(ctx context.Context, job *domain.ImageJob) e
 		return p.failPermanent(ctx, job, "resolve original path: "+err.Error())
 	}
 
-	// Prefer Samsung PM883 SSD write-back cache for parallel zero-stall ingestion,
-	// falling back to direct Exos HDD write only if SSD free space drops below 10 GiB.
+	// Prefer Primary SSD write-back cache for parallel zero-stall ingestion,
+	// falling back to direct Archive HDD write only if SSD free space drops below 10 GiB.
 	const minSSDCacheFreeBytes uint64 = 10 * 1024 * 1024 * 1024
 	useSSDCache := false
 	var targetOrigAbs string
@@ -154,7 +154,7 @@ func (p *WorkerPipeline) ProcessJob(ctx context.Context, job *domain.ImageJob) e
 		return p.failRetryable(ctx, job, "libvips processing failed: "+err.Error())
 	}
 
-	// Copy validated original from SSD staging -> PM883 originals_cache (or HDD fallback), preserving staging until DB commit succeeds
+	// Copy validated original from SSD staging -> Primary SSD originals_cache (or HDD fallback), preserving staging until DB commit succeeds
 	if err := copyFileAtomic(stagingAbs, targetOrigAbs); err != nil {
 		_ = os.Remove(thumbAbs)
 		_ = os.Remove(previewAbs)

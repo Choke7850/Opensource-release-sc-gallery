@@ -126,6 +126,29 @@ func (s *NotificationService) centralEmail() string {
 	return ""
 }
 
+func (s *NotificationService) enqueueBccChunks(msg integrations.EmailMessage, bcc []string) {
+	if len(bcc) == 0 {
+		return
+	}
+	central := s.centralEmail()
+	const batchSize = 50
+	for i := 0; i < len(bcc); i += batchSize {
+		end := i + batchSize
+		if end > len(bcc) {
+			end = len(bcc)
+		}
+		chunk := bcc[i:end]
+		copyMsg := msg
+		if len(central) > 0 {
+			copyMsg.To = []string{central}
+		} else {
+			copyMsg.To = []string{chunk[0]}
+		}
+		copyMsg.Bcc = chunk
+		s.mailer.Enqueue(copyMsg)
+	}
+}
+
 func (s *NotificationService) collectAdminAndCouncilEmails(ctx context.Context) []string {
 	out := make([]string, 0, 90)
 	if central := s.centralEmail(); len(central) > 0 {
@@ -539,14 +562,18 @@ func (s *NotificationService) flushUploadBucket(b *uploadDigestBucket) {
 		s.log.Warn("failed_inserting_upload_notification", "error", err.Error())
 	}
 
-	// 1b. Event Drop Alert: notify every student waiting for photos to drop in this event!
+	// 1b. Event Drop Alert + Global Opted-In Upload Email Subscribers!
 	if b.isPublished && b.eventID != uuid.Nil {
+		bccEmails := make([]string, 0, 64)
+		seenEmail := make(map[string]struct{}, 64)
+		if central := strings.ToLower(strings.TrimSpace(s.centralEmail())); len(central) > 0 {
+			seenEmail[central] = struct{}{}
+		}
+
 		subs, subErr := s.eventsAlbums.ClaimPendingDropAlertSubscribers(ctx, b.eventID)
 		if subErr != nil {
 			s.log.Warn("failed_claiming_event_drop_alerts", "error", subErr.Error())
 		} else if len(subs) > 0 {
-			bccEmails := make([]string, 0, len(subs))
-			seenEmail := make(map[string]struct{}, len(subs))
 			for _, sub := range subs {
 				uid := sub.UserID
 				_, _ = s.notifs.Create(ctx, repository.CreateNotificationInput{
@@ -570,27 +597,39 @@ func (s *NotificationService) flushUploadBucket(b *uploadDigestBucket) {
 					}
 				}
 			}
-			if len(bccEmails) > 0 {
-				s.mailer.Enqueue(integrations.EmailMessage{
-					To:       []string{s.centralEmail()},
-					Bcc:      bccEmails,
-					Subject:  fmt.Sprintf("[ภาพลงคลังแล้ว] กิจกรรม %s (+%d รูปใหม่)", evTitle, b.count),
-					Badge:    "แจ้งเตือนภาพกิจกรรมลงคลัง (Event Drop Alert)",
-					Accent:   "#7c3aed",
-					Headline: fmt.Sprintf("ภาพกิจกรรม %s ลงคลังพร้อมให้ชมแล้ว!", evTitle),
-					Intro:    "ตามที่คุณได้กดตั้งแจ้งเตือนไว้ ช่างภาพสภานักเรียนเพิ่งอัปโหลดภาพใหม่เข้าสู่คลังภาพเรียบร้อยแล้ว กดปุ่มด้านล่างเพื่อเปิดดูและดาวน์โหลดภาพความละเอียดต้นฉบับได้ทันที",
-					Fields: []integrations.EmailField{
-						{Label: "กิจกรรม", Value: evTitle},
-						{Label: "อัลบั้มใหม่", Value: alTitle},
-						{Label: "จำนวนภาพที่เพิ่มเข้ามา", Value: fmt.Sprintf("+%d รูป", b.count)},
-						{Label: "ช่างภาพ", Value: b.photographerName},
-						{Label: "เวลาอัปเดต", Value: s.nowThai()},
-					},
-					Buttons: []integrations.EmailButton{
-						{Label: "เปิดดูภาพชุดนี้ทันที", URL: galleryURL, Primary: true},
-					},
-				})
+		}
+
+		if optedIn, optErr := s.notifs.ListOptedInEmails(ctx, "uploads"); optErr == nil {
+			for _, em := range optedIn {
+				cleanMail := strings.ToLower(strings.TrimSpace(em))
+				if len(cleanMail) > 0 {
+					if _, dup := seenEmail[cleanMail]; !dup {
+						seenEmail[cleanMail] = struct{}{}
+						bccEmails = append(bccEmails, cleanMail)
+					}
+				}
 			}
+		}
+
+		if len(bccEmails) > 0 {
+			s.enqueueBccChunks(integrations.EmailMessage{
+				Subject:  fmt.Sprintf("[ภาพลงคลังแล้ว] กิจกรรม %s (+%d รูปใหม่)", evTitle, b.count),
+				Badge:    "แจ้งเตือนภาพกิจกรรมลงคลัง",
+				Accent:   "#7c3aed",
+				Headline: fmt.Sprintf("ภาพกิจกรรม %s ลงคลังพร้อมให้ชมแล้ว!", evTitle),
+				Intro:    "ช่างภาพสภานักเรียนเพิ่งอัปโหลดภาพใหม่เข้าสู่คลังภาพเรียบร้อยแล้ว กดปุ่มด้านล่างเพื่อเปิดดูและดาวน์โหลดภาพความละเอียดต้นฉบับได้ทันที",
+				Fields: []integrations.EmailField{
+					{Label: "กิจกรรม", Value: evTitle},
+					{Label: "อัลบั้มใหม่", Value: alTitle},
+					{Label: "จำนวนภาพที่เพิ่มเข้ามา", Value: fmt.Sprintf("+%d รูป", b.count)},
+					{Label: "ช่างภาพ", Value: b.photographerName},
+					{Label: "เวลาอัปเดต", Value: s.nowThai()},
+				},
+				BodyNote: "คุณได้รับอีเมลนี้เนื่องจากเปิดรับการแจ้งเตือนทางอีเมลในเมนูการตั้งค่า (สามารถปิดได้ทุกเมื่อ)",
+				Buttons: []integrations.EmailButton{
+					{Label: "เปิดดูภาพชุดนี้ทันที", URL: galleryURL, Primary: true},
+				},
+			}, bccEmails)
 		}
 	}
 
@@ -662,6 +701,24 @@ func (s *NotificationService) NotifyEventCreated(actor *domain.User, ev *domain.
 				RefType:              "event",
 				RefID:                ev.Slug,
 			})
+			if optedIn, optErr := s.notifs.ListOptedInEmails(ctx, "uploads"); optErr == nil && len(optedIn) > 0 {
+				s.enqueueBccChunks(integrations.EmailMessage{
+					Subject:  fmt.Sprintf("[เปิดคลังภาพกิจกรรมใหม่] %s", ev.Title),
+					Badge:    "เปิดคลังภาพกิจกรรมใหม่",
+					Accent:   "#7c3aed",
+					Headline: fmt.Sprintf("เปิดคลังภาพกิจกรรมใหม่: %s", ev.Title),
+					Intro:    "มีการเปิดคลังภาพกิจกรรมใหม่บนระบบคลังภาพสภานักเรียน โรงเรียนของคุณ (Your School)",
+					Fields: []integrations.EmailField{
+						{Label: "ชื่อกิจกรรม", Value: ev.Title},
+						{Label: "วันที่จัดกิจกรรม", Value: ev.EventDate},
+						{Label: "เวลาอัปเดต", Value: s.nowThai()},
+					},
+					BodyNote: ev.Description,
+					Buttons: []integrations.EmailButton{
+						{Label: "เปิดดูในแกลเลอรี่ทันที", URL: galleryURL, Primary: true},
+					},
+				}, optedIn)
+			}
 		}
 
 		if central := s.centralEmail(); len(central) > 0 {
@@ -788,6 +845,24 @@ func (s *NotificationService) NotifyAnnouncementCreated(actor *domain.User, ann 
 			RefType:              "announcement",
 			RefID:                ann.ID.String(),
 		})
+
+		if optedIn, optErr := s.notifs.ListOptedInEmails(ctx, "announcements"); optErr == nil && len(optedIn) > 0 {
+			s.enqueueBccChunks(integrations.EmailMessage{
+				Subject:  fmt.Sprintf("[ประกาศจากสภานักเรียน] %s", ann.Title),
+				Badge:    "ประกาศข่าวสารใหม่",
+				Accent:   accent,
+				Headline: ann.Title,
+				Intro:    "มีประกาศข่าวสารใหม่บนระบบคลังภาพกิจกรรมสภานักเรียน โรงเรียนของคุณ (Your School)",
+				Fields: []integrations.EmailField{
+					{Label: "หัวข้อประกาศ", Value: ann.Title},
+					{Label: "เวลาที่ประกาศ", Value: s.nowThai()},
+				},
+				BodyNote: ann.Content,
+				Buttons: []integrations.EmailButton{
+					{Label: "เปิดดูหน้าแกลเลอรี่", URL: s.publicURL("/"), Primary: true},
+				},
+			}, optedIn)
+		}
 
 		if central := s.centralEmail(); len(central) > 0 {
 			s.mailer.Enqueue(integrations.EmailMessage{

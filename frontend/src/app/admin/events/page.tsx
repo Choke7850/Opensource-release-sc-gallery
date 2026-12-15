@@ -27,11 +27,20 @@ import {
   AlertTriangle,
   Star,
   ArrowUp,
+  Sparkles,
+  Calendar,
 } from "lucide-react";
 import { apiFetch, ApiError } from "@/lib/api-client";
 import { useAuth } from "@/hooks/use-auth";
 import { useToast } from "@/components/ui/toast-provider";
 import { AdaptiveSheet } from "@/components/ui/adaptive-sheet";
+import {
+  generateSmartEnglishSlugs,
+  isValidEnglishSlug,
+  makeThaiDateAlbumPreset,
+  sanitizeEnglishSlug,
+  sanitizeSlugWhileTyping,
+} from "@/lib/english-slug";
 import { cn } from "@/lib/utils";
 import { isAdminRole, type AlbumSummary, type EventSummary } from "@/types/api";
 
@@ -42,15 +51,13 @@ const PRIORITY_OPTIONS = [
   { value: -1, label: "รองลงมา", shortLabel: "รองลงมา" },
 ] as const;
 
-function slugifyText(input: string): string {
-  return input
-    .trim()
-    .toLowerCase()
-    .replace(/\s+/g, "-")
-    .replace(/[^\p{L}\p{N}_-]+/gu, "")
-    .replace(/-+/g, "-")
-    .replace(/^-|-$/g, "");
-}
+const ALBUM_TOPIC_PRESETS = [
+  { label: "พิธีเปิด", title: "พิธีเปิดกิจกรรม", slug: "opening" },
+  { label: "ขบวนพาเหรด", title: "ขบวนพาเหรด", slug: "parade" },
+  { label: "เชียร์ลีดเดอร์", title: "เชียร์ลีดเดอร์และสแตนด์เชียร์", slug: "cheerleader" },
+  { label: "มอบรางวัล", title: "พิธีมอบรางวัล", slug: "awards" },
+  { label: "ไฮไลต์", title: "ภาพไฮไลต์ประทับใจ", slug: "highlights" },
+] as const;
 
 function PriorityBadge({ priority }: { priority?: number }) {
   const p = priority ?? 0;
@@ -138,6 +145,16 @@ export default function AdminEventsPage() {
   const [forceDeleteChecked, setForceDeleteChecked] = useState(false);
   const [deleting, setDeleting] = useState(false);
 
+  // AI English Slug Suggester state
+  const [evAiSuggestions, setEvAiSuggestions] = useState<string[]>([]);
+  const [evAiLoading, setEvAiLoading] = useState(false);
+  const [alAiSuggestions, setAlAiSuggestions] = useState<string[]>([]);
+  const [alAiLoading, setAlAiLoading] = useState(false);
+  const [editEvAiSuggestions, setEditEvAiSuggestions] = useState<string[]>([]);
+  const [editEvAiLoading, setEditEvAiLoading] = useState(false);
+  const [editAlAiSuggestions, setEditAlAiSuggestions] = useState<string[]>([]);
+  const [editAlAiLoading, setEditAlAiLoading] = useState(false);
+
   const loadEvents = (preferEventId?: string) => {
     apiFetch<EventSummary[]>("/api/v1/admin/events")
       .then((res) => {
@@ -177,22 +194,84 @@ export default function AdminEventsPage() {
     [events, selectedEventId]
   );
 
+  const eventSlugs = useMemo(() => events.map((e) => e.slug), [events]);
+  const albumSlugs = useMemo(() => albums.map((a) => a.slug), [albums]);
+
+  const requestAiSlugs = async (
+    title: string,
+    kind: "event" | "album",
+    existing: string[],
+    setLoading: (v: boolean) => void,
+    setSuggestions: (v: string[]) => void,
+    applyFirst: (slug: string) => void
+  ) => {
+    const cleanTitle = title.trim();
+    if (!cleanTitle) {
+      pushToast({ title: "กรุณาพิมพ์ชื่อกิจกรรมหรืออัลบั้มก่อนให้ AI ช่วยคิด", tone: "warning" });
+      return;
+    }
+    setLoading(true);
+    try {
+      const res = await apiFetch<{ concepts?: string[]; ai_powered?: boolean }>(
+        "/api/v1/admin/ai/suggest-slug",
+        {
+          method: "POST",
+          body: JSON.stringify({ title: cleanTitle, kind }),
+        }
+      );
+      const concepts = res.data?.concepts ?? [];
+      const suggestions = generateSmartEnglishSlugs(cleanTitle, kind, existing, concepts);
+      setSuggestions(suggestions);
+      if (suggestions[0]) {
+        applyFirst(suggestions[0]);
+      }
+      pushToast({
+        title: res.data?.ai_powered
+          ? "AI สร้างรหัสลิงก์ภาษาอังกฤษให้แล้ว"
+          : "สร้างรหัสลิงก์ภาษาอังกฤษอัตโนมัติแล้ว",
+        description: suggestions[0] ? `แนะนำ: /${suggestions[0]}` : undefined,
+        tone: "success",
+      });
+    } catch {
+      const fallback = generateSmartEnglishSlugs(cleanTitle, kind, existing, []);
+      setSuggestions(fallback);
+      if (fallback[0]) applyFirst(fallback[0]);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const evInstantSuggestions = useMemo(
+    () => (evAiSuggestions.length > 0 ? evAiSuggestions : generateSmartEnglishSlugs(evTitle, "event", eventSlugs)),
+    [evAiSuggestions, evTitle, eventSlugs]
+  );
+
+  const alInstantSuggestions = useMemo(
+    () => (alAiSuggestions.length > 0 ? alAiSuggestions : generateSmartEnglishSlugs(alTitle, "album", albumSlugs)),
+    [alAiSuggestions, alTitle, albumSlugs]
+  );
+
   const dupEventSlug = useMemo(() => {
-    const clean = evSlug.trim().toLowerCase();
+    const clean = sanitizeEnglishSlug(evSlug);
     return clean.length > 0 && events.some((e) => e.slug.toLowerCase() === clean);
   }, [evSlug, events]);
 
   const dupAlbumSlug = useMemo(() => {
-    const clean = alSlug.trim().toLowerCase();
+    const clean = sanitizeEnglishSlug(alSlug);
     return clean.length > 0 && albums.some((a) => a.slug.toLowerCase() === clean);
   }, [alSlug, albums]);
 
   // --- Create Event ---
   const createEvent = async (e: React.FormEvent) => {
     e.preventDefault();
-    const cleanSlug = (evSlug.trim() || slugifyText(evTitle)).toLowerCase();
-    if (!cleanSlug || !evTitle.trim()) {
-      pushToast({ title: "กรุณากรอกชื่อกิจกรรมและรหัสลิงก์ (slug)", tone: "error" });
+    const generated = generateSmartEnglishSlugs(evTitle, "event", eventSlugs)[0] ?? "";
+    const cleanSlug = sanitizeEnglishSlug(evSlug || generated);
+    if (!evTitle.trim() || !isValidEnglishSlug(cleanSlug)) {
+      pushToast({
+        title: "รหัสลิงก์ต้องเป็นภาษาอังกฤษเท่านั้น",
+        description: "ใช้ตัวอักษรภาษาอังกฤษตัวพิมพ์เล็ก (a-z), ตัวเลข (0-9) และขีดกลาง (-) เท่านั้น เช่น sports-69",
+        tone: "error",
+      });
       return;
     }
     setCreatingEvent(true);
@@ -211,6 +290,7 @@ export default function AdminEventsPage() {
       setEvTitle("");
       setEvSlug("");
       setEvSlugTouched(false);
+      setEvAiSuggestions([]);
       setEvDesc("");
       setEvPriority(0);
       loadEvents(res.data.id);
@@ -256,17 +336,27 @@ export default function AdminEventsPage() {
     setEditEvDesc(ev.description ?? "");
     setEditEvPriority(ev.priority ?? 0);
     setEditEvPublished(ev.is_published);
+    setEditEvAiSuggestions([]);
   };
 
   const saveEditEvent = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!editingEvent) return;
+    const cleanSlug = sanitizeEnglishSlug(editEvSlug);
+    if (!isValidEnglishSlug(cleanSlug)) {
+      pushToast({
+        title: "รหัสลิงก์ต้องเป็นภาษาอังกฤษเท่านั้น",
+        description: "กดปุ่ม 'AI ช่วยคิด' เพื่อให้ระบบแปลงเป็นรหัสภาษาอังกฤษให้อัตโนมัติ",
+        tone: "error",
+      });
+      return;
+    }
     setSavingEvent(true);
     try {
       await apiFetch(`/api/v1/admin/events/${editingEvent.id}`, {
         method: "PATCH",
         body: JSON.stringify({
-          slug: editEvSlug.trim().toLowerCase(),
+          slug: cleanSlug,
           title: editEvTitle.trim(),
           description: editEvDesc.trim(),
           event_date: editEvDate,
@@ -292,9 +382,14 @@ export default function AdminEventsPage() {
   const createAlbum = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedEventId) return;
-    const cleanSlug = (alSlug.trim() || slugifyText(alTitle)).toLowerCase();
-    if (!cleanSlug || !alTitle.trim()) {
-      pushToast({ title: "กรุณากรอกชื่ออัลบั้มและรหัสลิงก์ (slug)", tone: "error" });
+    const generated = generateSmartEnglishSlugs(alTitle, "album", albumSlugs)[0] ?? "";
+    const cleanSlug = sanitizeEnglishSlug(alSlug || generated);
+    if (!alTitle.trim() || !isValidEnglishSlug(cleanSlug)) {
+      pushToast({
+        title: "รหัสลิงก์อัลบั้มต้องเป็นภาษาอังกฤษเท่านั้น",
+        description: "ใช้ตัวอักษรภาษาอังกฤษตัวพิมพ์เล็ก (a-z), ตัวเลข (0-9) และขีดกลาง (-) เท่านั้น เช่น day-11-dec-69",
+        tone: "error",
+      });
       return;
     }
     setCreatingAlbum(true);
@@ -313,6 +408,7 @@ export default function AdminEventsPage() {
       setAlTitle("");
       setAlSlug("");
       setAlSlugTouched(false);
+      setAlAiSuggestions([]);
       setAlDesc("");
       setAlOrder(albums.length + 1);
       setAlPriority(0);
@@ -359,17 +455,27 @@ export default function AdminEventsPage() {
     setEditAlOrder(al.sort_order ?? 0);
     setEditAlPriority(al.priority ?? 0);
     setEditAlPublished(al.is_published);
+    setEditAlAiSuggestions([]);
   };
 
   const saveEditAlbum = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!editingAlbum) return;
+    const cleanSlug = sanitizeEnglishSlug(editAlSlug);
+    if (!isValidEnglishSlug(cleanSlug)) {
+      pushToast({
+        title: "รหัสลิงก์อัลบั้มต้องเป็นภาษาอังกฤษเท่านั้น",
+        description: "กดปุ่ม 'AI ช่วยคิด' เพื่อให้ระบบแปลงเป็นรหัสภาษาอังกฤษให้อัตโนมัติ",
+        tone: "error",
+      });
+      return;
+    }
     setSavingAlbum(true);
     try {
       await apiFetch(`/api/v1/admin/albums/${editingAlbum.id}`, {
         method: "PATCH",
         body: JSON.stringify({
-          slug: editAlSlug.trim().toLowerCase(),
+          slug: cleanSlug,
           title: editAlTitle.trim(),
           description: editAlDesc.trim(),
           sort_order: Number(editAlOrder) || 0,
@@ -486,31 +592,79 @@ export default function AdminEventsPage() {
                   onChange={(e) => {
                     const nextTitle = e.target.value;
                     setEvTitle(nextTitle);
+                    setEvAiSuggestions([]);
                     if (!evSlugTouched) {
-                      setEvSlug(slugifyText(nextTitle));
+                      const auto = generateSmartEnglishSlugs(nextTitle, "event", eventSlugs)[0] ?? "";
+                      setEvSlug(auto);
                     }
                   }}
                   placeholder="เช่น กีฬาสี 2569"
                   className="mt-1 h-10 w-full rounded-xl border border-[var(--hairline)] bg-[var(--surface-subtle)] px-3 text-xs text-[var(--text-primary)]"
                 />
               </label>
-              <label className="text-[11px] text-[var(--text-secondary)]">
-                รหัสลิงก์ (slug — ห้ามซ้ำ)
+              <div className="text-[11px] text-[var(--text-secondary)]">
+                <div className="flex items-center justify-between gap-1">
+                  <span>รหัสลิงก์ (อังกฤษเท่านั้น a-z, 0-9, -)</span>
+                  <button
+                    type="button"
+                    disabled={evAiLoading || !evTitle.trim()}
+                    onClick={() =>
+                      void requestAiSlugs(
+                        evTitle,
+                        "event",
+                        eventSlugs,
+                        setEvAiLoading,
+                        setEvAiSuggestions,
+                        (s) => {
+                          setEvSlugTouched(false);
+                          setEvSlug(s);
+                        }
+                      )
+                    }
+                    className="inline-flex items-center gap-1 rounded-full bg-[var(--accent-purple-soft)] px-2 py-0.5 text-[10px] font-semibold text-[var(--accent-purple)] hover:opacity-85 disabled:opacity-40"
+                  >
+                    <Sparkles className={cn("h-3 w-3", evAiLoading && "animate-spin")} />
+                    <span>{evAiLoading ? "กำลังคิด..." : "AI ช่วยคิด"}</span>
+                  </button>
+                </div>
                 <input
                   required
                   value={evSlug}
                   onChange={(e) => {
                     setEvSlugTouched(true);
-                    setEvSlug(e.target.value);
+                    setEvSlug(sanitizeSlugWhileTyping(e.target.value));
                   }}
                   placeholder="เช่น sports-69"
                   className={cn(
-                    "mt-1 h-10 w-full rounded-xl border bg-[var(--surface-subtle)] px-3 text-xs text-[var(--text-primary)]",
+                    "mt-1 h-10 w-full rounded-xl border bg-[var(--surface-subtle)] px-3 font-mono text-xs text-[var(--text-primary)]",
                     dupEventSlug ? "border-red-500" : "border-[var(--hairline)]"
                   )}
                 />
-              </label>
+              </div>
             </div>
+            {evInstantSuggestions.length > 0 && (
+              <div className="flex flex-wrap items-center gap-1.5 text-[10px]">
+                <span className="text-[var(--text-muted)]">รหัสแนะนำ:</span>
+                {evInstantSuggestions.map((s) => (
+                  <button
+                    key={s}
+                    type="button"
+                    onClick={() => {
+                      setEvSlugTouched(true);
+                      setEvSlug(s);
+                    }}
+                    className={cn(
+                      "rounded-full border px-2.5 py-0.5 font-mono transition-colors",
+                      evSlug === s
+                        ? "border-[var(--accent-purple)] bg-[var(--accent-purple-soft)] font-semibold text-[var(--accent-purple)]"
+                        : "border-[var(--hairline)] bg-[var(--surface-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                    )}
+                  >
+                    /{s}
+                  </button>
+                ))}
+              </div>
+            )}
             {dupEventSlug && (
               <div className="flex items-center justify-between gap-2 rounded-xl bg-red-500/10 px-3 py-2 text-[11px] text-red-500">
                 <span>รหัสลิงก์ &quot;/{evSlug.trim()}&quot; ซ้ำกับอีเวนต์ที่มีอยู่แล้ว</span>
@@ -664,6 +818,50 @@ export default function AdminEventsPage() {
               )}
             </div>
 
+            {/* 1-Click Quick-Fill Album Name & English Slug Presets */}
+            <div className="flex flex-wrap items-center gap-1.5 text-[10px]">
+              <span className="inline-flex items-center gap-1 text-[var(--text-muted)]">
+                <Calendar className="h-3 w-3" />
+                ตั้งชื่อด่วน:
+              </span>
+              {[
+                { label: "วันนี้", offset: 0 },
+                { label: "เมื่อวาน", offset: -1 },
+              ].map((dp) => (
+                <button
+                  key={dp.label}
+                  type="button"
+                  onClick={() => {
+                    const p = makeThaiDateAlbumPreset(dp.offset);
+                    setAlTitle(p.title);
+                    setAlSlugTouched(false);
+                    setAlAiSuggestions([]);
+                    const unique = generateSmartEnglishSlugs(p.title, "album", albumSlugs)[0] || p.slug;
+                    setAlSlug(unique);
+                  }}
+                  className="rounded-full border border-[var(--accent-purple)]/35 bg-[var(--accent-purple-soft)] px-2.5 py-0.5 font-semibold text-[var(--accent-purple)] hover:opacity-85"
+                >
+                  {dp.label}
+                </button>
+              ))}
+              {ALBUM_TOPIC_PRESETS.map((tp) => (
+                <button
+                  key={tp.slug}
+                  type="button"
+                  onClick={() => {
+                    setAlTitle(tp.title);
+                    setAlSlugTouched(false);
+                    setAlAiSuggestions([]);
+                    const unique = generateSmartEnglishSlugs(tp.title, "album", albumSlugs, [tp.slug])[0] || tp.slug;
+                    setAlSlug(unique);
+                  }}
+                  className="rounded-full border border-[var(--hairline)] bg-[var(--surface-subtle)] px-2.5 py-0.5 text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                >
+                  {tp.label}
+                </button>
+              ))}
+            </div>
+
             <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
               <label className="text-[11px] text-[var(--text-secondary)]">
                 ชื่ออัลบั้ม
@@ -673,31 +871,79 @@ export default function AdminEventsPage() {
                   onChange={(e) => {
                     const nextTitle = e.target.value;
                     setAlTitle(nextTitle);
+                    setAlAiSuggestions([]);
                     if (!alSlugTouched) {
-                      setAlSlug(slugifyText(nextTitle));
+                      const auto = generateSmartEnglishSlugs(nextTitle, "album", albumSlugs)[0] ?? "";
+                      setAlSlug(auto);
                     }
                   }}
-                  placeholder="เช่น วันที่ 3 ธันวาคม"
+                  placeholder="เช่น วันที่ 15 ธันวาคม 2569"
                   className="mt-1 h-10 w-full rounded-xl border border-[var(--hairline)] bg-[var(--surface-subtle)] px-3 text-xs text-[var(--text-primary)]"
                 />
               </label>
-              <label className="text-[11px] text-[var(--text-secondary)]">
-                รหัสลิงก์ (slug — ห้ามซ้ำในอีเวนต์เดียวกัน)
+              <div className="text-[11px] text-[var(--text-secondary)]">
+                <div className="flex items-center justify-between gap-1">
+                  <span>รหัสลิงก์ (อังกฤษเท่านั้น a-z, 0-9, -)</span>
+                  <button
+                    type="button"
+                    disabled={alAiLoading || !alTitle.trim()}
+                    onClick={() =>
+                      void requestAiSlugs(
+                        alTitle,
+                        "album",
+                        albumSlugs,
+                        setAlAiLoading,
+                        setAlAiSuggestions,
+                        (s) => {
+                          setAlSlugTouched(false);
+                          setAlSlug(s);
+                        }
+                      )
+                    }
+                    className="inline-flex items-center gap-1 rounded-full bg-[var(--accent-purple-soft)] px-2 py-0.5 text-[10px] font-semibold text-[var(--accent-purple)] hover:opacity-85 disabled:opacity-40"
+                  >
+                    <Sparkles className={cn("h-3 w-3", alAiLoading && "animate-spin")} />
+                    <span>{alAiLoading ? "กำลังคิด..." : "AI ช่วยคิด"}</span>
+                  </button>
+                </div>
                 <input
                   required
                   value={alSlug}
                   onChange={(e) => {
                     setAlSlugTouched(true);
-                    setAlSlug(e.target.value);
+                    setAlSlug(sanitizeSlugWhileTyping(e.target.value));
                   }}
-                  placeholder="เช่น day-3-dec หรือ parade"
+                  placeholder="เช่น day-15-dec-69 หรือ parade"
                   className={cn(
-                    "mt-1 h-10 w-full rounded-xl border bg-[var(--surface-subtle)] px-3 text-xs text-[var(--text-primary)]",
+                    "mt-1 h-10 w-full rounded-xl border bg-[var(--surface-subtle)] px-3 font-mono text-xs text-[var(--text-primary)]",
                     dupAlbumSlug ? "border-red-500" : "border-[var(--hairline)]"
                   )}
                 />
-              </label>
+              </div>
             </div>
+            {alInstantSuggestions.length > 0 && (
+              <div className="flex flex-wrap items-center gap-1.5 text-[10px]">
+                <span className="text-[var(--text-muted)]">รหัสแนะนำ:</span>
+                {alInstantSuggestions.map((s) => (
+                  <button
+                    key={s}
+                    type="button"
+                    onClick={() => {
+                      setAlSlugTouched(true);
+                      setAlSlug(s);
+                    }}
+                    className={cn(
+                      "rounded-full border px-2.5 py-0.5 font-mono transition-colors",
+                      alSlug === s
+                        ? "border-[var(--accent-purple)] bg-[var(--accent-purple-soft)] font-semibold text-[var(--accent-purple)]"
+                        : "border-[var(--hairline)] bg-[var(--surface-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                    )}
+                  >
+                    /{s}
+                  </button>
+                ))}
+              </div>
+            )}
 
             {dupAlbumSlug && (
               <div className="flex items-center justify-between gap-2 rounded-xl bg-red-500/10 px-3 py-2 text-[11px] text-red-500">
@@ -776,6 +1022,16 @@ export default function AdminEventsPage() {
                         {al.title}
                       </p>
                       <PriorityBadge priority={al.priority} />
+                      {!isValidEnglishSlug(al.slug) && (
+                        <button
+                          type="button"
+                          onClick={() => openEditAlbum(al)}
+                          className="rounded-full bg-amber-500/15 px-2 py-0.5 text-[10px] font-semibold text-amber-500 hover:bg-amber-500/25"
+                          title="คลิกเพื่อแก้เป็นรหัสภาษาอังกฤษ"
+                        >
+                          แก้รหัสเป็นอังกฤษ
+                        </button>
+                      )}
                       {!al.is_published && (
                         <span className="rounded-full bg-[var(--surface-subtle)] px-2 py-0.5 text-[10px] font-medium text-[var(--text-muted)]">
                           ซ่อนอยู่
@@ -850,15 +1106,49 @@ export default function AdminEventsPage() {
               className="mt-1 h-10 w-full rounded-xl border border-[var(--hairline)] bg-[var(--surface-subtle)] px-3 text-xs text-[var(--text-primary)]"
             />
           </label>
-          <label className="block text-[11px] font-medium text-[var(--text-secondary)]">
-            รหัสลิงก์ (slug)
+          <div className="block text-[11px] font-medium text-[var(--text-secondary)]">
+            <div className="flex items-center justify-between gap-2">
+              <span>รหัสลิงก์ (อังกฤษเท่านั้น a-z, 0-9, -)</span>
+              <button
+                type="button"
+                disabled={editEvAiLoading || !editEvTitle.trim()}
+                onClick={() =>
+                  void requestAiSlugs(
+                    editEvTitle,
+                    "event",
+                    eventSlugs.filter((s) => s !== editingEvent?.slug),
+                    setEditEvAiLoading,
+                    setEditEvAiSuggestions,
+                    (s) => setEditEvSlug(s)
+                  )
+                }
+                className="inline-flex items-center gap-1 rounded-full bg-[var(--accent-purple-soft)] px-2.5 py-0.5 text-[10px] font-semibold text-[var(--accent-purple)] hover:opacity-85 disabled:opacity-40"
+              >
+                <Sparkles className={cn("h-3 w-3", editEvAiLoading && "animate-spin")} />
+                <span>{editEvAiLoading ? "กำลังคิด..." : "AI ช่วยคิดรหัสอังกฤษ"}</span>
+              </button>
+            </div>
             <input
               required
               value={editEvSlug}
-              onChange={(e) => setEditEvSlug(e.target.value)}
-              className="mt-1 h-10 w-full rounded-xl border border-[var(--hairline)] bg-[var(--surface-subtle)] px-3 text-xs text-[var(--text-primary)]"
+              onChange={(e) => setEditEvSlug(sanitizeSlugWhileTyping(e.target.value))}
+              className="mt-1 h-10 w-full rounded-xl border border-[var(--hairline)] bg-[var(--surface-subtle)] px-3 font-mono text-xs text-[var(--text-primary)]"
             />
-          </label>
+            {editEvAiSuggestions.length > 0 && (
+              <div className="mt-1.5 flex flex-wrap gap-1.5">
+                {editEvAiSuggestions.map((s) => (
+                  <button
+                    key={s}
+                    type="button"
+                    onClick={() => setEditEvSlug(s)}
+                    className="rounded-full border border-[var(--hairline)] bg-[var(--surface-subtle)] px-2.5 py-0.5 font-mono text-[10px] text-[var(--text-primary)] hover:border-[var(--accent-purple)]"
+                  >
+                    /{s}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
           <div className="grid grid-cols-2 gap-3">
             <label className="block text-[11px] font-medium text-[var(--text-secondary)]">
               วันที่จัดกิจกรรม
@@ -941,15 +1231,49 @@ export default function AdminEventsPage() {
               className="mt-1 h-10 w-full rounded-xl border border-[var(--hairline)] bg-[var(--surface-subtle)] px-3 text-xs text-[var(--text-primary)]"
             />
           </label>
-          <label className="block text-[11px] font-medium text-[var(--text-secondary)]">
-            รหัสลิงก์ (slug)
+          <div className="block text-[11px] font-medium text-[var(--text-secondary)]">
+            <div className="flex items-center justify-between gap-2">
+              <span>รหัสลิงก์ (อังกฤษเท่านั้น a-z, 0-9, -)</span>
+              <button
+                type="button"
+                disabled={editAlAiLoading || !editAlTitle.trim()}
+                onClick={() =>
+                  void requestAiSlugs(
+                    editAlTitle,
+                    "album",
+                    albumSlugs.filter((s) => s !== editingAlbum?.slug),
+                    setEditAlAiLoading,
+                    setEditAlAiSuggestions,
+                    (s) => setEditAlSlug(s)
+                  )
+                }
+                className="inline-flex items-center gap-1 rounded-full bg-[var(--accent-purple-soft)] px-2.5 py-0.5 text-[10px] font-semibold text-[var(--accent-purple)] hover:opacity-85 disabled:opacity-40"
+              >
+                <Sparkles className={cn("h-3 w-3", editAlAiLoading && "animate-spin")} />
+                <span>{editAlAiLoading ? "กำลังคิด..." : "AI ช่วยคิดรหัสอังกฤษ"}</span>
+              </button>
+            </div>
             <input
               required
               value={editAlSlug}
-              onChange={(e) => setEditAlSlug(e.target.value)}
-              className="mt-1 h-10 w-full rounded-xl border border-[var(--hairline)] bg-[var(--surface-subtle)] px-3 text-xs text-[var(--text-primary)]"
+              onChange={(e) => setEditAlSlug(sanitizeSlugWhileTyping(e.target.value))}
+              className="mt-1 h-10 w-full rounded-xl border border-[var(--hairline)] bg-[var(--surface-subtle)] px-3 font-mono text-xs text-[var(--text-primary)]"
             />
-          </label>
+            {editAlAiSuggestions.length > 0 && (
+              <div className="mt-1.5 flex flex-wrap gap-1.5">
+                {editAlAiSuggestions.map((s) => (
+                  <button
+                    key={s}
+                    type="button"
+                    onClick={() => setEditAlSlug(s)}
+                    className="rounded-full border border-[var(--hairline)] bg-[var(--surface-subtle)] px-2.5 py-0.5 font-mono text-[10px] text-[var(--text-primary)] hover:border-[var(--accent-purple)]"
+                  >
+                    /{s}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
           <div className="grid grid-cols-2 gap-3">
             <label className="block text-[11px] font-medium text-[var(--text-secondary)]">
               ระดับความสำคัญ

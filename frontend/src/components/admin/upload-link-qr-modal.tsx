@@ -14,7 +14,6 @@
  *   GitHub: https://github.com/Choke7850
  * ==============================================================================
  */
-
 import { useMemo, useState } from "react";
 import { Check, Copy, Download, ExternalLink, Lock, Globe, QrCode, X } from "lucide-react";
 import { generateQrMatrix } from "@/lib/qr-matrix";

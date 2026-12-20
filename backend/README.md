@@ -8,7 +8,7 @@
 | :--- | :--- |
 | [`cmd/`](./cmd/README.md) | Executable entry points (main packages) for the backend binaries: REST API server, database migration runner, and media processing worker. |
 | [`internal/`](./internal/README.md) | Private internal Go packages encapsulating domain logic, database access, HTTP layer, integrations, security primitives, and storage management. |
-| [`migrations/`](./migrations/README.md) | Ordered, embedded SQL schema migrations (`000001` through `000018`) automatically applied on startup, covering users, sessions, events, albums, photos, jobs, takedowns, announcements, notifications, likes/favorites, event drop alerts, 90-day activity logs, and AI face embeddings. |
+| [`migrations/`](./migrations/README.md) | Ordered, embedded SQL schema migrations (`000001` through `000029`) automatically applied on startup, covering users, sessions, events, albums, photos, single-copy per-album dedup, SSD hot cache, jobs, takedowns, announcements, notifications, likes/favorites, event drop alerts, 90-day activity logs, external submissions, 300+ Vision AI taxonomy, 3-angle AI face profiles, and Rewards / For-You affinity tables. |
 
 ## Files & Detailed Responsibilities
 

@@ -12,7 +12,6 @@
  *   GitHub: https://github.com/Choke7850
  * ==============================================================================
  */
-
 package handler
 
 import (
@@ -253,13 +252,25 @@ func (h *PublicAuthHandler) GoogleCallback(w http.ResponseWriter, r *http.Reques
 	http.Redirect(w, r, outcome.ReturnTo, http.StatusFound)
 }
 
+func (h *PublicAuthHandler) enrichUserFlags(user *domain.User) *domain.User {
+	if user == nil {
+		return nil
+	}
+	cp := *user
+	if cp.IsMonitorAccount || h.cfg.IsMonitorEmail(cp.Email) {
+		cp.IsMonitorAccount = true
+		cp.MonitorModeActive = h.teleSvc != nil && h.teleSvc.IsMonitorModeEnabled()
+	}
+	return &cp
+}
+
 func (h *PublicAuthHandler) Me(w http.ResponseWriter, r *http.Request) {
 	user := middleware.GetUser(r.Context())
 	if user == nil {
 		httpserver.WriteError(w, r, domain.ErrUnauthorized)
 		return
 	}
-	httpserver.WriteJSON(w, r, http.StatusOK, user)
+	httpserver.WriteJSON(w, r, http.StatusOK, h.enrichUserFlags(user))
 }
 
 // SessionStatus returns 200 OK for both authenticated and anonymous visitors so public pages do not emit 401 console errors.
@@ -274,7 +285,7 @@ func (h *PublicAuthHandler) SessionStatus(w http.ResponseWriter, r *http.Request
 	}
 	httpserver.WriteJSON(w, r, http.StatusOK, map[string]any{
 		"authenticated": true,
-		"user":          user,
+		"user":          h.enrichUserFlags(user),
 	})
 }
 
@@ -488,6 +499,11 @@ func (h *PublicAuthHandler) RecordClientTelemetryEvent(w http.ResponseWriter, r 
 		w.WriteHeader(http.StatusNoContent)
 		return
 	}
+	user := h.enrichUserFlags(middleware.GetUser(r.Context()))
+	if user != nil && user.MonitorModeActive {
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
 	var body struct {
 		Action     string         `json:"action"`
 		Path       string         `json:"path"`
@@ -499,8 +515,10 @@ func (h *PublicAuthHandler) RecordClientTelemetryEvent(w http.ResponseWriter, r 
 		w.WriteHeader(http.StatusNoContent)
 		return
 	}
+	if strings.EqualFold(strings.TrimSpace(body.Action), "photo_view") && strings.TrimSpace(body.TargetID) != "" && h.photos != nil {
+		h.photos.IncrementViewCount(r.Context(), body.TargetID)
+	}
 	clientIP := middleware.GetClientIP(r.Context())
-	user := middleware.GetUser(r.Context())
 	vKey := h.teleSvc.VisitorKey(clientIP, r.UserAgent())
 	h.teleSvc.ActivityLogs().RecordClientEvent(
 		user, vKey, clientIP, r.UserAgent(), r.Referer(),
@@ -510,12 +528,60 @@ func (h *PublicAuthHandler) RecordClientTelemetryEvent(w http.ResponseWriter, r 
 	w.WriteHeader(http.StatusNoContent)
 }
 
+// RecordClientTelemetryBatch ingests a batched array of up to 40 client UI events in a single HTTP request,
+// cutting origin analytics requests by ~80% during 400+ concurrent user traffic peaks.
+func (h *PublicAuthHandler) RecordClientTelemetryBatch(w http.ResponseWriter, r *http.Request) {
+	if h.teleSvc == nil || h.teleSvc.ActivityLogs() == nil {
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	user := h.enrichUserFlags(middleware.GetUser(r.Context()))
+	if user != nil && user.MonitorModeActive {
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	var body struct {
+		Events []struct {
+			Action     string         `json:"action"`
+			Path       string         `json:"path"`
+			TargetType string         `json:"target_type"`
+			TargetID   string         `json:"target_id"`
+			Detail     map[string]any `json:"detail"`
+		} `json:"events"`
+	}
+	if err := httpserver.DecodeJSON(r, &body, 64*1024); err != nil || len(body.Events) == 0 {
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	clientIP := middleware.GetClientIP(r.Context())
+	vKey := h.teleSvc.VisitorKey(clientIP, r.UserAgent())
+	reqID := middleware.GetRequestID(r.Context())
+	maxEvents := len(body.Events)
+	if maxEvents > 40 {
+		maxEvents = 40
+	}
+	for i := 0; i < maxEvents; i++ {
+		ev := body.Events[i]
+		if strings.EqualFold(strings.TrimSpace(ev.Action), "photo_view") && strings.TrimSpace(ev.TargetID) != "" && h.photos != nil {
+			h.photos.IncrementViewCount(r.Context(), ev.TargetID)
+		}
+		h.teleSvc.ActivityLogs().RecordClientEvent(
+			user, vKey, clientIP, r.UserAgent(), r.Referer(),
+			reqID, ev.Action, ev.Path, ev.TargetType, ev.TargetID, ev.Detail,
+		)
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
 func (h *PublicAuthHandler) GetPublicPhotoDetail(w http.ResponseWriter, r *http.Request) {
 	idOrCode := chi.URLParam(r, "idOrCode")
 	card, err := h.gallerySvc.GetPublicPhotoDetail(r.Context(), idOrCode)
 	if err != nil {
 		httpserver.WriteError(w, r, err)
 		return
+	}
+	if h.photos != nil {
+		h.photos.IncrementViewCount(r.Context(), card.ID.String())
 	}
 	httpserver.WriteJSON(w, r, http.StatusOK, card)
 }
@@ -529,9 +595,24 @@ func (h *PublicAuthHandler) DownloadSinglePhoto(w http.ResponseWriter, r *http.R
 		httpserver.WriteError(w, r, err)
 		return
 	}
-	if user := middleware.GetUser(r.Context()); user != nil && h.engagement != nil {
-		pid := plan.PhotoID
-		h.engagement.RecordActivity(r.Context(), user.ID, "download", &pid, plan.ShortCode, plan.DownloadFilename)
+	user := h.enrichUserFlags(middleware.GetUser(r.Context()))
+	isSilentMonitor := user != nil && user.MonitorModeActive
+	if h.engagement != nil {
+		h.claimVisitorLikesIfNeeded(w, r, user)
+		var actorKey string
+		var userID *uuid.UUID
+		if user != nil {
+			uid := user.ID
+			userID = &uid
+			actorKey = "u:" + user.ID.String()
+		} else {
+			actorKey = h.getOrCreateVisitorKey(w, r, true)
+		}
+		_ = h.engagement.EnsureLikedBatch(r.Context(), []uuid.UUID{plan.PhotoID}, actorKey, userID, user != nil && !isSilentMonitor)
+		if user != nil && !isSilentMonitor {
+			pid := plan.PhotoID
+			h.engagement.RecordActivity(r.Context(), user.ID, "download", &pid, plan.ShortCode, plan.DownloadFilename)
+		}
 	}
 	w.Header().Set("Content-Type", plan.ContentType)
 	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s"`, plan.DownloadFilename))
@@ -557,11 +638,32 @@ func (h *PublicAuthHandler) DownloadBulkZIP(w http.ResponseWriter, r *http.Reque
 		}
 		ids = append(ids, parsed)
 	}
-	if err := h.gallerySvc.StreamBulkZIP(r.Context(), w, ids); err != nil {
+
+	user := h.enrichUserFlags(middleware.GetUser(r.Context()))
+	isSilentMonitor := user != nil && user.MonitorModeActive
+	var actorKey string
+	var userID *uuid.UUID
+	if h.engagement != nil && len(ids) > 0 && len(ids) <= h.cfg.BulkZIPMaxPhotos {
+		h.claimVisitorLikesIfNeeded(w, r, user)
+		if user != nil {
+			uid := user.ID
+			userID = &uid
+			actorKey = "u:" + user.ID.String()
+		} else {
+			// Ensure Set-Cookie is written BEFORE StreamBulkZIP calls w.WriteHeader(http.StatusOK)
+			actorKey = h.getOrCreateVisitorKey(w, r, true)
+		}
+	}
+
+	if err := h.gallerySvc.StreamBulkZIP(r.Context(), w, ids, func(downloadedIDs []uuid.UUID) {
+		if h.engagement != nil && actorKey != "" {
+			_ = h.engagement.EnsureLikedBatch(r.Context(), downloadedIDs, actorKey, userID, user != nil && !isSilentMonitor)
+		}
+	}); err != nil {
 		httpserver.WriteError(w, r, err)
 		return
 	}
-	if user := middleware.GetUser(r.Context()); user != nil && h.engagement != nil && len(ids) > 0 {
+	if user != nil && !isSilentMonitor && h.engagement != nil && len(ids) > 0 {
 		firstID := ids[0]
 		h.engagement.RecordActivity(r.Context(), user.ID, "download_zip", &firstID, "", fmt.Sprintf("ดาวน์โหลดชุด ZIP (%d รูป)", len(ids)))
 	}
@@ -932,6 +1034,8 @@ func parsePhotoFilterFromQuery(r *http.Request, includeHidden bool) (domain.Phot
 		sortMode = domain.SortMostLiked
 	case string(domain.SortTrending):
 		sortMode = domain.SortTrending
+	case string(domain.SortForYou):
+		sortMode = domain.SortForYou
 	}
 
 	cursor, err := domain.DecodeCursor(strings.TrimSpace(q.Get("cursor")))
@@ -997,6 +1101,19 @@ func parsePhotoFilterFromQuery(r *http.Request, includeHidden bool) (domain.Phot
 	if includeHidden {
 		statusFilter = strings.TrimSpace(q.Get("status"))
 	}
+	var viewerID *uuid.UUID
+	if u := middleware.GetUser(r.Context()); u != nil {
+		id := u.ID
+		viewerID = &id
+	}
+	var affEvents []string
+	if rawAff := strings.TrimSpace(q.Get("aff_events")); rawAff != "" {
+		for _, part := range strings.Split(rawAff, ",") {
+			if s := strings.TrimSpace(part); s != "" && len(affEvents) < 8 {
+				affEvents = append(affEvents, s)
+			}
+		}
+	}
 	return domain.PhotoFilter{
 		EventSlug:       strings.TrimSpace(q.Get("event")),
 		AlbumSlugs:      albums,
@@ -1017,6 +1134,8 @@ func parsePhotoFilterFromQuery(r *http.Request, includeHidden bool) (domain.Phot
 		UploadedFrom:    uploadedFrom,
 		UploadedTo:      uploadedTo,
 		StatusFilter:    statusFilter,
+		ViewerUserID:    viewerID,
+		AffinityEvents:  affEvents,
 	}, nil
 }
 

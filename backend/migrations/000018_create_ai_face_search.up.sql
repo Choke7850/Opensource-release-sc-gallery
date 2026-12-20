@@ -1,18 +1,5 @@
--- ==============================================================================
--- SC Gallery Open-Source / Source-Available Edition
--- Copyright (c) 2026 Surayut Chanthabun (Choke / Choke7850) - ToolsCenter
--- License: PolyForm Noncommercial License 1.0.0 (Non-Commercial Use Only)
--- Repository: https://github.com/Choke7850/Opensource-release-sc-gallery
--- Commercial Licensing & Inquiries:
---   Email: choke16614@gmail.com | toolscenter.co@gmail.com
---   Web: https://www.toolscenter.co | https://www.toolscenter.site
---   Fastwork: https://fastwork.com/user/tool
---   Instagram: https://www.instagram.com/choke7850 | https://www.instagram.com/toolscenter.site
---   GitHub: https://github.com/Choke7850
--- ==============================================================================
-
 -- 000018_create_ai_face_search.up.sql
--- AI Face Search (GPU Accelerator (Optional) InsightFace buffalo_l):
+-- AI Face Search (NVIDIA CUDA GPU InsightFace buffalo_l):
 -- Stores ONLY 512-dim mathematical face embeddings (never original selfies)
 -- plus strict PDPA biometric & age >= 13 consent records.
 

@@ -12,7 +12,6 @@
  *   GitHub: https://github.com/Choke7850
  * ==============================================================================
  */
-
 import type { PhotoCard } from "@/types/api";
 import { getThaiTimeSlotLabel } from "./date-bkk";
 

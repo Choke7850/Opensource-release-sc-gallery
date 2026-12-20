@@ -14,7 +14,6 @@
  *   GitHub: https://github.com/Choke7850
  * ==============================================================================
  */
-
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { getLastGalleryURL, isValidGalleryURL } from "@/lib/gallery-session-cache";

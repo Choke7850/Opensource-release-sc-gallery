@@ -14,7 +14,6 @@
  *   GitHub: https://github.com/Choke7850
  * ==============================================================================
  */
-
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   AlertTriangle,
@@ -47,6 +46,7 @@ import {
 import { useAuth } from "@/hooks/use-auth";
 import { apiFetch, ApiError } from "@/lib/api-client";
 import { useToast } from "@/components/ui/toast-provider";
+import { useConfirm } from "@/components/ui/confirm-dialog-provider";
 import { UploadLinkQrModal } from "@/components/admin/upload-link-qr-modal";
 import { InstagramIcon } from "@/components/ui/instagram-icon";
 import { sanitizeEnglishSlug } from "@/lib/english-slug";
@@ -113,6 +113,7 @@ function toLocalDatetimeInput(iso?: string | null): string {
 export default function AdminSubmissionsPage() {
   const { user, config } = useAuth();
   const { pushToast } = useToast();
+  const { confirm } = useConfirm();
 
   const [tab, setTab] = useState<ActiveTab>("queue");
   const [loading, setLoading] = useState(true);
@@ -416,9 +417,14 @@ export default function AdminSubmissionsPage() {
   };
 
   const handleDeleteLink = async (link: ExternalUploadLink) => {
-    const ok = window.confirm(
-      `ยืนยันลบลิงก์ "${link.title}" (/submit/${link.slug}) ?\nรูปภาพที่ยังรอตรวจสอบในลิงก์นี้ (${link.pending_count} รูป) จะถูกลบออกจากคลังตรวจสอบทั้งหมด (รูปที่อนุมัติเข้าแกลเลอรี่หลักแล้วจะไม่ถูกลบ)`
-    );
+    const ok = await confirm({
+      title: `ยืนยันลบลิงก์ "${link.title}"`,
+      description: `ต้องการลบลิงก์รับรูป /submit/${link.slug} ออกจากระบบใช่หรือไม่?`,
+      detail: `รูปภาพที่ยังรอตรวจสอบในลิงก์นี้ (${link.pending_count.toLocaleString("th-TH")} รูป) จะถูกลบออกจากคลังตรวจสอบทั้งหมด ส่วนรูปภาพที่อนุมัติเข้าแกลเลอรี่หลักแล้วจะไม่ถูกลบ`,
+      confirmLabel: "ยืนยันลบลิงก์",
+      cancelLabel: "ยกเลิก",
+      tone: "danger",
+    });
     if (!ok) return;
     try {
       await apiFetch(`/api/v1/admin/submissions/links/${link.id}`, { method: "DELETE" });
@@ -1420,7 +1426,7 @@ export default function AdminSubmissionsPage() {
                   <button
                     type="submit"
                     disabled={creatingLink}
-                    className="inline-flex h-10 items-center gap-2 rounded-full bg-[var(--accent-purple)] px-6 text-xs font-semibold text-white hover:bg-[var(--accent-purple-hover)] disabled:opacity-50"
+                    className="inline-flex h-10 w-full items-center justify-center gap-2 rounded-full bg-[var(--accent-purple)] px-6 text-xs font-semibold text-white hover:bg-[var(--accent-purple-hover)] disabled:opacity-50 sm:w-auto"
                   >
                     {creatingLink ? <Loader2 className="h-4 w-4 animate-spin" /> : <Plus className="h-4 w-4" />}
                     <span>สร้างลิงก์รับรูป & สร้าง QR Code</span>
@@ -1445,7 +1451,7 @@ export default function AdminSubmissionsPage() {
                     link.is_active ? "border-[var(--hairline)]" : "border-[var(--hairline)] opacity-70"
                   )}
                 >
-                  <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div className="flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
                     <div className="min-w-0 flex-1">
                       <div className="flex flex-wrap items-center gap-2">
                         <h3 className="text-sm font-bold text-[var(--text-primary)]">{link.title}</h3>
@@ -1504,7 +1510,7 @@ export default function AdminSubmissionsPage() {
                       </div>
                     </div>
 
-                    <div className="flex flex-wrap items-center gap-1.5">
+                    <div className="flex flex-wrap items-center gap-1.5 border-t border-[var(--hairline)] pt-3 lg:shrink-0 lg:border-t-0 lg:pt-0">
                       <button
                         type="button"
                         onClick={() => void copyShareUrl(link.share_url)}
@@ -1761,7 +1767,7 @@ export default function AdminSubmissionsPage() {
               />
             </div>
 
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <div>
                 <label className="mb-1 block text-xs font-medium text-[var(--text-secondary)]">
                   จำกัดรูปรวม (เว้นว่าง = ไม่จำกัด)
@@ -1806,7 +1812,7 @@ export default function AdminSubmissionsPage() {
               </div>
             </div>
 
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <label className="flex items-center gap-2 rounded-xl border border-[var(--hairline)] bg-[var(--surface-subtle)] px-3 py-2.5 text-xs text-[var(--text-primary)]">
                 <input
                   type="checkbox"

@@ -14,7 +14,6 @@
  *   GitHub: https://github.com/Choke7850
  * ==============================================================================
  */
-
 import { useEffect, useRef, useState } from "react";
 import { CheckCircle2, XCircle, ShieldAlert, ExternalLink } from "lucide-react";
 import { apiFetch } from "@/lib/api-client";

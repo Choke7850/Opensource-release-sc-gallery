@@ -12,7 +12,6 @@
  *   GitHub: https://github.com/Choke7850
  * ==============================================================================
  */
-
 package service
 
 import (
@@ -58,7 +57,8 @@ func NewActivityLogService(cfg *config.Config, repo *repository.ActivityLogRepo,
 	if err != nil {
 		loc = time.FixedZone("Asia/Bangkok", 7*3600)
 	}
-	backupDir := filepath.Join(cfg.OriginalsRoot, "_system_log_backups")
+	// Store 90-day log backups on fast SSD (MediaRoot/logs) instead of mechanical HDD
+	backupDir := filepath.Join(cfg.MediaRoot, "logs", "_system_log_backups")
 	_ = os.MkdirAll(backupDir, 0o750)
 
 	s := &ActivityLogService{
@@ -132,19 +132,34 @@ func (s *ActivityLogService) RecordHTTPRequest(
 	latencyMs float64,
 	bytesSent int64,
 ) {
+	// Dedicated silent monitor accounts skip HTTP activity logging when Monitor Mode is active
+	if user != nil && user.MonitorModeActive {
+		return
+	}
 	// Skip internal container healthcheck spam only
 	if strings.HasPrefix(path, "/api/v1/health") || strings.HasPrefix(path, "/api/v1/status/traffic") {
 		return
 	}
-	// Skip super-admin live telemetry polling from cluttering user/admin logs unless it failed
-	if strings.HasPrefix(path, "/api/v1/admin/telemetry") && method == http.MethodGet && statusCode < 400 {
-		return
+	// Skip live telemetry & automated background polling heartbeats unless they failed
+	if statusCode < 400 {
+		if method == http.MethodGet && (strings.HasPrefix(path, "/api/v1/admin/telemetry") ||
+			path == "/api/v1/admin/notifications" ||
+			path == "/api/v1/admin/submissions/stats" ||
+			path == "/api/v1/admin/vision/overview" ||
+			path == "/api/v1/face/status" ||
+			path == "/api/v1/vision/status" ||
+			path == "/api/v1/notifications") {
+			return
+		}
+		if method == http.MethodPost && path == "/api/v1/engagement/counts" {
+			return
+		}
 	}
 
 	device, browser, osName := ParseUserAgentMeta(userAgent)
 	category, action := classifyHTTPAction(method, path, statusCode)
 	severity := "info"
-	if statusCode >= 500 {
+	if statusCode >= 500 || statusCode == 499 {
 		severity = "error"
 		category = "error"
 	} else if statusCode == 429 || statusCode == 401 || statusCode == 403 {
@@ -152,7 +167,7 @@ func (s *ActivityLogService) RecordHTTPRequest(
 		if statusCode == 429 {
 			category = "security"
 		}
-	} else if statusCode >= 400 {
+	} else if statusCode >= 400 || latencyMs >= 1500 {
 		severity = "warn"
 	}
 
@@ -196,6 +211,9 @@ func (s *ActivityLogService) RecordClientEvent(
 	action, pagePath, targetType, targetID string,
 	detail map[string]any,
 ) {
+	if user != nil && user.MonitorModeActive {
+		return
+	}
 	device, browser, osName := ParseUserAgentMeta(userAgent)
 	act := strings.TrimSpace(action)
 	if len(act) == 0 || len(act) > 64 {

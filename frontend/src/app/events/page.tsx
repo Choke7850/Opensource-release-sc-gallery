@@ -14,10 +14,9 @@
  *   GitHub: https://github.com/Choke7850
  * ==============================================================================
  */
-
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
-import { ArrowLeft, Bell, BellRing, Calendar, Clock, Images, Loader2 } from "lucide-react";
+import { ArrowLeft, Bell, BellRing, Calendar, Clock, Download, Eye, Heart, Images, Loader2 } from "lucide-react";
 import { apiFetch } from "@/lib/api-client";
 import { formatThaiDatePill } from "@/lib/date-bkk";
 import { useEventDropAlerts } from "@/hooks/use-event-drop-alerts";
@@ -58,7 +57,7 @@ export default function AllEventsPage() {
               <ArrowLeft className="h-4 w-4" />
             </BackToGalleryLink>
             <img
-              src="/logo.svg"
+              src="/logo-96.webp"
               alt="โลโก้สภานักเรียน"
               width={32}
               height={32}
@@ -156,6 +155,29 @@ export default function AllEventsPage() {
                           : `${ev.photo_count.toLocaleString("th-TH")} รูป`}
                       </span>
                     </div>
+
+                    {!isComingSoon && (
+                      <div className="tabular-nums mt-2.5 grid grid-cols-3 gap-1.5 rounded-xl bg-[var(--surface-subtle)]/75 px-2.5 py-2 text-[11px] text-[var(--text-secondary)]">
+                        <div className="flex items-center justify-center gap-1" title="ยอดถูกใจรวมสะสม">
+                          <Heart className="h-3 w-3 shrink-0 text-[var(--accent-rose)]" />
+                          <span className="font-semibold text-[var(--text-primary)]">
+                            {(ev.total_likes ?? 0).toLocaleString("th-TH")}
+                          </span>
+                        </div>
+                        <div className="flex items-center justify-center gap-1 border-x border-[var(--hairline)]" title="ยอดดาวน์โหลดรวมสะสม">
+                          <Download className="h-3 w-3 shrink-0 text-[var(--accent-purple)]" />
+                          <span className="font-semibold text-[var(--text-primary)]">
+                            {(ev.total_downloads ?? 0).toLocaleString("th-TH")}
+                          </span>
+                        </div>
+                        <div className="flex items-center justify-center gap-1" title="ยอดเข้าชมรวมสะสม">
+                          <Eye className="h-3 w-3 shrink-0 text-[var(--status-info)]" />
+                          <span className="font-semibold text-[var(--text-primary)]">
+                            {(ev.total_views ?? 0).toLocaleString("th-TH")}
+                          </span>
+                        </div>
+                      </div>
+                    )}
 
                     {/* Event Drop Alert Toggle Bar */}
                     <div className="mt-3.5 flex items-center justify-between gap-2 border-t border-[var(--hairline)] pt-3">

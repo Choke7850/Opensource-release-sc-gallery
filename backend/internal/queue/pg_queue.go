@@ -12,15 +12,18 @@
  *   GitHub: https://github.com/Choke7850
  * ==============================================================================
  */
-
 package queue
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"log/slog"
+	"net/http"
 	"os"
+	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/Choke7850/sc-gallery-oss/internal/domain"
@@ -32,24 +35,34 @@ type JobProcessor interface {
 }
 
 type Runner struct {
-	workerID     string
-	concurrency  int
-	stuckTimeout time.Duration
-	jobs         *repository.JobRepo
-	processor    JobProcessor
-	log          *slog.Logger
+	workerID       string
+	concurrency    int
+	activeLimit    atomic.Int32
+	stuckTimeout   time.Duration
+	trafficURL     string
+	httpClient     *http.Client
+	jobs           *repository.JobRepo
+	processor      JobProcessor
+	log            *slog.Logger
 }
 
 func NewRunner(concurrency int, stuckTimeout time.Duration, jobs *repository.JobRepo, processor JobProcessor, log *slog.Logger) *Runner {
+	if concurrency < 1 {
+		concurrency = 2
+	}
 	host, _ := os.Hostname()
-	return &Runner{
+	r := &Runner{
 		workerID:     fmt.Sprintf("%s-%d", host, os.Getpid()),
 		concurrency:  concurrency,
 		stuckTimeout: stuckTimeout,
+		trafficURL:   strings.TrimSpace(os.Getenv("API_TRAFFIC_URL")),
+		httpClient:   &http.Client{Timeout: 900 * time.Millisecond},
 		jobs:         jobs,
 		processor:    processor,
 		log:          log,
 	}
+	r.activeLimit.Store(int32(concurrency))
+	return r
 }
 
 func (r *Runner) Start(ctx context.Context) {
@@ -62,6 +75,15 @@ func (r *Runner) Start(ctx context.Context) {
 		r.runReaper(ctx)
 	}()
 
+	// Adaptive backpressure monitor: throttles worker slots during live public gallery peaks (400+ users)
+	if r.trafficURL != "" {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			r.runAdaptiveBackpressure(ctx)
+		}()
+	}
+
 	// Worker pool goroutines
 	for i := 0; i < r.concurrency; i++ {
 		slot := i + 1
@@ -72,11 +94,59 @@ func (r *Runner) Start(ctx context.Context) {
 		}()
 	}
 
-	r.log.Info("worker queue started", "worker_id", r.workerID, "concurrency", r.concurrency, "stuck_timeout", r.stuckTimeout.String())
+	r.log.Info("worker queue started", "worker_id", r.workerID, "concurrency", r.concurrency, "stuck_timeout", r.stuckTimeout.String(), "adaptive_backpressure", r.trafficURL != "")
 	<-ctx.Done()
 	r.log.Info("worker queue draining in-flight jobs...")
 	wg.Wait()
 	r.log.Info("worker queue stopped cleanly")
+}
+
+func (r *Runner) runAdaptiveBackpressure(ctx context.Context) {
+	ticker := time.NewTicker(3 * time.Second)
+	defer ticker.Stop()
+	lastLimit := int32(r.concurrency)
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			req, err := http.NewRequestWithContext(ctx, http.MethodGet, r.trafficURL, nil)
+			if err != nil {
+				continue
+			}
+			resp, err := r.httpClient.Do(req)
+			if err != nil {
+				continue
+			}
+			var payload struct {
+				Data struct {
+					Level string `json:"level"`
+				} `json:"data"`
+			}
+			_ = json.NewDecoder(resp.Body).Decode(&payload)
+			_ = resp.Body.Close()
+
+			next := int32(r.concurrency)
+			switch payload.Data.Level {
+			case "congested":
+				next = 1
+			case "busy":
+				half := int32(r.concurrency / 2)
+				if half < 2 {
+					half = 2
+				}
+				if half > int32(r.concurrency) {
+					half = int32(r.concurrency)
+				}
+				next = half
+			}
+			if next != lastLimit {
+				r.activeLimit.Store(next)
+				lastLimit = next
+				r.log.Info("worker_adaptive_concurrency_adjusted", "level", payload.Data.Level, "active_slots", next, "max_slots", r.concurrency)
+			}
+		}
+	}
 }
 
 func (r *Runner) runReaper(ctx context.Context) {
@@ -106,6 +176,12 @@ func (r *Runner) runSlot(ctx context.Context, slot int) {
 		case <-ctx.Done():
 			return
 		case <-idleTimer.C:
+		}
+
+		// Adaptive backpressure gate: yield gracefully when public traffic is congested
+		if int32(slot) > r.activeLimit.Load() {
+			idleTimer.Reset(1500 * time.Millisecond)
+			continue
 		}
 
 		job, err := r.jobs.ClaimNext(ctx, slotID)

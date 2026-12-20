@@ -14,7 +14,6 @@
  *   GitHub: https://github.com/Choke7850
  * ==============================================================================
  */
-
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { Mail, Info, ExternalLink, History, ShieldCheck, Code2, Scale, BookOpen, Bug } from "lucide-react";
@@ -75,7 +74,7 @@ export function SoftwareInfoSheet({
         {/* Software Identity */}
         <div className="flex items-center gap-3.5 rounded-2xl border border-[var(--hairline)] bg-[var(--surface)] p-4">
           <img
-            src="/logo.svg"
+            src="/logo-96.webp"
             alt={APP_META.organization}
             width={48}
             height={48}
@@ -246,7 +245,7 @@ export function PublicFooter({ hiddenOnDesktop = false }: { hiddenOnDesktop?: bo
         <div className="liquid-glass rounded-3xl p-4 text-xs text-[var(--text-secondary)]">
           <div className="flex items-center gap-3">
             <img
-              src="/logo.svg"
+              src="/logo-96.webp"
               alt={APP_META.organization}
               width={36}
               height={36}
@@ -346,7 +345,7 @@ export function PublicFooter({ hiddenOnDesktop = false }: { hiddenOnDesktop?: bo
             <div className="liquid-glass pointer-events-auto flex h-12 items-center justify-between gap-3 rounded-full px-3.5 text-xs text-[var(--text-secondary)]">
               <div className="flex min-w-0 items-center gap-2.5">
                 <img
-                  src="/logo.svg"
+                  src="/logo-96.webp"
                   alt={APP_META.organization}
                   width={28}
                   height={28}

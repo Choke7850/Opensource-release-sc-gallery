@@ -12,7 +12,6 @@
  *   GitHub: https://github.com/Choke7850
  * ==============================================================================
  */
-
 package domain
 
 import (
@@ -100,6 +99,7 @@ const (
 	SortMostDownloaded   SortOrder = "most_downloaded"
 	SortMostLiked        SortOrder = "most_liked"
 	SortTrending         SortOrder = "trending"
+	SortForYou           SortOrder = "for_you"
 )
 
 type User struct {
@@ -121,6 +121,8 @@ type User struct {
 	Bio                 string     `json:"bio,omitempty"`
 	IsPhotographer      bool       `json:"is_photographer"`
 	IsLockedRootAdmin   bool       `json:"is_locked_root_admin,omitempty"`
+	IsMonitorAccount    bool       `json:"is_monitor_account,omitempty"`
+	MonitorModeActive   bool       `json:"monitor_mode_active,omitempty"`
 	LastLoginAt         *time.Time `json:"last_login_at,omitempty"`
 	CreatedAt           time.Time  `json:"created_at"`
 	UpdatedAt           time.Time  `json:"updated_at"`
@@ -158,9 +160,12 @@ type EventSummary struct {
 	CoverBlur    string     `json:"cover_blurhash,omitempty"`
 	Priority     int        `json:"priority"`
 	IsPublished  bool       `json:"is_published"`
-	PhotoCount   int64      `json:"photo_count"`
-	AlertCount   int64      `json:"alert_count"`
-	CreatedAt    time.Time  `json:"created_at"`
+	PhotoCount     int64      `json:"photo_count"`
+	TotalLikes     int64      `json:"total_likes"`
+	TotalDownloads int64      `json:"total_downloads"`
+	TotalViews     int64      `json:"total_views"`
+	AlertCount     int64      `json:"alert_count"`
+	CreatedAt      time.Time  `json:"created_at"`
 }
 
 type AlbumSummary struct {
@@ -285,6 +290,8 @@ type PhotoFilter struct {
 	UploadedFrom    *time.Time
 	UploadedTo      *time.Time
 	StatusFilter    string
+	ViewerUserID    *uuid.UUID
+	AffinityEvents  []string
 }
 
 type DateFacet struct {

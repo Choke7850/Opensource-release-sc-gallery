@@ -12,7 +12,6 @@
  *   GitHub: https://github.com/Choke7850
  * ==============================================================================
  */
-
 package service
 
 import (
@@ -633,7 +632,7 @@ func (s *NotificationService) flushUploadBucket(b *uploadDigestBucket) {
 		}
 	}
 
-	// 2. Summary email strictly to the central council email (contact@example.org)
+	// 2. Summary email strictly to the central council email (council@example.org)
 	central := s.centralEmail()
 	if len(central) == 0 {
 		return
@@ -1019,7 +1018,7 @@ func (s *NotificationService) SendTestEmail(targetEmail, actorName string) error
 	}
 	return s.mailer.SendSync(integrations.EmailMessage{
 		To:       []string{recipient},
-		Subject:  fmt.Sprintf("[ทดสอบระบบแจ้งเตือน] SC Photo Gallery — %s", s.nowThai()),
+		Subject:  fmt.Sprintf("[ทดสอบระบบแจ้งเตือน] SC SC Photo Gallery — %s", s.nowThai()),
 		Badge:    "ทดสอบระบบส่งอีเมลสำเร็จ",
 		Accent:   "#059669",
 		Headline: "ระบบแจ้งเตือนอีเมลทำงานปกติ",

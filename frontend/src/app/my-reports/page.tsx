@@ -14,7 +14,6 @@
  *   GitHub: https://github.com/Choke7850
  * ==============================================================================
  */
-
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { ArrowLeft, LogIn, Clock, CheckCircle2, XCircle } from "lucide-react";
@@ -63,7 +62,7 @@ export default function MyReportsPage() {
         ) : !user ? (
           <div className="rounded-3xl border border-[var(--hairline)] bg-[var(--surface)] p-8 text-center">
             <p className="text-sm font-medium text-[var(--text-primary)]">
-              กรุณาเข้าสู่ระบบด้วยอีเมลโรงเรียน (@school.example.edu) เพื่อดูสถานะคำร้องของคุณ
+              กรุณาเข้าสู่ระบบด้วยอีเมลโรงเรียน (@school.edu) เพื่อดูสถานะคำร้องของคุณ
             </p>
             <button
               type="button"

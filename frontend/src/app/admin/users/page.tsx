@@ -14,7 +14,6 @@
  *   GitHub: https://github.com/Choke7850
  * ==============================================================================
  */
-
 import { useEffect, useMemo, useState } from "react";
 import { UserPlus, Search, Camera, Check, ExternalLink, Lock } from "lucide-react";
 import { apiFetch, ApiError } from "@/lib/api-client";
@@ -156,7 +155,7 @@ export default function AdminUsersPage() {
             required
             value={email}
             onChange={(e) => setEmail(e.target.value)}
-            placeholder="อีเมล เช่น 10001@school.example.edu หรือ gmail"
+            placeholder="อีเมล เช่น student01@school.edu หรือ gmail"
             className="h-10 rounded-xl border border-[var(--hairline)] bg-[var(--surface-subtle)] px-3 text-xs text-[var(--text-primary)]"
           />
           <input
@@ -169,7 +168,7 @@ export default function AdminUsersPage() {
           <input
             value={instagram}
             onChange={(e) => setInstagram(e.target.value)}
-            placeholder="IG ช่างภาพ เช่น @school.photo"
+            placeholder="IG ช่างภาพ เช่น @nonwit.photo"
             className="h-10 rounded-xl border border-[var(--hairline)] bg-[var(--surface-subtle)] px-3 text-xs text-[var(--text-primary)]"
           />
           <input

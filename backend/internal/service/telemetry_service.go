@@ -12,7 +12,6 @@
  *   GitHub: https://github.com/Choke7850
  * ==============================================================================
  */
-
 package service
 
 import (
@@ -52,6 +51,27 @@ type reqSample struct {
 	is5xx     bool
 }
 
+type ring1sEntry struct {
+	epoch   int64
+	health  domain.HealthSamplePoint
+	traffic domain.TrafficBucket
+}
+
+type secCounters struct {
+	reqs          int64
+	views         int64
+	err4xx        int64
+	err5xx        int64
+	singleDL      int64
+	zipDL         int64
+	zipPhotos     int64
+	dlBytes       int64
+	peakInFlight  int64
+	latSum        float64
+	latCount      int64
+	peakLatMs     float64
+}
+
 type TelemetryService struct {
 	cfg      *config.Config
 	pool     *pgxpool.Pool
@@ -64,10 +84,11 @@ type TelemetryService struct {
 	loc      *time.Location
 	keyBytes []byte
 
-	inFlight    atomic.Int64
-	activeZIPs  atomic.Int64
-	stopCh      chan struct{}
-	stopOnce    sync.Once
+	inFlight           atomic.Int64
+	activeZIPs         atomic.Int64
+	monitorModeEnabled atomic.Bool
+	stopCh             chan struct{}
+	stopOnce           sync.Once
 
 	mu                    sync.Mutex
 	settings              domain.CongestionSettings
@@ -75,10 +96,26 @@ type TelemetryService struct {
 	activeVisitorMap      map[string]time.Time
 	activeAdminVisitorMap map[string]time.Time
 	hourlyVisitorMap      map[string]struct{}
-	hourlyBucketStart time.Time
-	recentReqs        []reqSample
-	recentDownloads   []time.Time
-	pendingDelta      repository.HourlyStatDelta
+	hourlyBucketStart     time.Time
+	recentReqs            []reqSample
+	recentDownloads       []time.Time
+	pendingDelta          repository.HourlyStatDelta
+
+	// 1-second high-resolution RAM ring buffer (3600 entries = full 1 hour at 1s precision)
+	ring1s        []ring1sEntry
+	secCur        secCounters
+	persistPeak   *domain.SystemLiveMetrics
+	persistErr4xx int
+	persistErr5xx int
+
+	// Cached slower probes (refreshed every 2s for worker/GPU, 5s for WAN/disk)
+	cachedWorker   domain.WorkerTelemetry
+	lastWorkerAt   time.Time
+	cachedWANMs    float64
+	cachedWANOK    bool
+	cachedSSD      domain.DiskUsage
+	cachedHDD      domain.DiskUsage
+	lastSlowProbe  time.Time
 
 	prevCPUTotal    uint64
 	prevCPUIdle     uint64
@@ -128,10 +165,13 @@ func NewTelemetryService(
 		},
 	}
 
-	// Load saved congestion alert settings from DB (non-fatal)
+	// Load saved congestion alert & monitor mode settings from DB (non-fatal)
 	loadCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	if loaded, err := repo.LoadCongestionSettings(loadCtx); err == nil {
 		ts.settings = loaded
+	}
+	if monOn, err := repo.LoadMonitorMode(loadCtx); err == nil {
+		ts.monitorModeEnabled.Store(monOn)
 	}
 	cancel()
 
@@ -159,6 +199,22 @@ func (s *TelemetryService) ActivityLogs() *ActivityLogService {
 	return s.actLogs
 }
 
+func (s *TelemetryService) IsMonitorModeEnabled() bool {
+	return s.monitorModeEnabled.Load()
+}
+
+func (s *TelemetryService) GetAdminSidebarBadges(ctx context.Context) (*domain.AdminSidebarBadges, error) {
+	return s.repo.GetAdminSidebarBadges(ctx)
+}
+
+func (s *TelemetryService) SetMonitorModeEnabled(ctx context.Context, enabled bool) error {
+	if err := s.repo.SaveMonitorMode(ctx, enabled); err != nil {
+		return err
+	}
+	s.monitorModeEnabled.Store(enabled)
+	return nil
+}
+
 func (s *TelemetryService) VisitorKey(clientIP, userAgent string) string {
 	if len(clientIP) == 0 {
 		return ""
@@ -167,8 +223,8 @@ func (s *TelemetryService) VisitorKey(clientIP, userAgent string) string {
 }
 
 func (s *TelemetryService) backgroundLoop() {
-	probeTicker := time.NewTicker(5 * time.Second)
-	flushTicker := time.NewTicker(15 * time.Second)
+	probeTicker := time.NewTicker(1 * time.Second)
+	flushTicker := time.NewTicker(10 * time.Second)
 	defer probeTicker.Stop()
 	defer flushTicker.Stop()
 
@@ -177,7 +233,7 @@ func (s *TelemetryService) backgroundLoop() {
 		case <-s.stopCh:
 			return
 		case <-probeTicker.C:
-			ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
+			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 			s.collectOnce(ctx)
 			cancel()
 		case <-flushTicker.C:
@@ -286,6 +342,26 @@ func (s *TelemetryService) TrackRequestBegin(clientIP, userAgent, host, path, me
 			}
 			s.pendingDelta.LatencySumMs += latMs
 			s.pendingDelta.LatencyCount++
+			s.secCur.latSum += latMs
+			s.secCur.latCount++
+			if latMs > s.secCur.peakLatMs {
+				s.secCur.peakLatMs = latMs
+			}
+		}
+
+		// Record exact 1-second counters so sub-second spikes are always captured in the 1s ring buffer
+		s.secCur.reqs++
+		if isPageView {
+			s.secCur.views++
+		}
+		if is4xx {
+			s.secCur.err4xx++
+		}
+		if is5xx {
+			s.secCur.err5xx++
+		}
+		if curInFlight > s.secCur.peakInFlight {
+			s.secCur.peakInFlight = curInFlight
 		}
 
 		s.pendingDelta.RequestsDelta++
@@ -317,8 +393,10 @@ func (s *TelemetryService) RecordSingleDownload(bytesSize int64) {
 		s.recentDownloads = s.recentDownloads[len(s.recentDownloads)-2500:]
 	}
 	s.pendingDelta.SingleDownloads++
+	s.secCur.singleDL++
 	if bytesSize > 0 {
 		s.pendingDelta.DownloadBytes += bytesSize
+		s.secCur.dlBytes += bytesSize
 	}
 }
 
@@ -335,8 +413,11 @@ func (s *TelemetryService) BeginZIPStream() func(photoCount int, totalBytes int6
 		s.recentDownloads = append(s.recentDownloads, now)
 		s.pendingDelta.ZIPDownloads++
 		s.pendingDelta.ZIPPhotosDownloaded += int64(photoCount)
+		s.secCur.zipDL++
+		s.secCur.zipPhotos += int64(photoCount)
 		if totalBytes > 0 {
 			s.pendingDelta.DownloadBytes += totalBytes
+			s.secCur.dlBytes += totalBytes
 		}
 	}
 }
@@ -377,7 +458,7 @@ func (s *TelemetryService) flushHourlyDelta(ctx context.Context) {
 func (s *TelemetryService) collectOnce(ctx context.Context) {
 	now := time.Now().UTC()
 
-	// 1. DB Ping
+	// 1. DB Ping (every 1s, sub-millisecond local bridge)
 	dbStart := time.Now()
 	dbErr := s.pool.Ping(ctx)
 	dbPingMs := float64(time.Since(dbStart).Microseconds()) / 1000.0
@@ -385,13 +466,29 @@ func (s *TelemetryService) collectOnce(ctx context.Context) {
 		dbPingMs = 9999
 	}
 
-	// 2. Worker Ping & Resource/GPU Telemetry
-	workerTele := s.probeWorker(ctx)
+	s.mu.Lock()
+	needWorker := s.lastWorkerAt.IsZero() || now.Sub(s.lastWorkerAt) >= 1800*time.Millisecond
+	needSlow := s.lastSlowProbe.IsZero() || now.Sub(s.lastSlowProbe) >= 5*time.Second
+	workerTele := s.cachedWorker
+	wanPingMs := s.cachedWANMs
+	wanOK := s.cachedWANOK
+	ssdDisk := s.cachedSSD
+	hddDisk := s.cachedHDD
+	s.mu.Unlock()
 
-	// 3. WAN External TCP Ping (Cloudflare DNS 1.1.1.1:53)
-	wanPingMs, wanOK := probeTCPPing("1.1.1.1:53", 1500*time.Millisecond)
+	// 2. Worker Ping & Resource/GPU Telemetry (every 2s)
+	if needWorker {
+		workerTele = s.probeWorker(ctx)
+	}
 
-	// 4. Linux /proc & cgroup CPU, RAM, Network
+	// 3. WAN External TCP Ping & Disk Usage (every 5s to stay lightweight)
+	if needSlow {
+		wanPingMs, wanOK = probeTCPPing("1.1.1.1:53", 1200*time.Millisecond)
+		ssdDisk = storage.StatDiskUsage(s.fs.ThumbDir())
+		hddDisk = storage.StatDiskUsage(s.fs.OriginalsDir())
+	}
+
+	// 4. Linux /proc & cgroup CPU, RAM, Network (every 1s — zero I/O wait)
 	cpuTotal, cpuIdle, okProcCPU := readProcStatCPU()
 	cgroupUsec, cgroupQuotaCores := readCgroupCPU()
 	l1, l5, l15 := readLoadAvg()
@@ -410,14 +507,21 @@ func (s *TelemetryService) collectOnce(ctx context.Context) {
 	var memStats runtime.MemStats
 	runtime.ReadMemStats(&memStats)
 
-	// 5. Disk usage (SSD Primary SSD mounted at thumb/ & HDD Originals)
-	ssdDisk := storage.StatDiskUsage(s.fs.ThumbDir())
-	hddDisk := storage.StatDiskUsage(s.fs.OriginalsDir())
-
-	// 6. DB Pool Stats
+	// 5. DB Pool Stats
 	poolStat := s.pool.Stat()
 
 	s.mu.Lock()
+	if needWorker {
+		s.cachedWorker = workerTele
+		s.lastWorkerAt = now
+	}
+	if needSlow {
+		s.cachedWANMs = wanPingMs
+		s.cachedWANOK = wanOK
+		s.cachedSSD = ssdDisk
+		s.cachedHDD = hddDisk
+		s.lastSlowProbe = now
+	}
 
 	// Compute CPU deltas
 	sysCPUPct := 0.0
@@ -595,9 +699,163 @@ func (s *TelemetryService) collectOnce(ctx context.Context) {
 	if activeVisitors > s.pendingDelta.PeakActiveVisitors {
 		s.pendingDelta.PeakActiveVisitors = activeVisitors
 	}
-	shouldSaveSample := now.Sub(s.lastSampleSaved) >= 55*time.Second
-	if shouldSaveSample {
+
+	// Drain exact 1-second counters and append to 3600-second high-res RAM ring buffer
+	sc := s.secCur
+	s.secCur = secCounters{}
+	if inFlight > sc.peakInFlight {
+		sc.peakInFlight = inFlight
+	}
+	secAvgLat := apiAvgMs
+	if sc.latCount > 0 {
+		secAvgLat = sc.latSum / float64(sc.latCount)
+	}
+	secPeakLat := sc.peakLatMs
+	if secPeakLat < apiP95Ms && sc.latCount == 0 {
+		secPeakLat = apiP95Ms
+	}
+
+	secEpoch := now.Unix()
+	secTime := time.Unix(secEpoch, 0).UTC()
+	ringEntry := ring1sEntry{
+		epoch: secEpoch,
+		health: domain.HealthSamplePoint{
+			SampledAt:        secTime,
+			CPUPct:           snapshot.HostCPUPct,
+			APICPUPct:        snapshot.ContainerCPUPct,
+			APIMemBytes:      int64(snapshot.ContainerRAMBytes),
+			LoadAvg1:         snapshot.LoadAvg1,
+			RAMPct:           snapshot.HostRAMPct,
+			GoGoroutines:     snapshot.GoGoroutines,
+			DBPoolAcquired:   int(snapshot.DBPoolAcquired),
+			DBPoolIdle:       int(snapshot.DBPoolIdle),
+			NetRxBps:         int64(snapshot.NetRxBps),
+			NetTxBps:         int64(snapshot.NetTxBps),
+			DBPingMs:         snapshot.DBPingMs,
+			WorkerPingMs:     snapshot.WorkerPingMs,
+			WANPingMs:        snapshot.WANPingMs,
+			APIAvgMs:         round1(secAvgLat),
+			APIP95Ms:         round1(secPeakLat),
+			ActiveVisitors:   activeVisitors,
+			InFlightRequests: int(sc.peakInFlight),
+			ActiveZIPStreams: int(activeZIPs),
+			WorkerCPUPct:     round1(workerTele.CPUPct),
+			WorkerMemBytes:   int64(workerTele.MemUsedBytes),
+			GPUUtilPct:       round1(workerTele.GPUUtilPct),
+			GPUMemUsedMB:     workerTele.GPUMemUsedMB,
+			GPUTempC:         workerTele.GPUTempC,
+			Errors4xx:        int(sc.err4xx),
+			Errors5xx:        int(sc.err5xx),
+			CongestionLevel:  level,
+		},
+		traffic: domain.TrafficBucket{
+			BucketStart:         secTime,
+			RequestsTotal:       sc.reqs,
+			PageViews:           sc.views,
+			UniqueVisitors:      activeVisitors,
+			SingleDownloads:     sc.singleDL,
+			ZIPDownloads:        sc.zipDL,
+			ZIPPhotosDownloaded: sc.zipPhotos,
+			TotalDownloads:      sc.singleDL + sc.zipPhotos,
+			DownloadBytes:       sc.dlBytes,
+			PeakActiveVisitors:  activeVisitors,
+			PeakInFlight:        int(sc.peakInFlight),
+			AvgLatencyMs:        round1(secAvgLat),
+			P95LatencyMs:        round1(secPeakLat),
+			Errors4xx:           sc.err4xx,
+			Errors5xx:           sc.err5xx,
+		},
+	}
+	if len(s.ring1s) > 0 && s.ring1s[len(s.ring1s)-1].epoch == secEpoch {
+		s.ring1s[len(s.ring1s)-1] = ringEntry
+	} else {
+		s.ring1s = append(s.ring1s, ringEntry)
+		if len(s.ring1s) > 3600 {
+			s.ring1s = s.ring1s[len(s.ring1s)-3600:]
+		}
+	}
+
+	// Merge 1-second peaks into the 10-second DB persistence accumulator so brief 1s spikes are NEVER lost in PostgreSQL!
+	if s.persistPeak == nil {
+		cp := snapshot
+		cp.APIP95Ms = round1(secPeakLat)
+		cp.InFlightRequests = sc.peakInFlight
+		s.persistPeak = &cp
+	} else {
+		p := s.persistPeak
+		p.SampledAt = now
+		if snapshot.HostCPUPct > p.HostCPUPct {
+			p.HostCPUPct = snapshot.HostCPUPct
+		}
+		if snapshot.ContainerCPUPct > p.ContainerCPUPct {
+			p.ContainerCPUPct = snapshot.ContainerCPUPct
+		}
+		if snapshot.LoadAvg1 > p.LoadAvg1 {
+			p.LoadAvg1 = snapshot.LoadAvg1
+		}
+		if snapshot.HostRAMUsedBytes > p.HostRAMUsedBytes {
+			p.HostRAMUsedBytes = snapshot.HostRAMUsedBytes
+			p.HostRAMPct = snapshot.HostRAMPct
+		}
+		if snapshot.NetRxBps > p.NetRxBps {
+			p.NetRxBps = snapshot.NetRxBps
+		}
+		if snapshot.NetTxBps > p.NetTxBps {
+			p.NetTxBps = snapshot.NetTxBps
+		}
+		if snapshot.DBPingMs > p.DBPingMs {
+			p.DBPingMs = snapshot.DBPingMs
+		}
+		if snapshot.WorkerPingMs > p.WorkerPingMs {
+			p.WorkerPingMs = snapshot.WorkerPingMs
+		}
+		if snapshot.WANPingMs > p.WANPingMs {
+			p.WANPingMs = snapshot.WANPingMs
+		}
+		if secPeakLat > p.APIP95Ms {
+			p.APIP95Ms = round1(secPeakLat)
+		}
+		p.APIAvgMs = snapshot.APIAvgMs
+		if activeVisitors > p.ActiveVisitors {
+			p.ActiveVisitors = activeVisitors
+		}
+		if sc.peakInFlight > p.InFlightRequests {
+			p.InFlightRequests = sc.peakInFlight
+		}
+		if activeZIPs > p.ActiveZIPStreams {
+			p.ActiveZIPStreams = activeZIPs
+		}
+		if snapshot.DBPoolAcquired > p.DBPoolAcquired {
+			p.DBPoolAcquired = snapshot.DBPoolAcquired
+		}
+		if snapshot.Worker.CPUPct > p.Worker.CPUPct {
+			p.Worker.CPUPct = snapshot.Worker.CPUPct
+		}
+		if snapshot.Worker.GPUUtilPct > p.Worker.GPUUtilPct {
+			p.Worker.GPUUtilPct = snapshot.Worker.GPUUtilPct
+		}
+		if snapshot.Worker.GPUMemUsedMB > p.Worker.GPUMemUsedMB {
+			p.Worker.GPUMemUsedMB = snapshot.Worker.GPUMemUsedMB
+		}
+		if snapshot.Worker.GPUTempC > p.Worker.GPUTempC {
+			p.Worker.GPUTempC = snapshot.Worker.GPUTempC
+		}
+		p.CongestionLevel = level
+	}
+	s.persistErr4xx += int(sc.err4xx)
+	s.persistErr5xx += int(sc.err5xx)
+
+	var sampleToSave *domain.SystemLiveMetrics
+	var saveErr4xx, saveErr5xx int
+	if s.lastSampleSaved.IsZero() || now.Sub(s.lastSampleSaved) >= 10*time.Second {
 		s.lastSampleSaved = now
+		cp := *s.persistPeak
+		sampleToSave = &cp
+		saveErr4xx = s.persistErr4xx
+		saveErr5xx = s.persistErr5xx
+		s.persistPeak = nil
+		s.persistErr4xx = 0
+		s.persistErr5xx = 0
 	}
 	shouldPrune := now.Sub(s.lastPruned) >= 6*time.Hour
 	if shouldPrune {
@@ -605,8 +863,8 @@ func (s *TelemetryService) collectOnce(ctx context.Context) {
 	}
 	s.mu.Unlock()
 
-	if shouldSaveSample {
-		if err := s.repo.InsertHealthSample(ctx, snapshot, int(err4xxCount), int(err5xxCount)); err != nil {
+	if sampleToSave != nil {
+		if err := s.repo.InsertHealthSample(ctx, *sampleToSave, saveErr4xx, saveErr5xx); err != nil {
 			s.log.Warn("failed saving system health sample", "error", err.Error())
 		}
 	}
@@ -734,119 +992,293 @@ func (s *TelemetryService) UpdateCongestionSettings(ctx context.Context, next do
 
 func ParseTelemetryRangeDuration(rangeParam string) (rangeKey string, duration time.Duration, bucketSec int64, points int, labelFmt string) {
 	switch rangeParam {
+	case "1m":
+		return "1m", time.Minute, 1, 60, "15:04:05"
+	case "5m":
+		return "5m", 5 * time.Minute, 2, 150, "15:04:05"
+	case "15m":
+		return "15m", 15 * time.Minute, 5, 180, "15:04:05"
 	case "1h":
-		return "1h", time.Hour, 60, 60, "15:04"
+		return "1h", time.Hour, 20, 180, "15:04:05"
 	case "4h":
-		return "4h", 4 * time.Hour, 300, 48, "15:04"
+		return "4h", 4 * time.Hour, 120, 120, "15:04"
 	case "12h":
-		return "12h", 12 * time.Hour, 900, 48, "15:04"
+		return "12h", 12 * time.Hour, 300, 144, "15:04"
 	case "24h":
-		return "24h", 24 * time.Hour, 3600, 24, "15:00"
+		return "24h", 24 * time.Hour, 600, 144, "15:04"
 	case "3d":
-		return "3d", 3 * 24 * time.Hour, 3 * 3600, 24, "02/01 15:00"
+		return "3d", 3 * 24 * time.Hour, 1800, 144, "02/01 15:04"
 	case "7d":
-		return "7d", 7 * 24 * time.Hour, 6 * 3600, 28, "02/01 15:00"
+		return "7d", 7 * 24 * time.Hour, 3600, 168, "02/01 15:00"
 	case "14d":
-		return "14d", 14 * 24 * time.Hour, 24 * 3600, 14, "02/01"
+		return "14d", 14 * 24 * time.Hour, 7200, 168, "02/01 15:00"
 	case "30d":
-		return "30d", 30 * 24 * time.Hour, 24 * 3600, 30, "02/01"
+		return "30d", 30 * 24 * time.Hour, 14400, 180, "02/01 15:00"
 	case "90d":
 		return "90d", 90 * 24 * time.Hour, 24 * 3600, 90, "02/01"
 	default:
-		return "24h", 24 * time.Hour, 3600, 24, "15:00"
+		return "15m", 15 * time.Minute, 5, 180, "15:04:05"
 	}
 }
 
+func chooseCustomBucket(dur time.Duration) (bucketSec int64, labelFmt string) {
+	secs := int64(dur.Seconds())
+	if secs < 30 {
+		secs = 30
+	}
+	// Target ~150 crisp points across any custom time window
+	candidates := []int64{1, 2, 5, 10, 15, 20, 30, 60, 120, 300, 600, 900, 1800, 3600, 7200, 14400, 21600, 43200, 86400}
+	bucketSec = 86400
+	for _, c := range candidates {
+		if secs/c <= 180 {
+			bucketSec = c
+			break
+		}
+	}
+	switch {
+	case bucketSec < 60:
+		labelFmt = "15:04:05"
+	case secs <= 24*3600:
+		labelFmt = "15:04"
+	case bucketSec < 86400:
+		labelFmt = "02/01 15:04"
+	default:
+		labelFmt = "02/01"
+	}
+	return bucketSec, labelFmt
+}
+
+func (s *TelemetryService) snapshotRingBuckets(startEpoch, endEpoch, bucketSec int64) (map[int64]domain.HealthSamplePoint, map[int64]domain.TrafficBucket) {
+	s.mu.Lock()
+	ringCopy := make([]ring1sEntry, len(s.ring1s))
+	copy(ringCopy, s.ring1s)
+	s.mu.Unlock()
+
+	hMap := make(map[int64]domain.HealthSamplePoint)
+	tMap := make(map[int64]domain.TrafficBucket)
+	hCounts := make(map[int64]int)
+	tLatWeight := make(map[int64]float64)
+	tLatCnt := make(map[int64]int64)
+
+	for _, e := range ringCopy {
+		if e.epoch < startEpoch || e.epoch > endEpoch+bucketSec-1 {
+			continue
+		}
+		bEp := (e.epoch / bucketSec) * bucketSec
+
+		// Peak-preserving health merge (MAX for spikes, AVG for RAM & API Avg)
+		curH, okH := hMap[bEp]
+		if !okH {
+			curH = e.health
+			curH.SampledAt = time.Unix(bEp, 0).UTC()
+			hCounts[bEp] = 1
+		} else {
+			c := hCounts[bEp]
+			if e.health.CPUPct > curH.CPUPct {
+				curH.CPUPct = e.health.CPUPct
+			}
+			if e.health.APICPUPct > curH.APICPUPct {
+				curH.APICPUPct = e.health.APICPUPct
+			}
+			if e.health.LoadAvg1 > curH.LoadAvg1 {
+				curH.LoadAvg1 = e.health.LoadAvg1
+			}
+			curH.RAMPct = (curH.RAMPct*float64(c) + e.health.RAMPct) / float64(c+1)
+			if e.health.GoGoroutines > curH.GoGoroutines {
+				curH.GoGoroutines = e.health.GoGoroutines
+			}
+			if e.health.DBPoolAcquired > curH.DBPoolAcquired {
+				curH.DBPoolAcquired = e.health.DBPoolAcquired
+			}
+			if e.health.NetRxBps > curH.NetRxBps {
+				curH.NetRxBps = e.health.NetRxBps
+			}
+			if e.health.NetTxBps > curH.NetTxBps {
+				curH.NetTxBps = e.health.NetTxBps
+			}
+			if e.health.DBPingMs > curH.DBPingMs {
+				curH.DBPingMs = e.health.DBPingMs
+			}
+			if e.health.WorkerPingMs > curH.WorkerPingMs {
+				curH.WorkerPingMs = e.health.WorkerPingMs
+			}
+			if e.health.WANPingMs > curH.WANPingMs {
+				curH.WANPingMs = e.health.WANPingMs
+			}
+			curH.APIAvgMs = (curH.APIAvgMs*float64(c) + e.health.APIAvgMs) / float64(c+1)
+			if e.health.APIP95Ms > curH.APIP95Ms {
+				curH.APIP95Ms = e.health.APIP95Ms
+			}
+			if e.health.ActiveVisitors > curH.ActiveVisitors {
+				curH.ActiveVisitors = e.health.ActiveVisitors
+			}
+			if e.health.InFlightRequests > curH.InFlightRequests {
+				curH.InFlightRequests = e.health.InFlightRequests
+			}
+			if e.health.ActiveZIPStreams > curH.ActiveZIPStreams {
+				curH.ActiveZIPStreams = e.health.ActiveZIPStreams
+			}
+			if e.health.WorkerCPUPct > curH.WorkerCPUPct {
+				curH.WorkerCPUPct = e.health.WorkerCPUPct
+			}
+			if e.health.WorkerMemBytes > curH.WorkerMemBytes {
+				curH.WorkerMemBytes = e.health.WorkerMemBytes
+			}
+			if e.health.APIMemBytes > curH.APIMemBytes {
+				curH.APIMemBytes = e.health.APIMemBytes
+			}
+			if e.health.GPUUtilPct > curH.GPUUtilPct {
+				curH.GPUUtilPct = e.health.GPUUtilPct
+			}
+			if e.health.GPUMemUsedMB > curH.GPUMemUsedMB {
+				curH.GPUMemUsedMB = e.health.GPUMemUsedMB
+			}
+			if e.health.GPUTempC > curH.GPUTempC {
+				curH.GPUTempC = e.health.GPUTempC
+			}
+			curH.Errors4xx += e.health.Errors4xx
+			curH.Errors5xx += e.health.Errors5xx
+			hCounts[bEp] = c + 1
+		}
+		hMap[bEp] = curH
+
+		// Traffic merge
+		curT, okT := tMap[bEp]
+		if !okT {
+			curT = e.traffic
+			curT.BucketStart = time.Unix(bEp, 0).UTC()
+		} else {
+			curT.RequestsTotal += e.traffic.RequestsTotal
+			curT.PageViews += e.traffic.PageViews
+			if e.traffic.UniqueVisitors > curT.UniqueVisitors {
+				curT.UniqueVisitors = e.traffic.UniqueVisitors
+			}
+			curT.SingleDownloads += e.traffic.SingleDownloads
+			curT.ZIPDownloads += e.traffic.ZIPDownloads
+			curT.ZIPPhotosDownloaded += e.traffic.ZIPPhotosDownloaded
+			curT.TotalDownloads += e.traffic.TotalDownloads
+			curT.DownloadBytes += e.traffic.DownloadBytes
+			if e.traffic.PeakActiveVisitors > curT.PeakActiveVisitors {
+				curT.PeakActiveVisitors = e.traffic.PeakActiveVisitors
+			}
+			if e.traffic.PeakInFlight > curT.PeakInFlight {
+				curT.PeakInFlight = e.traffic.PeakInFlight
+			}
+			if e.traffic.P95LatencyMs > curT.P95LatencyMs {
+				curT.P95LatencyMs = e.traffic.P95LatencyMs
+			}
+			curT.Errors4xx += e.traffic.Errors4xx
+			curT.Errors5xx += e.traffic.Errors5xx
+		}
+		if e.traffic.RequestsTotal > 0 && e.traffic.AvgLatencyMs > 0 {
+			tLatWeight[bEp] += e.traffic.AvgLatencyMs * float64(e.traffic.RequestsTotal)
+			tLatCnt[bEp] += e.traffic.RequestsTotal
+			curT.AvgLatencyMs = round1(tLatWeight[bEp] / float64(tLatCnt[bEp]))
+		}
+		tMap[bEp] = curT
+	}
+
+	return hMap, tMap
+}
+
 func (s *TelemetryService) GetAdminOverview(ctx context.Context, rangeParam string) (*domain.AdminTelemetryOverview, error) {
+	return s.GetAdminOverviewWithBounds(ctx, rangeParam, nil, nil)
+}
+
+func (s *TelemetryService) GetAdminOverviewWithBounds(ctx context.Context, rangeParam string, fromPtr, toPtr *time.Time) (*domain.AdminTelemetryOverview, error) {
 	// Flush current pending delta first so charts always include latest numbers
 	s.flushHourlyDelta(ctx)
 
-	rangeKey, dur, bucketSec, points, labelFmt := ParseTelemetryRangeDuration(rangeParam)
 	nowUTC := time.Now().UTC()
-	nowLocal := nowUTC.In(s.loc)
-	sinceUTC := nowUTC.Add(-dur)
+	isCustom := false
+	var rangeKey string
+	var dur time.Duration
+	var bucketSec int64
+	var points int
+	var labelFmt string
+	var fromUTC, toUTC time.Time
 
-	var series []domain.TrafficBucket
+	if fromPtr != nil && toPtr != nil && toPtr.After(*fromPtr) {
+		isCustom = true
+		rangeKey = "custom"
+		fromUTC = fromPtr.UTC()
+		toUTC = toPtr.UTC()
+		if toUTC.After(nowUTC) {
+			toUTC = nowUTC
+		}
+		if toUTC.Sub(fromUTC) > 90*24*time.Hour {
+			fromUTC = toUTC.Add(-90 * 24 * time.Hour)
+		}
+		if toUTC.Sub(fromUTC) < 30*time.Second {
+			fromUTC = toUTC.Add(-30 * time.Second)
+		}
+		dur = toUTC.Sub(fromUTC)
+		bucketSec, labelFmt = chooseCustomBucket(dur)
+		startEpoch := (fromUTC.Unix() / bucketSec) * bucketSec
+		endEpoch := (toUTC.Unix() / bucketSec) * bucketSec
+		points = int((endEpoch-startEpoch)/bucketSec) + 1
+		if points < 2 {
+			points = 2
+		}
+		if points > 240 {
+			points = 240
+		}
+	} else {
+		rangeKey, dur, bucketSec, points, labelFmt = ParseTelemetryRangeDuration(rangeParam)
+		toUTC = nowUTC
+		fromUTC = nowUTC.Add(-dur)
+	}
 
-	switch rangeKey {
-	case "1h", "4h", "12h":
-		// High-resolution sub-hour traffic directly from comprehensive activity logs
-		endEpoch := (nowUTC.Unix() / bucketSec) * bucketSec
-		startEpoch := endEpoch - int64(points-1)*bucketSec
-		sinceUTC = time.Unix(startEpoch, 0).UTC()
-		byEpoch, err := s.repo.ListBucketedTrafficFromLogs(ctx, sinceUTC, bucketSec)
-		if err != nil {
-			byEpoch = map[int64]domain.TrafficBucket{}
+	endEpoch := (toUTC.Unix() / bucketSec) * bucketSec
+	startEpoch := endEpoch - int64(points-1)*bucketSec
+	alignedFrom := time.Unix(startEpoch, 0).UTC()
+	alignedTo := time.Unix(endEpoch+bucketSec-1, 0).UTC()
+	if alignedTo.After(nowUTC) {
+		alignedTo = nowUTC
+	}
+
+	// Pull live 1s RAM ring buffer whenever the window overlaps the last 65 minutes
+	ringCutoff := nowUTC.Add(-65 * time.Minute)
+	var ringHealth map[int64]domain.HealthSamplePoint
+	var ringTraffic map[int64]domain.TrafficBucket
+	useLiveRing := !alignedTo.Before(ringCutoff) && bucketSec <= 300
+	if useLiveRing {
+		ringHealth, ringTraffic = s.snapshotRingBuckets(startEpoch, endEpoch, bucketSec)
+	}
+
+	// 1. Build Traffic Series (high-res RAM ring for live sub-hour, activity_logs for <=72h, hourly_stats for >72h)
+	var dbTraffic map[int64]domain.TrafficBucket
+	if dur <= 72*time.Hour {
+		if m, err := s.repo.ListBucketedTrafficFromLogsRange(ctx, alignedFrom, alignedTo, bucketSec); err == nil {
+			dbTraffic = m
 		}
-		series = make([]domain.TrafficBucket, 0, points)
-		for i := 0; i < points; i++ {
-			ep := startEpoch + int64(i)*bucketSec
-			t := time.Unix(ep, 0).UTC()
-			b, ok := byEpoch[ep]
-			if !ok {
-				b = domain.TrafficBucket{BucketStart: t}
+	} else {
+		if m, err := s.repo.ListBucketedHourlyStatsRange(ctx, alignedFrom, alignedTo, bucketSec); err == nil {
+			dbTraffic = m
+		}
+	}
+
+	series := make([]domain.TrafficBucket, 0, points)
+	for i := 0; i < points; i++ {
+		ep := startEpoch + int64(i)*bucketSec
+		t := time.Unix(ep, 0).UTC()
+		b, ok := dbTraffic[ep]
+		if useLiveRing {
+			if rb, rOk := ringTraffic[ep]; rOk {
+				// Prefer ring buffer when bucket is sub-minute or when ring has fresher live data
+				if !ok || bucketSec < 60 || rb.RequestsTotal >= b.RequestsTotal {
+					b = rb
+					ok = true
+				}
 			}
-			b.Label = t.In(s.loc).Format(labelFmt)
-			series = append(series, b)
 		}
-	case "24h":
-		endHour := nowUTC.Truncate(time.Hour)
-		startHour := endHour.Add(-23 * time.Hour)
-		sinceUTC = startHour
-		byUnix, err := s.repo.ListHourlyStats(ctx, startHour)
-		if err != nil {
-			return nil, err
+		if !ok {
+			b = domain.TrafficBucket{BucketStart: t}
 		}
-		series = make([]domain.TrafficBucket, 0, 24)
-		for i := 0; i < 24; i++ {
-			t := startHour.Add(time.Duration(i) * time.Hour)
-			b, ok := byUnix[t.Unix()]
-			if !ok {
-				b = domain.TrafficBucket{BucketStart: t}
-			}
-			b.Label = t.In(s.loc).Format("15:00")
-			series = append(series, b)
-		}
-	case "3d", "7d":
-		endEpoch := (nowUTC.Unix() / bucketSec) * bucketSec
-		startEpoch := endEpoch - int64(points-1)*bucketSec
-		sinceUTC = time.Unix(startEpoch, 0).UTC()
-		byEpoch, err := s.repo.ListBucketedHourlyStats(ctx, sinceUTC, bucketSec)
-		if err != nil {
-			return nil, err
-		}
-		series = make([]domain.TrafficBucket, 0, points)
-		for i := 0; i < points; i++ {
-			ep := startEpoch + int64(i)*bucketSec
-			t := time.Unix(ep, 0).UTC()
-			b, ok := byEpoch[ep]
-			if !ok {
-				b = domain.TrafficBucket{BucketStart: t}
-			}
-			b.Label = t.In(s.loc).Format(labelFmt)
-			series = append(series, b)
-		}
-	default:
-		// 14d, 30d, 90d daily buckets in local timezone
-		days := points
-		todayStart := time.Date(nowLocal.Year(), nowLocal.Month(), nowLocal.Day(), 0, 0, 0, 0, s.loc)
-		startDay := todayStart.AddDate(0, 0, -(days - 1))
-		sinceUTC = startDay.UTC()
-		byDay, err := s.repo.ListDailyStats(ctx, startDay, s.cfg.AppTimezone)
-		if err != nil {
-			return nil, err
-		}
-		series = make([]domain.TrafficBucket, 0, days)
-		for i := 0; i < days; i++ {
-			d := startDay.AddDate(0, 0, i)
-			key := d.Format("2006-01-02")
-			b, ok := byDay[key]
-			if !ok {
-				b = domain.TrafficBucket{BucketStart: d.UTC()}
-			}
-			b.Label = d.Format("02/01")
-			series = append(series, b)
-		}
+		b.Label = t.In(s.loc).Format(labelFmt)
+		b.AvgLatencyMs = round1(b.AvgLatencyMs)
+		b.P95LatencyMs = round1(b.P95LatencyMs)
+		series = append(series, b)
 	}
 
 	var totals domain.TrafficSummaryTotals
@@ -874,49 +1306,77 @@ func (s *TelemetryService) GetAdminOverview(ctx context.Context, rangeParam stri
 		totals.AvgLatencyMs = round1(latWeightedSum / float64(latWeightCount))
 	}
 
-	// Build persisted hardware/ping/GPU/network health history aligned to the exact selected range!
-	endHealthEpoch := (nowUTC.Unix() / bucketSec) * bucketSec
-	startHealthEpoch := endHealthEpoch - int64(points-1)*bucketSec
-	healthMap, hErr := s.repo.ListBucketedHealthSamples(ctx, time.Unix(startHealthEpoch, 0).UTC(), bucketSec)
+	// 2. Build Peak-Preserving Hardware / Ping / GPU / Network Health Series
+	healthMap, hErr := s.repo.ListBucketedHealthSamplesRange(ctx, alignedFrom, alignedTo, bucketSec)
 	healthHistory := make([]domain.HealthSamplePoint, 0, points)
-	if hErr == nil {
-		for i := 0; i < points; i++ {
-			ep := startHealthEpoch + int64(i)*bucketSec
-			t := time.Unix(ep, 0).UTC()
-			pt, ok := healthMap[ep]
-			if !ok {
-				pt = domain.HealthSamplePoint{
-					SampledAt:       t,
-					CongestionLevel: domain.CongestionNormal,
+	for i := 0; i < points; i++ {
+		ep := startEpoch + int64(i)*bucketSec
+		t := time.Unix(ep, 0).UTC()
+		var pt domain.HealthSamplePoint
+		var ok bool
+		if hErr == nil {
+			pt, ok = healthMap[ep]
+		}
+		if useLiveRing {
+			if rpt, rOk := ringHealth[ep]; rOk {
+				if !ok || bucketSec < 60 {
+					pt = rpt
+					ok = true
+				} else {
+					// Merge live peaks into DB bucket so current active minute never lags
+					if rpt.CPUPct > pt.CPUPct {
+						pt.CPUPct = rpt.CPUPct
+					}
+					if rpt.NetRxBps > pt.NetRxBps {
+						pt.NetRxBps = rpt.NetRxBps
+					}
+					if rpt.NetTxBps > pt.NetTxBps {
+						pt.NetTxBps = rpt.NetTxBps
+					}
+					if rpt.APIP95Ms > pt.APIP95Ms {
+						pt.APIP95Ms = rpt.APIP95Ms
+					}
+					if rpt.DBPingMs > pt.DBPingMs {
+						pt.DBPingMs = rpt.DBPingMs
+					}
+					if rpt.GPUUtilPct > pt.GPUUtilPct {
+						pt.GPUUtilPct = rpt.GPUUtilPct
+					}
+					if rpt.InFlightRequests > pt.InFlightRequests {
+						pt.InFlightRequests = rpt.InFlightRequests
+					}
 				}
 			}
-			pt.Label = t.In(s.loc).Format(labelFmt)
-			pt.CPUPct = round1(pt.CPUPct)
-			pt.APICPUPct = round1(pt.APICPUPct)
-			pt.RAMPct = round1(pt.RAMPct)
-			pt.DBPingMs = round1(pt.DBPingMs)
-			pt.WorkerPingMs = round1(pt.WorkerPingMs)
-			pt.WANPingMs = round1(pt.WANPingMs)
-			pt.APIAvgMs = round1(pt.APIAvgMs)
-			pt.APIP95Ms = round1(pt.APIP95Ms)
-			pt.GPUUtilPct = round1(pt.GPUUtilPct)
-			pt.WorkerCPUPct = round1(pt.WorkerCPUPct)
-			healthHistory = append(healthHistory, pt)
 		}
+		if !ok {
+			pt = domain.HealthSamplePoint{
+				SampledAt:       t,
+				CongestionLevel: domain.CongestionNormal,
+			}
+		}
+		pt.Label = t.In(s.loc).Format(labelFmt)
+		pt.CPUPct = round1(pt.CPUPct)
+		pt.APICPUPct = round1(pt.APICPUPct)
+		pt.RAMPct = round1(pt.RAMPct)
+		pt.DBPingMs = round1(pt.DBPingMs)
+		pt.WorkerPingMs = round1(pt.WorkerPingMs)
+		pt.WANPingMs = round1(pt.WANPingMs)
+		pt.APIAvgMs = round1(pt.APIAvgMs)
+		pt.APIP95Ms = round1(pt.APIP95Ms)
+		pt.GPUUtilPct = round1(pt.GPUUtilPct)
+		pt.WorkerCPUPct = round1(pt.WorkerCPUPct)
+		healthHistory = append(healthHistory, pt)
 	}
 
 	topDownloaded, err := s.repo.ListTopDownloadedPhotos(ctx, s.cfg.ImgBaseURL(), 8)
 	if err != nil || topDownloaded == nil {
 		topDownloaded = []domain.TopDownloadedPhoto{}
 	}
-	if series == nil {
-		series = []domain.TrafficBucket{}
-	}
 
 	var analytics *domain.RangeAnalytics
 	var retention *domain.LogRetentionSummary
 	if s.actLogs != nil {
-		if an, err := s.actLogs.Repo().ComputeRangeAnalytics(ctx, sinceUTC); err == nil {
+		if an, err := s.actLogs.Repo().ComputeRangeAnalyticsBetween(ctx, alignedFrom, alignedTo); err == nil {
 			analytics = an
 			if totals.Errors4xx == 0 && an.StatusCodes.Client4xx > 0 {
 				totals.Errors4xx = an.StatusCodes.Client4xx
@@ -934,6 +1394,11 @@ func (s *TelemetryService) GetAdminOverview(ctx context.Context, rangeParam stri
 
 	return &domain.AdminTelemetryOverview{
 		Range:         rangeKey,
+		FromAt:        alignedFrom,
+		ToAt:          alignedTo,
+		BucketSeconds: bucketSec,
+		SamplePoints:  points,
+		IsCustomRange: isCustom,
 		Live:          live,
 		PublicStatus:  s.GetPublicTrafficStatus(),
 		Settings:      cfg,

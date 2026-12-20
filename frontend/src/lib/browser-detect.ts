@@ -12,7 +12,6 @@
  *   GitHub: https://github.com/Choke7850
  * ==============================================================================
  */
-
 export type InAppBrowserId =
   | "line"
   | "instagram"

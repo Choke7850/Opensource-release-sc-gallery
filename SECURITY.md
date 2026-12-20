@@ -1,12 +1,12 @@
 # Security Policy
 
-**SC Gallery — Open-Source / Source-Available Edition (`v2.8.5`)**  
+**SC Gallery — Open-Source / Source-Available Edition (`v3.0.1`)**  
 **Copyright (c) 2026 Surayut Chanthabun (Choke / Choke7850) — ToolsCenter**  
 **License:** PolyForm Noncommercial License 1.0.0 ([LICENSE](./LICENSE))
 
 ---
 
-## Security Architecture Principles (`v2.8.5`)
+## Security Architecture Principles (`v3.0.1`)
 
 1. **Zero-Default Secret & Port Policy**: All secrets, database credentials, hostnames, and internal service ports must be explicitly supplied via `.env` (Compose uses strict `${VAR:?...}` assertions with no unsafe fallback defaults).
 2. **Constant-Time Sensitive Comparisons**: Security-sensitive values (CSRF tokens, session tokens, HMAC signatures, OAuth state/nonce, internal worker/AI tokens, and email domain checks) use constant-time helpers (`backend/internal/security`, Python `hmac.compare_digest`) to mitigate timing side-channels.
@@ -18,13 +18,14 @@
    - Admin routes return `404` on the public host, and `/api/v1/admin/`, `/api/v1/uploads/`, and `/api/v1/photographer/` return `403` at Nginx on the public vhost.
 5. **Internal-Only File Delivery & Decompression Bomb Protection**:
    - Full-resolution originals are served only via Nginx internal `X-Accel-Redirect` (`/_internal_originals_cache/` with automatic `@fallback_hdd_originals`) with full `security_headers.conf` and path-traversal validation.
-   - Image decoding enforces strict pixel limits (`30M` px in Python AI, `20000px / 150MP` + `VIPS_DISC_THRESHOLD=100m` in `libvips`), and Vision AI enforces `use_safetensors=True`.
-6. **Multi-Bucket Rate Limiting & Database Hardening**:
-   - Separate rate/connection limiters protect gallery browsing, OAuth login, ZIP downloads, takedown/issue reports, uploads (`30r/s`, `burst=200`), AI endpoints, and static image CDN (with HSTS).
-   - PostgreSQL enforces `statement_timeout`, `idle_in_transaction_session_timeout`, connection/disconnection audit logging, escaped `ILIKE` queries, and URL-encoded DSN credentials.
-7. **PDPA & Biometric Face-Lock Safeguards**:
+   - Image decoding enforces strict pixel limits (`30M` px in Python AI, `20000px / 150MP` in native C++/CUDA `scphoto_gpu_proc` and `libvips`), and Vision AI enforces `use_safetensors=True`.
+6. **Multi-Bucket Rate Limiting, Anti-Cheat & Database Hardening**:
+   - Separate rate/connection limiters protect gallery browsing, OAuth login, ZIP downloads, takedown/issue reports, uploads (`30r/s`, `burst=200`), AI endpoints, rewards sync (`rewardsSyncRL`: anti-cheat 1 req/4s + strict per-request delta clamps), and static image CDN (with HSTS).
+   - PostgreSQL (`max_connections=300`, isolated `logPool`) enforces `statement_timeout`, `idle_in_transaction_session_timeout`, connection/disconnection audit logging, escaped `ILIKE` queries, URL-encoded DSN credentials, and IPv6-safe `net.JoinHostPort` SMTP dialing.
+7. **PDPA, 3-Angle Face-Lock & Next.js `15.5.31` Patching**:
+   - Frontend runs on **Next.js `15.5.31`** (December 15 security release patching 8 CVEs); standalone production container never runs PostCSS on untrusted user CSS at runtime.
    - GPS and sensitive EXIF metadata are stripped automatically from public gallery renditions.
-   - AI Face Search requires authenticated organizational login with explicit Age 13+ / guardian acknowledgment and biometric consent (`2026-12-v2`), enforces per-user Face-Lock (1 account = 1 owner face, 1 change/7d, 2 changes/30d, auto-ban at 4 mismatch strikes), processes selfies strictly in RAM, and immediately evicts AI vector caches on photo hide/delete.
+   - AI Face Search requires authenticated organizational login with explicit Age 13+ / guardian acknowledgment and biometric consent (`2026-12-v2`), enforces per-user Face-Lock (1 account = 1 owner face, 1 change/7d, 2 changes/30d, auto-ban at 4 mismatch strikes), isolates optional Council Developer Mode behind a strict 2-email Super Admin allowlist, processes selfies strictly in RAM, and immediately evicts AI vector caches on photo hide/delete.
 8. **Isolated External Submissions & Local AI NSFW Screening**:
    - External contributor uploads (`/api/v1/submit/{slug}/upload`) enforce dedicated Nginx (`sc_api_submit`) and Go rate limits, fail-closed `RequireSameOrigin`, `RequireCSRFIfAuthenticated`, atomic `FOR UPDATE` quota enforcement, magic-byte validation, SHA-256 deduplication, and optional 16-character `crypto/rand` link tokens.
    - Unapproved external files are stored strictly inside `quarantine/submissions/` (unmounted in Nginx), scanned locally by `Falconsai/nsfw_image_detection` + Multilingual SigLIP (`use_safetensors=True`), and previewed exclusively to authenticated `admin` / `super_admin` sessions with `Content-Security-Policy: default-src 'none'; sandbox;` and `X-Content-Type-Options: nosniff`.

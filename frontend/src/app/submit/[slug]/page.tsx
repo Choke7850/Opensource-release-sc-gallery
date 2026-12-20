@@ -14,7 +14,6 @@
  *   GitHub: https://github.com/Choke7850
  * ==============================================================================
  */
-
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
@@ -359,7 +358,7 @@ export default function ExternalSubmitPage() {
         </Link>
         <div className="flex items-center gap-2">
           <img
-            src="/logo.svg"
+            src="/logo-96.webp"
             alt="สภานักเรียนโรงเรียนของคุณ (Your School)"
             width={28}
             height={28}

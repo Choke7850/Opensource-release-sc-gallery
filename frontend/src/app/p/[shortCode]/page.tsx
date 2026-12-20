@@ -14,7 +14,6 @@
  *   GitHub: https://github.com/Choke7850
  * ==============================================================================
  */
-
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useParams, useSearchParams } from "next/navigation";
@@ -22,6 +21,7 @@ import { ArrowLeft, Download, Flag, ShieldOff, Copy, Camera, Calendar, Maximize2
 import { InstagramIcon } from "@/components/ui/instagram-icon";
 import { apiFetch, ApiError } from "@/lib/api-client";
 import { formatThaiDateTime } from "@/lib/date-bkk";
+import { notifyPhotosAutoLiked } from "@/lib/smart-download";
 import { formatBytes } from "@/lib/utils";
 import type { PhotoCard } from "@/types/api";
 import { ThemeToggleButton } from "@/components/ui/theme-toggle-button";
@@ -183,6 +183,7 @@ export default function DirectPhotoPage() {
               <div className="flex flex-wrap items-center gap-2">
                 <a
                   href={photo.download_url}
+                  onClick={() => notifyPhotosAutoLiked([photo.id])}
                   className="tabular-nums inline-flex h-10 items-center gap-2 rounded-full bg-[var(--accent-purple)] px-4 text-xs font-semibold text-white hover:bg-[var(--accent-purple-hover)]"
                 >
                   <Download className="h-4 w-4" />

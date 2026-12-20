@@ -14,21 +14,25 @@
  *   GitHub: https://github.com/Choke7850
  * ==============================================================================
  */
-
 import { useEffect, useRef } from "react";
 import { usePathname } from "next/navigation";
+import { useAuth } from "@/hooks/use-auth";
 import { trackClientEvent } from "@/lib/client-telemetry";
+import { isMonitorAccount } from "@/types/api";
 
 /**
  * Records every route navigation (public + admin) into the 90-day system_activity_logs store
  * via a non-blocking sendBeacon call so Super Admin can trace real user & admin journeys.
+ * Disabled completely for dedicated silent monitor accounts.
  */
 export function ClientActivityTracker() {
   const pathname = usePathname();
+  const { user, loading } = useAuth();
   const lastTrackedRef = useRef<string>("");
 
   useEffect(() => {
-    if (!pathname) return;
+    if (!pathname || loading) return;
+    if (isMonitorAccount(user)) return;
     if (pathname === lastTrackedRef.current) return;
     lastTrackedRef.current = pathname;
 
@@ -42,7 +46,7 @@ export function ClientActivityTracker() {
             : "",
       },
     });
-  }, [pathname]);
+  }, [pathname, user, loading]);
 
   return null;
 }

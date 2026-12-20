@@ -1,18 +1,3 @@
-/*
- * ==============================================================================
- * SC Gallery Open-Source / Source-Available Edition
- * Copyright (c) 2026 Surayut Chanthabun (Choke / Choke7850) - ToolsCenter
- * License: PolyForm Noncommercial License 1.0.0 (Non-Commercial Use Only)
- * Repository: https://github.com/Choke7850/Opensource-release-sc-gallery
- * Commercial Licensing & Inquiries:
- *   Email: choke16614@gmail.com | toolscenter.co@gmail.com
- *   Web: https://www.toolscenter.co | https://www.toolscenter.site
- *   Fastwork: https://fastwork.com/user/tool
- *   Instagram: https://www.instagram.com/choke7850 | https://www.instagram.com/toolscenter.site
- *   GitHub: https://github.com/Choke7850
- * ==============================================================================
- */
-
 @import "tailwindcss";
 @import "./tokens.css";
 
@@ -51,6 +36,16 @@
     overflow-x: clip;
     max-width: 100vw;
     -webkit-text-size-adjust: 100%;
+  }
+
+  /* Hide native WebKit/Blink search cancel X so only our bold custom X renders (no duplicate X!) */
+  input[type="search"]::-webkit-search-decoration,
+  input[type="search"]::-webkit-search-cancel-button,
+  input[type="search"]::-webkit-search-results-button,
+  input[type="search"]::-webkit-search-results-decoration {
+    -webkit-appearance: none;
+    appearance: none;
+    display: none;
   }
 }
 

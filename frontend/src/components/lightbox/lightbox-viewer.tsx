@@ -14,7 +14,6 @@
  *   GitHub: https://github.com/Choke7850
  * ==============================================================================
  */
-
 import { useCallback, useEffect, useRef, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import {
@@ -52,6 +51,11 @@ import {
 import { useToast } from "@/components/ui/toast-provider";
 import { StoryShareSheet } from "@/components/lightbox/story-share-sheet";
 import { trackClientEvent } from "@/lib/client-telemetry";
+import { trackRewardSignal } from "@/lib/rewards-tracker";
+import { playLikeSound, playSaveSound, playUnlikeSound } from "@/lib/sound-engine";
+import { TikTokBookmarkButton, TikTokHeartButton } from "@/components/ui/tiktok-action-buttons";
+import type { FaceMatchBox } from "@/lib/face-filter-bus";
+import { FaceCircleOverlay } from "@/components/face/face-circle-overlay";
 
 const MIN_SCALE = 1;
 const MAX_SCALE = 5;
@@ -79,6 +83,8 @@ interface LightboxViewerProps {
   totalCount?: number;
   shuffleMode?: boolean;
   onReshuffle?: () => void;
+  faceMatchMap?: Map<string, FaceMatchBox>;
+  showFaceCircles?: boolean;
 }
 
 type GestureMode = "idle" | "pending" | "swipe-x" | "swipe-y" | "pan" | "pinch";
@@ -119,6 +125,8 @@ export function LightboxViewer({
   totalCount,
   shuffleMode = false,
   onReshuffle,
+  faceMatchMap,
+  showFaceCircles = true,
 }: LightboxViewerProps) {
   const { pushToast } = useToast();
 
@@ -323,6 +331,11 @@ export function LightboxViewer({
         targetId: cur.short_code,
         detail: { event: cur.event.slug, album: cur.album.slug, shuffle: shuffleMode },
       });
+      trackRewardSignal("view", {
+        eventSlug: cur.event.slug,
+        photographerId: cur.photographer.id,
+        orientation: cur.orientation,
+      });
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [photo?.id, resetTrack, resetZoom]);
@@ -448,11 +461,14 @@ export function LightboxViewer({
     [zoomToPoint]
   );
 
-  // Full PC & iPad Keyboard Shortcuts (including +, -, 0 zoom controls)
+  // Full macOS (Cmd ⌘) + Windows (Ctrl) + iPad Keyboard Shortcuts (zoom, like, save, download)
   useEffect(() => {
     if (!photo || storyPhoto) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
+      const mod = e.metaKey || e.ctrlKey;
+      const key = e.key.toLowerCase();
+
       if (e.key === "Escape") {
         if (transformRef.current.scale > 1.05) {
           resetZoom(true);
@@ -473,18 +489,62 @@ export function LightboxViewer({
       } else if (e.key === "0") {
         e.preventDefault();
         resetZoom(true);
-      } else if (e.key.toLowerCase() === "i") {
+      } else if (key === "i" && !mod) {
         setInfoOpen((v) => !v);
+      } else if (key === "l" && !mod && onToggleLike) {
+        e.preventDefault();
+        const currentlyLiked = isLiked?.(photo.id) ?? false;
+        if (!currentlyLiked) {
+          playLikeSound();
+          trackRewardSignal("like", {
+            eventSlug: photo.event.slug,
+            photographerId: photo.photographer.id,
+            orientation: photo.orientation,
+          });
+        } else {
+          playUnlikeSound();
+        }
+        onToggleLike(photo);
+      } else if (key === "b" && !mod && onToggleFavorite) {
+        e.preventDefault();
+        const currentlyFav = isFavorited?.(photo.id) ?? false;
+        if (!currentlyFav) {
+          playSaveSound();
+          trackRewardSignal("save", {
+            eventSlug: photo.event.slug,
+            photographerId: photo.photographer.id,
+            orientation: photo.orientation,
+          });
+        } else {
+          playUnlikeSound();
+        }
+        onToggleFavorite(photo);
       } else if (e.key === " ") {
         e.preventDefault();
         onToggleSelect(photo.id);
-      } else if (e.key.toLowerCase() === "d") {
+      } else if ((key === "d" && !mod) || (mod && key === "s")) {
+        e.preventDefault();
         window.location.href = photo.download_url;
+        onDownloaded?.(photo.id);
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [photo, storyPhoto, goPrev, goNext, onClose, onToggleSelect, resetZoom, stepZoom]);
+  }, [
+    photo,
+    storyPhoto,
+    goPrev,
+    goNext,
+    onClose,
+    onToggleSelect,
+    onToggleLike,
+    onToggleFavorite,
+    isLiked,
+    isFavorited,
+    onDownloaded,
+    resetZoom,
+    stepZoom,
+  ]);
 
   // Lock background scroll while Lightbox is open
   useEffect(() => {
@@ -954,29 +1014,36 @@ export function LightboxViewer({
 
   const renderSlideMedia = (item: PhotoCard, isCurrent: boolean) => {
     const isLoaded = Boolean(loadedMap[item.id]);
+    const faceMatch = showFaceCircles ? faceMatchMap?.get(item.id) : undefined;
+    const aspect = item.width && item.height ? item.width / item.height : 1.5;
     return (
       <div className="relative flex h-full w-full items-center justify-center md:p-12">
-        {!isLoaded && (
-          <img
-            src={item.thumb_url}
-            alt={item.short_code}
-            draggable={false}
-            className="pointer-events-none max-h-full max-w-full object-contain md:rounded-lg"
-          />
-        )}
-        <img
-          ref={isCurrent ? activeImgRef : undefined}
-          src={item.preview_url}
-          alt={`${item.event.title} ${item.short_code}`}
-          draggable={false}
-          onLoad={() =>
-            setLoadedMap((prev) => (prev[item.id] ? prev : { ...prev, [item.id]: true }))
-          }
-          className={cn(
-            "pointer-events-none max-h-full max-w-full object-contain md:rounded-lg",
-            isLoaded ? "opacity-100" : "absolute opacity-0"
+        <div className="relative inline-flex max-h-full max-w-full items-center justify-center">
+          {!isLoaded && (
+            <img
+              src={item.thumb_url}
+              alt={item.short_code}
+              draggable={false}
+              className="pointer-events-none max-h-[88dvh] max-w-full object-contain md:rounded-lg"
+            />
           )}
-        />
+          <img
+            ref={isCurrent ? activeImgRef : undefined}
+            src={item.preview_url}
+            alt={`${item.event.title} ${item.short_code}`}
+            draggable={false}
+            onLoad={() =>
+              setLoadedMap((prev) => (prev[item.id] ? prev : { ...prev, [item.id]: true }))
+            }
+            className={cn(
+              "pointer-events-none max-h-[88dvh] max-w-full object-contain md:rounded-lg",
+              isLoaded ? "opacity-100" : "absolute opacity-0"
+            )}
+          />
+          {faceMatch && (
+            <FaceCircleOverlay match={faceMatch} photoAspect={aspect} size="lg" />
+          )}
+        </div>
       </div>
     );
   };
@@ -1260,41 +1327,59 @@ export function LightboxViewer({
                   </button>
 
                   {onToggleLike && (
-                    <button
-                      type="button"
-                      onClick={() => onToggleLike(photo)}
-                      aria-label={liked ? "ยกเลิกถูกใจรูปนี้" : "ถูกใจรูปนี้"}
+                    <TikTokHeartButton
+                      liked={liked}
+                      count={likeCount}
+                      showCount
+                      size="md"
+                      ariaLabel={`${liked ? "ยกเลิกถูกใจรูปนี้" : "ถูกใจรูปนี้"} (${likeCount.toLocaleString("th-TH")} ถูกใจ)`}
+                      title={`ถูกใจแล้ว ${likeCount.toLocaleString("th-TH")} ครั้ง (กด L)`}
                       className={cn(
-                        "inline-flex h-10 items-center justify-center gap-1 rounded-full px-2.5 text-xs font-semibold transition-all active:scale-90 sm:h-11 sm:px-3",
-                        liked
-                          ? "bg-[var(--accent-rose)] text-white"
-                          : "text-white hover:bg-white/15"
+                        "h-10 sm:h-11",
+                        !liked && "bg-transparent hover:bg-white/15"
                       )}
-                    >
-                      <Heart className={cn("h-4 w-4", liked && "fill-current")} />
-                      {likeCount > 0 && <span className="tabular-nums">{likeCount}</span>}
-                    </button>
+                      onClick={() => {
+                        if (!liked) {
+                          trackRewardSignal("like", {
+                            eventSlug: photo.event.slug,
+                            photographerId: photo.photographer.id,
+                            orientation: photo.orientation,
+                          });
+                        }
+                        onToggleLike(photo);
+                      }}
+                    />
                   )}
 
                   {onToggleFavorite && (
-                    <button
-                      type="button"
-                      onClick={() => onToggleFavorite(photo)}
-                      aria-label={favorited ? "นำออกจากรายการโปรด" : "บันทึกลงรายการโปรด"}
+                    <TikTokBookmarkButton
+                      favorited={favorited}
+                      size="md"
+                      ariaLabel={favorited ? "นำออกจากรายการโปรด" : "บันทึกลงรายการโปรด"}
+                      title={favorited ? "นำออกจากรายการโปรด (กด B)" : "บันทึกลงรายการโปรด (กด B)"}
                       className={cn(
-                        "inline-flex h-10 w-10 items-center justify-center rounded-full transition-all active:scale-90 sm:h-11 sm:w-11",
-                        favorited
-                          ? "bg-amber-500 text-white"
-                          : "text-white hover:bg-white/15"
+                        "h-10 w-10 sm:h-11 sm:w-11",
+                        !favorited && "bg-transparent hover:bg-white/15"
                       )}
-                    >
-                      <Bookmark className={cn("h-4 w-4", favorited && "fill-current")} />
-                    </button>
+                      onClick={() => {
+                        if (!favorited) {
+                          trackRewardSignal("save", {
+                            eventSlug: photo.event.slug,
+                            photographerId: photo.photographer.id,
+                            orientation: photo.orientation,
+                          });
+                        }
+                        onToggleFavorite(photo);
+                      }}
+                    />
                   )}
 
                   <button
                     type="button"
-                    onClick={() => setStoryPhoto(photo)}
+                    onClick={() => {
+                      trackRewardSignal("story", { eventSlug: photo.event.slug });
+                      setStoryPhoto(photo);
+                    }}
                     aria-label="สร้างการ์ดแชร์ลง IG Story"
                     title="การ์ดแชร์ IG Story (9:16)"
                     className="inline-flex h-10 w-10 items-center justify-center gap-1.5 rounded-full text-white transition-all hover:bg-white/15 active:scale-90 sm:h-11 sm:w-auto sm:px-3"

@@ -12,7 +12,6 @@
  *   GitHub: https://github.com/Choke7850
  * ==============================================================================
  */
-
 package config
 
 import "testing"
@@ -24,8 +23,8 @@ func TestForbiddenPortsRejected(t *testing.T) {
 			t.Fatalf("expected forbidden port %s to be rejected", banned)
 		}
 	}
-	t.Setenv("TEST_PORT", "8083")
-	if p, err := reqPort("TEST_PORT"); err != nil || p != 8083 {
-		t.Fatalf("expected custom port 8083 to pass, got p=%d err=%v", p, err)
+	t.Setenv("TEST_PORT", "16103")
+	if p, err := reqPort("TEST_PORT"); err != nil || p != 16103 {
+		t.Fatalf("expected custom port 16103 to pass, got p=%d err=%v", p, err)
 	}
 }

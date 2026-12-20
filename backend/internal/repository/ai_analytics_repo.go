@@ -12,7 +12,6 @@
  *   GitHub: https://github.com/Choke7850
  * ==============================================================================
  */
-
 package repository
 
 import (
@@ -516,12 +515,12 @@ func (r *VisionRepo) GetAIUsageAnalytics(ctx context.Context, rangeKey string) (
 		}
 		return classList[i].ClassRoom < classList[j].ClassRoom
 	})
-	if len(classList) > 15 {
-		classList = classList[:15]
+	if len(classList) > 50 {
+		classList = classList[:50]
 	}
 	out.TopClassrooms = classList
 
-	// Top Queries
+	// Top Queries (up to 200 so Admin can show Top 20 + Expand All)
 	qList := make([]domain.AIUsageQueryStat, 0, len(queryMap))
 	for q, ta := range queryMap {
 		qList = append(qList, domain.AIUsageQueryStat{
@@ -536,12 +535,12 @@ func (r *VisionRepo) GetAIUsageAnalytics(ctx context.Context, rangeKey string) (
 		}
 		return qList[i].Query < qList[j].Query
 	})
-	if len(qList) > 15 {
-		qList = qList[:15]
+	if len(qList) > 200 {
+		qList = qList[:200]
 	}
 	out.TopQueries = qList
 
-	// Top Categories
+	// Top Categories (up to 100 so Admin can inspect all popular granular categories)
 	cList := make([]domain.AIUsageCategoryStat, 0, len(catMap))
 	for c, ta := range catMap {
 		cList = append(cList, domain.AIUsageCategoryStat{
@@ -556,8 +555,8 @@ func (r *VisionRepo) GetAIUsageAnalytics(ctx context.Context, rangeKey string) (
 		}
 		return cList[i].Category < cList[j].Category
 	})
-	if len(cList) > 10 {
-		cList = cList[:10]
+	if len(cList) > 100 {
+		cList = cList[:100]
 	}
 	out.TopCategories = cList
 

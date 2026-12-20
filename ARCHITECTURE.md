@@ -1,6 +1,6 @@
 # System Architecture
 
-**SC Gallery — Open-Source / Source-Available Edition (`v2.8.5`)**  
+**SC Gallery — Open-Source / Source-Available Edition (`v3.0.1`)**  
 **Copyright (c) 2026 Surayut Chanthabun (Choke / Choke7850) — ToolsCenter**  
 **License:** PolyForm Noncommercial License 1.0.0 ([LICENSE](./LICENSE))
 
@@ -18,7 +18,7 @@ flowchart TD
     Proxy -->|"Static WebP & X-Accel-Redirect"| Media["SSD Cache & HDD Archive Volumes"]
     API --> DB[("PostgreSQL 16 (scphoto_data)")]
     API -->|"Face, Vision & NSFW AI"| Face["Python InsightFace + SigLIP + ViT NSFW Service (scphoto_data)"]
-    Worker["Go Media Worker + Sequential HDD Archiver (scphoto_data)"] --> DB
+    Worker["Go Media Worker + C++/CUDA GPU Proc + NVML Probe (scphoto_data)"] --> DB
     Worker --> Media
     Face -->|"Read-Only Previews & Quarantine"| Media
 ```
@@ -30,20 +30,21 @@ flowchart TD
 ### A. High-Throughput Upload, SSD Write-Back Cache & Sequential HDD Archiver
 1. **Pre-Upload Review & Upload**: Photographers review staged images in `UploadStagingPreview` (`/admin/upload`) or Super Admins upload resumable 32 MB chunked `.zip` archives. `api` validates MIME/magic bytes and streams raw files into SSD `staging`.
 2. **Database Job Enqueue**: `api` inserts a photo row (`processing_status = 'pending'`) and enqueues a job in `image_jobs`.
-3. **Parallel SSD Processing (`WorkerPipeline`)**: `worker` claims jobs via `FOR UPDATE SKIP LOCKED`, checks SHA-256 deduplication, strips GPS/sensitive EXIF, generates WebP thumbnail & preview renditions + BlurHash via `libvips`, writes the validated original into SSD `originals_cache` (falling back to HDD only if SSD free space < 10 GiB), commits `ready`, and deletes `staging`.
-4. **Single-Threaded Sequential HDD Archiving (`HDDArchiver`)**: A dedicated background goroutine inside `worker` streams cached originals sequentially (1 MiB buffer + `fsync` + size check) from SSD `originals_cache` to the archive HDD before removing the SSD copy — preventing HDD head contention during 10+ concurrent uploads.
-5. **Zero-404 Download Delivery**: Single downloads use Nginx `X-Accel-Redirect` to `/_internal_originals_cache/` with automatic `error_page 404 = @fallback_hdd_originals` fallback to `/_internal_originals/`; Bulk ZIP streaming checks SSD cache first with transparent HDD fallback.
+3. **Parallel GPU CUDA Processing (`WorkerPipeline` + `scphoto_gpu_proc`)**: `worker` claims jobs via `FOR UPDATE SKIP LOCKED` with adaptive backpressure, enforces per-album SHA-256 deduplication with single-copy canonical file sharing (reference-counted deletion), decodes & downscales images directly on NVIDIA CUDA/nvJPEG (`scphoto_gpu_proc`) with automatic `libvips` fallback, strips GPS/EXIF, writes WebP preview/thumb + original cache on SSD, and reports live NVML GPU + cgroup telemetry via `scphoto-nvml-probe`.
+4. **Sequential HDD Archiving & Smart 30/90-Day SSD Hot Cache**: A single-threaded `HDDArchiver` streams originals sequentially to HDD, while `media_hot_cache` automatically promotes frequently viewed/downloaded originals back onto SSD and evicts cold files untouched for 30/90 days.
+5. **High-Concurrency DB & Zero-404 Delivery**: PostgreSQL runs with `max_connections = 300` and an isolated `logPool` for buffered activity/telemetry writes so reads and uploads never contend. Single downloads use Nginx `X-Accel-Redirect` to `/_internal_originals_cache/` with automatic `@fallback_hdd_originals` fallback.
 
-### B. AI Face-Lock Search & Multilingual Vision AI Pipeline
-1. **InsightFace (`buffalo_l`) + Face-Lock**: Background indexing extracts 512-dimensional face vectors into `photo_faces` for sub-20ms in-memory cosine similarity search. Authenticated users must accept PDPA/Age 13+ consent (`2026-12-v2`) and are protected by 1-account-1-face anchoring, 7d/30d update quotas, and auto-ban at 4 mismatch strikes.
-2. **Multilingual Vision AI (`google/siglip-base-patch16-256-multilingual`, `use_safetensors=True`)**: Automatically classifies each photo into a 43-tag / 10-category school-life taxonomy + 768-dim semantic embeddings (`photo_vision_index`) powering Hybrid Thai/English semantic + keyword search.
-3. **Local AI NSFW Pre-Screening & External Moderation Queue**: External contributor uploads via `/submit/[slug]` are quarantined in `quarantine/submissions/` (never exposed via Nginx), scanned locally on GPU/CPU by `Falconsai/nsfw_image_detection` + Multilingual SigLIP (`/vision/moderate-submission`), blurred in `/admin/submissions` when flagged, and promoted atomically into `staging` + `photos` + `image_jobs` only upon council approval (with optional AI auto-categorized album creation and contributor credit disclosure controls).
-4. **Instant Cache Eviction**: Hiding or deleting photos, events, or albums immediately evicts vectors from in-memory Face and Vision caches.
+### B. 3-Angle AI Face-Lock, 300+ Vision AI & Personalized `For You` / Rewards Engine
+1. **InsightFace (`buffalo_l`) + 3-Angle Face-Lock**: Supports 1–3 angle enrollment (`POST /extract-upload-multi`) fused into a weighted 512-dim centroid, sub-20ms cosine search with circular face overlay & confidence %, strict PDPA Face-Lock, and a strictly 2-email Super Admin Dev Mode toggle.
+2. **300+ Multilingual Vision AI (`google/siglip-base-patch16-256-multilingual`, `use_safetensors=True`)**: Classifies photos across 315 concepts (185 curated categories + 120 open-vocabulary AI auto-discovered categories + 10 mood/color tags) via GPU FP16 batching (`POST /vision/analyze-batch`) powering hybrid z-score semantic search and classroom-query privacy warnings.
+3. **My Rewards Vault & `For You` Feed (`000029`)**: Tracks 24 achievements (100–50,000+ & full-gallery views, likes, saves, downloads, IG Story shares, AI searches) with sequential `#X` rank, rarity %, 15-day guest cookies, anti-cheat rate-limited sync, unified photographer/uploader awards, and personalized `sort=for_you` feed scoring.
+4. **Local AI NSFW Pre-Screening & External Moderation Queue**: External contributor uploads via `/submit/[slug]` are quarantined in `quarantine/submissions/`, scanned locally by `Falconsai/nsfw_image_detection` + Multilingual SigLIP (`/vision/moderate-submission`), blurred when flagged, and promoted atomically upon council approval.
+5. **Instant Cache Eviction**: Hiding or deleting photos, events, or albums immediately evicts vectors from in-memory Face and Vision caches.
 
-### C. 90-Day Comprehensive Observability, Issue Reporting & Automated Backup
-1. **Clean Telemetry Separation**: Public API P95 latency and active visitor congestion metrics exclude admin traffic and long-running binary uploads/ZIP streams so uploads never trigger false congestion alerts.
-2. **Automated Archival & Retention**: Every 6 hours (or on demand), `ActivityLogService` streams logs into gzip-compressed `.jsonl.gz` archives with SHA-256 verification and prunes rows older than 90 days strictly after backup confirmation.
-3. **Issue Reporting & Dual-Layer Content Filtering**: Supports manual/urgent reports, 16 MB chunked video uploads (up to 300 MB / 7 min), automatic client error capture (`AutoErrorReporter`), and identical frontend + backend profanity/spam/code filtering.
+### C. 90-Day SSD Observability, Monitor Mode & Issue Reporting
+1. **True Container & GPU Observability**: `/admin` and `/admin/health` (default `1h`) display exact SC-Photo Container cgroup CPU/RAM, live NVIDIA GPU NVML metrics, RX/TX traffic, and split `/admin/ai` & `/admin/ai-stats` analytics.
+2. **Zero-DB Monitor Mode**: Privileged council accounts can toggle persistent Monitor Mode On/Off to observe live visitors all day with `0 DB` queries.
+3. **Automated SSD Archival & Retention**: Every 6 hours (or on demand), `ActivityLogService` streams logs into SSD-backed `.jsonl.gz` archives with SHA-256 verification and prunes rows older than 90 days strictly after backup confirmation.
 
 ---
 

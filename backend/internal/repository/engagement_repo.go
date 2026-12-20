@@ -12,7 +12,6 @@
  *   GitHub: https://github.com/Choke7850
  * ==============================================================================
  */
-
 package repository
 
 import (
@@ -174,6 +173,80 @@ func (r *EngagementRepo) ToggleLike(ctx context.Context, photoID uuid.UUID, acto
 		return nil, "", err
 	}
 	return &ToggleLikeResult{Liked: liked, LikeCount: likeCount}, shortCode, nil
+}
+
+// EnsureLikedBatch idempotently marks every public/ready photo in photoIDs as liked by actorKey
+// (incrementing photos.like_count ONLY when a new photo_likes row is inserted, never toggling off).
+func (r *EngagementRepo) EnsureLikedBatch(ctx context.Context, photoIDs []uuid.UUID, actorKey string, userID *uuid.UUID, logUserActivity bool) error {
+	actorKey = strings.TrimSpace(actorKey)
+	if len(photoIDs) == 0 || actorKey == "" {
+		return nil
+	}
+
+	tx, err := r.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	rows, err := tx.Query(ctx, `
+		WITH candidates AS (
+			SELECT DISTINCT p.id AS photo_id
+			FROM photos p
+			JOIN events e ON e.id = p.event_id
+			JOIN albums a ON a.id = p.album_id
+			WHERE p.id = ANY($1::uuid[])
+			  AND p.processing_status = 'ready'
+			  AND p.visibility = 'public'
+			  AND e.is_published = TRUE
+			  AND a.is_published = TRUE
+		),
+		inserted AS (
+			INSERT INTO photo_likes (photo_id, actor_key, user_id)
+			SELECT c.photo_id, $2, $3
+			FROM candidates c
+			ON CONFLICT (photo_id, actor_key) DO NOTHING
+			RETURNING photo_id
+		),
+		updated AS (
+			UPDATE photos p
+			SET like_count = p.like_count + 1
+			FROM inserted i
+			WHERE p.id = i.photo_id
+			RETURNING p.id, p.short_code
+		)
+		SELECT id, short_code FROM updated
+	`, photoIDs, actorKey, userID)
+	if err != nil {
+		return err
+	}
+
+	type likedPhoto struct {
+		id        uuid.UUID
+		shortCode string
+	}
+	newlyLiked := make([]likedPhoto, 0, len(photoIDs))
+	for rows.Next() {
+		var lp likedPhoto
+		if scanErr := rows.Scan(&lp.id, &lp.shortCode); scanErr == nil {
+			newlyLiked = append(newlyLiked, lp)
+		}
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return err
+	}
+
+	if userID != nil && logUserActivity && len(newlyLiked) > 0 {
+		for _, lp := range newlyLiked {
+			_, _ = tx.Exec(ctx, `
+				INSERT INTO user_activity_logs (user_id, action, photo_id, photo_short_code, detail)
+				VALUES ($1, 'like', $2, $3, 'ถูกใจอัตโนมัติจากการดาวน์โหลด')
+			`, *userID, lp.id, lp.shortCode)
+		}
+	}
+
+	return tx.Commit(ctx)
 }
 
 func (r *EngagementRepo) ToggleFavorite(ctx context.Context, photoID uuid.UUID, userID uuid.UUID) (*ToggleFavoriteResult, string, error) {
@@ -657,7 +730,7 @@ func computeWrappedPersona(hasPeak bool, hour int, downloads, likes, favs int64)
 			return "สายพักเที่ยงส่องรูปเพื่อน", "ใช้เวลาว่างระหว่างวันเปิดดูภาพและส่งต่อความทรงจำกับเพื่อน"
 		}
 	}
-	return "คนรักความทรงจำนนวิท", "ทุกกิจกรรมโรงเรียนมีเรื่องราวที่คุณร่วมเก็บไว้ในคลังภาพ"
+	return "คนรักความทรงจำสภานักเรียน", "ทุกกิจกรรมโรงเรียนมีเรื่องราวที่คุณร่วมเก็บไว้ในคลังภาพ"
 }
 
 func (r *EngagementRepo) GetUserWrapped(ctx context.Context, user *domain.User, imgBaseURL string) (*UserWrappedStats, error) {

@@ -12,7 +12,6 @@
  *   GitHub: https://github.com/Choke7850
  * ==============================================================================
  */
-
 export type AiDockPosition = "bottom-right" | "bottom-left" | "top-right";
 export type ControlSize = "sm" | "md" | "lg";
 
@@ -22,6 +21,9 @@ export interface UiPreferences {
   aiDockSize: ControlSize;
   fontScale: ControlSize;
   browserNotifications: boolean;
+  soundEffects: boolean;
+  soundVolume: number;
+  rewardMusic: boolean;
 }
 
 export const DEFAULT_UI_PREFS: UiPreferences = {
@@ -29,7 +31,10 @@ export const DEFAULT_UI_PREFS: UiPreferences = {
   aiDockPosition: "bottom-right",
   aiDockSize: "md",
   fontScale: "md",
-  browserNotifications: false,
+  browserNotifications: true,
+  soundEffects: true,
+  soundVolume: 65,
+  rewardMusic: true,
 };
 
 const STORAGE_KEY = "scphoto_ui_preferences_v1";
@@ -63,6 +68,18 @@ export function loadUiPreferences(): UiPreferences {
         typeof parsed.browserNotifications === "boolean"
           ? parsed.browserNotifications
           : DEFAULT_UI_PREFS.browserNotifications,
+      soundEffects:
+        typeof parsed.soundEffects === "boolean"
+          ? parsed.soundEffects
+          : DEFAULT_UI_PREFS.soundEffects,
+      soundVolume:
+        typeof parsed.soundVolume === "number" && Number.isFinite(parsed.soundVolume)
+          ? Math.max(0, Math.min(100, Math.round(parsed.soundVolume)))
+          : DEFAULT_UI_PREFS.soundVolume,
+      rewardMusic:
+        typeof parsed.rewardMusic === "boolean"
+          ? parsed.rewardMusic
+          : DEFAULT_UI_PREFS.rewardMusic,
     };
   } catch {
     return DEFAULT_UI_PREFS;
@@ -84,6 +101,12 @@ export function saveUiPreferences(next: UiPreferences): void {
   }
   applyFontScale(next.fontScale);
   window.dispatchEvent(new CustomEvent(UI_PREFS_EVENT, { detail: next }));
+}
+
+export function setBrowserNotificationsEnabled(enabled: boolean): void {
+  const cur = loadUiPreferences();
+  if (cur.browserNotifications === enabled) return;
+  saveUiPreferences({ ...cur, browserNotifications: enabled });
 }
 
 export function openAiFaceModal(): void {
@@ -119,7 +142,7 @@ export function sendNativeBrowserNotification(
   try {
     const n = new Notification(title, {
       body: body || undefined,
-      icon: "/logo.svg",
+      icon: "/logo-96.webp",
       tag: tag || undefined,
     });
     n.onclick = () => {

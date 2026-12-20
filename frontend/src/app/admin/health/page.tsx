@@ -14,12 +14,12 @@
  *   GitHub: https://github.com/Choke7850
  * ==============================================================================
  */
-
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   Activity,
   AlertTriangle,
   Archive,
+  CalendarRange,
   CheckCircle2,
   ChevronDown,
   ChevronUp,
@@ -33,6 +33,7 @@ import {
   MemoryStick,
   Network,
   RefreshCw,
+  RotateCcw,
   Save,
   Search,
   Server,
@@ -54,8 +55,10 @@ import {
   HorizontalBreakdownList,
   MultiSeriesAreaChart,
 } from "@/components/admin/telemetry-charts";
+import { LiveVisitorMonitor } from "@/components/admin/live-visitor-monitor";
 import {
   ROLE_LABELS_TH,
+  isMonitorAccount,
   type AdminTelemetryOverview,
   type AdminVisionOverview,
   type CongestionAlertMode,
@@ -68,21 +71,43 @@ import {
   type UserRole,
 } from "@/types/api";
 
-const RANGE_OPTIONS: { value: TelemetryRange; label: string }[] = [
-  { value: "1h", label: "1 ชม." },
-  { value: "4h", label: "4 ชม." },
-  { value: "12h", label: "12 ชม." },
-  { value: "24h", label: "24 ชม." },
-  { value: "3d", label: "3 วัน" },
-  { value: "7d", label: "7 วัน" },
-  { value: "14d", label: "14 วัน" },
-  { value: "30d", label: "1 เดือน" },
+const RANGE_OPTIONS: { value: TelemetryRange; label: string; hint: string }[] = [
+  { value: "1m", label: "1 นาที (1วิ)", hint: "ความละเอียด 1 วินาที" },
+  { value: "5m", label: "5 นาที (2วิ)", hint: "ความละเอียด 2 วินาที" },
+  { value: "15m", label: "15 นาที (5วิ)", hint: "ความละเอียด 5 วินาที" },
+  { value: "1h", label: "1 ชม.", hint: "ความละเอียด 20 วินาที" },
+  { value: "4h", label: "4 ชม.", hint: "ความละเอียด 2 นาที" },
+  { value: "12h", label: "12 ชม.", hint: "ความละเอียด 5 นาที" },
+  { value: "24h", label: "24 ชม.", hint: "ความละเอียด 10 นาที" },
+  { value: "3d", label: "3 วัน", hint: "ความละเอียด 30 นาที" },
+  { value: "7d", label: "7 วัน", hint: "ความละเอียด 1 ชม." },
+  { value: "14d", label: "14 วัน", hint: "ความละเอียด 2 ชม." },
+  { value: "30d", label: "1 เดือน", hint: "ความละเอียด 4 ชม." },
 ];
 
 const LOG_RANGE_OPTIONS: { value: TelemetryRange | "90d"; label: string }[] = [
-  ...RANGE_OPTIONS,
+  ...RANGE_OPTIONS.filter((r) => !["1m", "5m", "15m"].includes(r.value)).map((r) => ({
+    value: r.value,
+    label: r.label,
+  })),
   { value: "90d", label: "90 วัน (ทั้งหมด)" },
 ];
+
+function formatBucketResolution(sec?: number): string {
+  if (!sec || sec <= 0) return "-";
+  if (sec < 60) return `${sec} วินาที`;
+  if (sec < 3600) return `${Math.round(sec / 60)} นาที`;
+  if (sec < 86400) return `${Math.round(sec / 3600)} ชั่วโมง`;
+  return `${Math.round(sec / 86400)} วัน`;
+}
+
+function toDatetimeLocalValue(iso?: string): string {
+  if (!iso) return "";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "";
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
 
 const CATEGORY_LABELS: Record<string, string> = {
   all: "ทุกหมวดหมู่",
@@ -136,11 +161,15 @@ function severityPillClass(sev: string): string {
 }
 
 export default function AdminHealthPage() {
-  const { user } = useAuth();
+  const { user, refreshUser } = useAuth();
   const { pushToast } = useToast();
 
   const [activeTab, setActiveTab] = useState<"overview" | "users" | "logs">("overview");
-  const [range, setRange] = useState<TelemetryRange>("24h");
+  const [range, setRange] = useState<TelemetryRange>("1h");
+  const [customOpen, setCustomOpen] = useState(false);
+  const [customFromDraft, setCustomFromDraft] = useState("");
+  const [customToDraft, setCustomToDraft] = useState("");
+  const [appliedCustomRange, setAppliedCustomRange] = useState<{ from: string; to: string } | null>(null);
   const [data, setData] = useState<AdminTelemetryOverview | null>(null);
   const [loading, setLoading] = useState(true);
   const [autoRefresh, setAutoRefresh] = useState(true);
@@ -175,15 +204,39 @@ export default function AdminHealthPage() {
   const [visionStatus, setVisionStatus] = useState<AdminVisionOverview | null>(null);
 
   const isSuperAdmin = user?.role === "super_admin";
+  const monitorModeActive = isMonitorAccount(user);
+  const [togglingMonitor, setTogglingMonitor] = useState(false);
+
+  const handleDisableMonitor = async () => {
+    setTogglingMonitor(true);
+    try {
+      await apiFetch("/api/v1/admin/telemetry/monitor-mode", {
+        method: "PATCH",
+        body: JSON.stringify({ enabled: false }),
+      });
+      await refreshUser();
+      setAutoRefresh(true);
+    } finally {
+      setTogglingMonitor(false);
+    }
+  };
 
   const fetchOverview = useCallback(
     async (silent = false) => {
       if (!isSuperAdmin) return;
       if (!silent) setLoading(true);
       try {
+        const sp = new URLSearchParams();
+        if (range === "custom" && appliedCustomRange) {
+          sp.set("range", "custom");
+          sp.set("from", appliedCustomRange.from);
+          sp.set("to", appliedCustomRange.to);
+        } else {
+          sp.set("range", range === "custom" ? "1h" : range);
+        }
         const [res, faceRes, visionRes] = await Promise.all([
           apiFetch<AdminTelemetryOverview>(
-            `/api/v1/admin/telemetry/overview?range=${range}`
+            `/api/v1/admin/telemetry/overview?${sp.toString()}`
           ),
           apiFetch<FaceServiceStatus>("/api/v1/face/status").catch(() => ({ data: null })),
           apiFetch<AdminVisionOverview>("/api/v1/admin/vision/overview").catch(() => ({ data: null })),
@@ -207,7 +260,7 @@ export default function AdminHealthPage() {
         if (!silent) setLoading(false);
       }
     },
-    [isSuperAdmin, range, pushToast]
+    [isSuperAdmin, range, appliedCustomRange, pushToast]
   );
 
   const fetchTrackedUsers = useCallback(async () => {
@@ -272,27 +325,59 @@ export default function AdminHealthPage() {
   }, [isSuperAdmin]);
 
   useEffect(() => {
+    if (monitorModeActive) return;
     void fetchOverview(false);
-  }, [fetchOverview]);
+  }, [fetchOverview, monitorModeActive]);
 
   useEffect(() => {
-    if (!autoRefresh || !isSuperAdmin || activeTab !== "overview") return;
+    if (monitorModeActive || !autoRefresh || !isSuperAdmin || activeTab !== "overview" || range === "custom") return;
     const timer = window.setInterval(() => {
       if (document.visibilityState === "visible") {
         void fetchOverview(true);
       }
-    }, 5000);
+    }, 2000);
     return () => window.clearInterval(timer);
-  }, [autoRefresh, isSuperAdmin, activeTab, fetchOverview]);
+  }, [monitorModeActive, autoRefresh, isSuperAdmin, activeTab, range, fetchOverview]);
+
+  const handleSelectPresetRange = (nextRange: TelemetryRange) => {
+    setAppliedCustomRange(null);
+    setCustomOpen(false);
+    setRange(nextRange);
+  };
+
+  const handleApplyCustomRange = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!customFromDraft || !customToDraft) {
+      pushToast({ title: "กรุณาระบุวันและเวลาเริ่มต้นและสิ้นสุดให้ครบ", tone: "error" });
+      return;
+    }
+    const fromD = new Date(customFromDraft);
+    const toD = new Date(customToDraft);
+    if (Number.isNaN(fromD.getTime()) || Number.isNaN(toD.getTime()) || toD <= fromD) {
+      pushToast({ title: "เวลาสิ้นสุดต้องอยู่หลังเวลาเริ่มต้น", tone: "error" });
+      return;
+    }
+    setAppliedCustomRange({ from: fromD.toISOString(), to: toD.toISOString() });
+    setRange("custom");
+    setCustomOpen(false);
+  };
+
+  const handleChartZoom = useCallback((fromIso: string, toIso: string) => {
+    setAppliedCustomRange({ from: fromIso, to: toIso });
+    setCustomFromDraft(toDatetimeLocalValue(fromIso));
+    setCustomToDraft(toDatetimeLocalValue(toIso));
+    setRange("custom");
+  }, []);
 
   useEffect(() => {
+    if (monitorModeActive) return;
     if (activeTab === "users") {
       void fetchTrackedUsers();
     } else if (activeTab === "logs") {
       void fetchLogs(false, 0);
       void fetchBackups();
     }
-  }, [activeTab, fetchTrackedUsers, fetchLogs, fetchBackups]);
+  }, [monitorModeActive, activeTab, fetchTrackedUsers, fetchLogs, fetchBackups]);
 
   const handleSaveSettings = async (overrideMode?: CongestionAlertMode) => {
     if (!settingsDraft || savingSettings) return;
@@ -350,16 +435,24 @@ export default function AdminHealthPage() {
     setActiveTab("logs");
   };
 
-  // Precomputed chart series
+  // Precomputed chart series & ISO timestamps for drag-to-zoom
   const trafficLabels = useMemo(
     () => (data?.traffic_series ?? []).map((b) => b.label),
+    [data]
+  );
+  const trafficTimestamps = useMemo(
+    () => (data?.traffic_series ?? []).map((b) => b.bucket_start),
     [data]
   );
   const healthLabels = useMemo(
     () =>
       (data?.health_history ?? []).map(
-        (h) => h.label || new Date(h.sampled_at).toLocaleTimeString("th-TH", { hour: "2-digit", minute: "2-digit" })
+        (h) => h.label || new Date(h.sampled_at).toLocaleTimeString("th-TH", { hour: "2-digit", minute: "2-digit", second: "2-digit" })
       ),
+    [data]
+  );
+  const healthTimestamps = useMemo(
+    () => (data?.health_history ?? []).map((h) => h.sampled_at),
     [data]
   );
 
@@ -374,6 +467,15 @@ export default function AdminHealthPage() {
           หน้าสุขภาพระบบ กราฟเชิงลึก และคลัง Log 90 วันสงวนไว้สำหรับผู้ดูแลระดับสูงเท่านั้น
         </p>
       </div>
+    );
+  }
+
+  if (monitorModeActive) {
+    return (
+      <LiveVisitorMonitor
+        toggling={togglingMonitor}
+        onDisableMonitorMode={handleDisableMonitor}
+      />
     );
   }
 
@@ -442,7 +544,7 @@ export default function AdminHealthPage() {
                 autoRefresh ? "animate-pulse bg-[var(--accent-purple)]" : "bg-[var(--text-muted)]"
               )}
             />
-            <span>{autoRefresh ? "อัปเดตสดทุก 5 วิ" : "หยุดอัปเดตสด"}</span>
+            <span>{autoRefresh ? (range === "custom" ? "โหมดซูม (หยุดสดชั่วคราว)" : "อัปเดตสดทุก 2 วิ") : "หยุดอัปเดตสด"}</span>
           </button>
           <button
             type="button"
@@ -491,27 +593,126 @@ export default function AdminHealthPage() {
           })}
         </div>
 
-        {/* 8 Granular Time Range Selector (for Overview tab) */}
+        {/* 11 Granular Time Range Selector + Custom Picker (for Overview tab) */}
         {activeTab === "overview" && (
-          <div className="no-scrollbar flex items-center gap-1 overflow-x-auto rounded-full border border-[var(--hairline)] bg-[var(--surface)] p-1">
-            {RANGE_OPTIONS.map((opt) => (
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="no-scrollbar flex items-center gap-1 overflow-x-auto rounded-full border border-[var(--hairline)] bg-[var(--surface)] p-1">
+              {RANGE_OPTIONS.map((opt) => (
+                <button
+                  key={opt.value}
+                  type="button"
+                  title={opt.hint}
+                  onClick={() => handleSelectPresetRange(opt.value)}
+                  className={cn(
+                    "shrink-0 rounded-full px-2.5 py-1.5 text-[11px] font-semibold transition-colors",
+                    range === opt.value
+                      ? "bg-[var(--accent-purple)] text-white"
+                      : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                  )}
+                >
+                  {opt.label}
+                </button>
+              ))}
               <button
-                key={opt.value}
                 type="button"
-                onClick={() => setRange(opt.value)}
+                onClick={() => {
+                  if (!customFromDraft && data?.from_at) {
+                    setCustomFromDraft(toDatetimeLocalValue(data.from_at));
+                  }
+                  if (!customToDraft && data?.to_at) {
+                    setCustomToDraft(toDatetimeLocalValue(data.to_at));
+                  }
+                  setCustomOpen((v) => !v);
+                }}
                 className={cn(
-                  "shrink-0 rounded-full px-3 py-1.5 text-[11px] font-semibold transition-colors",
-                  range === opt.value
+                  "inline-flex shrink-0 items-center gap-1 rounded-full px-3 py-1.5 text-[11px] font-semibold transition-colors",
+                  range === "custom" || customOpen
                     ? "bg-[var(--accent-purple)] text-white"
                     : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
                 )}
               >
-                {opt.label}
+                <CalendarRange className="h-3.5 w-3.5" />
+                <span>กำหนดเอง</span>
               </button>
-            ))}
+            </div>
           </div>
         )}
       </div>
+
+      {/* Inline Custom Date/Time Range Picker */}
+      {activeTab === "overview" && customOpen && (
+        <form
+          onSubmit={handleApplyCustomRange}
+          className="flex flex-wrap items-end gap-3 rounded-2xl border border-[var(--accent-purple)]/40 bg-[var(--surface)] p-4"
+        >
+          <div className="min-w-[200px] flex-1">
+            <label className="mb-1 block text-[11px] font-medium text-[var(--text-secondary)]">
+              เวลาเริ่มต้น (จาก)
+            </label>
+            <input
+              type="datetime-local"
+              value={customFromDraft}
+              onChange={(e) => setCustomFromDraft(e.target.value)}
+              className="h-9 w-full rounded-xl border border-[var(--hairline)] bg-[var(--surface-subtle)] px-3 text-xs text-[var(--text-primary)]"
+            />
+          </div>
+          <div className="min-w-[200px] flex-1">
+            <label className="mb-1 block text-[11px] font-medium text-[var(--text-secondary)]">
+              เวลาสิ้นสุด (ถึง)
+            </label>
+            <input
+              type="datetime-local"
+              value={customToDraft}
+              onChange={(e) => setCustomToDraft(e.target.value)}
+              className="h-9 w-full rounded-xl border border-[var(--hairline)] bg-[var(--surface-subtle)] px-3 text-xs text-[var(--text-primary)]"
+            />
+          </div>
+          <div className="flex items-center gap-2">
+            <button
+              type="submit"
+              className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-[var(--accent-purple)] px-4 text-xs font-semibold text-white hover:bg-[var(--accent-purple-hover)]"
+            >
+              <span>ดูกราฟช่วงนี้</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setCustomOpen(false)}
+              className="inline-flex h-9 items-center rounded-xl border border-[var(--hairline)] bg-[var(--surface-subtle)] px-3 text-xs font-medium text-[var(--text-secondary)]"
+            >
+              ปิด
+            </button>
+          </div>
+        </form>
+      )}
+
+      {/* Active High-Resolution & Zoom Status Strip */}
+      {activeTab === "overview" && data && (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-[var(--hairline)] bg-[var(--surface)]/70 px-4 py-2 text-[11px] text-[var(--text-secondary)]">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="inline-flex items-center gap-1.5 font-semibold text-[var(--text-primary)]">
+              <span className="h-2 w-2 rounded-full bg-emerald-400" />
+              ความละเอียดกราฟ: จุดละ {formatBucketResolution(data.bucket_seconds)} ({data.sample_points ?? trafficLabels.length} จุด)
+            </span>
+            <span className="text-[var(--text-muted)]">•</span>
+            <span>ระบบเก็บค่าพีคระดับ 1 วินาที (1s Peak Capture) — ลากคลุมบนกราฟใดก็ได้เพื่อซูมดูจุดพีค</span>
+          </div>
+          {range === "custom" && data.from_at && data.to_at && (
+            <div className="flex items-center gap-2">
+              <span className="tabular-nums rounded-full bg-[var(--accent-purple-soft)] px-2.5 py-0.5 font-semibold text-[var(--accent-purple-text)]">
+                {formatThaiDateTime(data.from_at)} — {formatThaiDateTime(data.to_at)}
+              </span>
+              <button
+                type="button"
+                onClick={() => handleSelectPresetRange("15m")}
+                className="inline-flex items-center gap-1 rounded-full bg-[var(--accent-purple)] px-2.5 py-0.5 text-[11px] font-semibold text-white hover:bg-[var(--accent-purple-hover)]"
+              >
+                <RotateCcw className="h-3 w-3" />
+                <span>กลับสู่โหมดสด</span>
+              </button>
+            </div>
+          )}
+        </div>
+      )}
 
       {/* ================= TAB 1: OVERVIEW & DETAILED GRAPHS ================= */}
       {activeTab === "overview" && (
@@ -544,77 +745,93 @@ export default function AdminHealthPage() {
               {live && (
                 <>
                   <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
-                    {/* CPU */}
-                    <div className="rounded-2xl border border-[var(--hairline)] bg-[var(--surface)] p-4">
-                      <div className="flex items-center justify-between text-xs text-[var(--text-secondary)]">
-                        <span className="font-medium">หน่วยประมวลผล (CPU)</span>
-                        <Cpu className="h-4 w-4 text-[var(--accent-purple)]" />
-                      </div>
-                      <div className="mt-2 flex items-baseline justify-between">
-                        <span className="tabular-nums text-2xl font-bold text-[var(--text-primary)]">
-                          {live.host_cpu_pct.toFixed(1)}%
-                        </span>
-                        <span className="tabular-nums text-[11px] text-[var(--text-muted)]">
-                          {live.cpu_cores} คอร์
-                        </span>
-                      </div>
-                      <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-[var(--surface-subtle)]">
-                        <div
-                          className="h-full rounded-full bg-[var(--accent-purple)]"
-                          style={{ width: `${Math.min(100, live.host_cpu_pct)}%` }}
-                        />
-                      </div>
-                      <dl className="tabular-nums mt-3 space-y-1 text-[11px] text-[var(--text-secondary)]">
-                        <div className="flex justify-between">
-                          <span>API Container</span>
-                          <span className="font-medium text-[var(--text-primary)]">
-                            {live.container_cpu_pct.toFixed(1)}%
-                          </span>
+                    {/* Container Stack CPU (Primary = SC-Photo API + Worker Containers) */}
+                    {(() => {
+                      const stackCpuPct = Math.min(
+                        100,
+                        Number((live.container_cpu_pct + live.worker.cpu_pct).toFixed(1))
+                      );
+                      return (
+                        <div className="rounded-2xl border border-[var(--hairline)] bg-[var(--surface)] p-4">
+                          <div className="flex items-center justify-between text-xs text-[var(--text-secondary)]">
+                            <span className="font-medium">CPU คอนเทนเนอร์ (SC-Photo)</span>
+                            <Cpu className="h-4 w-4 text-[var(--accent-purple)]" />
+                          </div>
+                          <div className="mt-2 flex items-baseline justify-between">
+                            <span className="tabular-nums text-2xl font-bold text-[var(--text-primary)]">
+                              {stackCpuPct.toFixed(1)}%
+                            </span>
+                            <span className="tabular-nums text-[11px] text-[var(--text-muted)]">
+                              API + Worker
+                            </span>
+                          </div>
+                          <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-[var(--surface-subtle)]">
+                            <div
+                              className="h-full rounded-full bg-[var(--accent-purple)]"
+                              style={{ width: `${Math.min(100, stackCpuPct)}%` }}
+                            />
+                          </div>
+                          <dl className="tabular-nums mt-3 space-y-1 text-[11px] text-[var(--text-secondary)]">
+                            <div className="flex justify-between">
+                              <span>API Container / Worker</span>
+                              <span className="font-medium text-[var(--text-primary)]">
+                                {live.container_cpu_pct.toFixed(1)}% • {live.worker.cpu_pct.toFixed(1)}%
+                              </span>
+                            </div>
+                            <div className="flex justify-between">
+                              <span>Host OS (อ้างอิง • {live.cpu_cores} คอร์)</span>
+                              <span className="font-medium text-[var(--text-muted)]">
+                                {live.host_cpu_pct.toFixed(1)}% (Load {live.load_avg_1.toFixed(2)})
+                              </span>
+                            </div>
+                          </dl>
                         </div>
-                        <div className="flex justify-between">
-                          <span>Load Avg (1/5/15m)</span>
-                          <span className="font-medium text-[var(--text-primary)]">
-                            {live.load_avg_1.toFixed(2)} / {live.load_avg_5.toFixed(2)} / {live.load_avg_15.toFixed(2)}
-                          </span>
-                        </div>
-                      </dl>
-                    </div>
+                      );
+                    })()}
 
-                    {/* RAM */}
-                    <div className="rounded-2xl border border-[var(--hairline)] bg-[var(--surface)] p-4">
-                      <div className="flex items-center justify-between text-xs text-[var(--text-secondary)]">
-                        <span className="font-medium">หน่วยความจำ (RAM)</span>
-                        <MemoryStick className="h-4 w-4 text-sky-400" />
-                      </div>
-                      <div className="mt-2 flex items-baseline justify-between">
-                        <span className="tabular-nums text-2xl font-bold text-[var(--text-primary)]">
-                          {live.host_ram_pct.toFixed(1)}%
-                        </span>
-                        <span className="tabular-nums text-[11px] text-[var(--text-muted)]">
-                          {formatBytes(live.host_ram_used_bytes)} / {formatBytes(live.host_ram_total_bytes)}
-                        </span>
-                      </div>
-                      <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-[var(--surface-subtle)]">
-                        <div
-                          className="h-full rounded-full bg-sky-500"
-                          style={{ width: `${Math.min(100, live.host_ram_pct)}%` }}
-                        />
-                      </div>
-                      <dl className="tabular-nums mt-3 space-y-1 text-[11px] text-[var(--text-secondary)]">
-                        <div className="flex justify-between">
-                          <span>API Container</span>
-                          <span className="font-medium text-[var(--text-primary)]">
-                            {formatBytes(live.container_ram_bytes)} / {formatBytes(live.container_ram_max_bytes)}
-                          </span>
+                    {/* Container Stack RAM (Primary = SC-Photo API + Worker cgroup RAM) */}
+                    {(() => {
+                      const stackUsed = live.container_ram_bytes + (live.worker.mem_used_bytes || 0);
+                      const stackLimit = live.container_ram_max_bytes + (live.worker.mem_max_bytes || 0);
+                      const stackRamPct =
+                        stackLimit > 0 ? Math.min(100, (stackUsed / stackLimit) * 100) : live.host_ram_pct;
+                      return (
+                        <div className="rounded-2xl border border-[var(--hairline)] bg-[var(--surface)] p-4">
+                          <div className="flex items-center justify-between text-xs text-[var(--text-secondary)]">
+                            <span className="font-medium">RAM คอนเทนเนอร์ (SC-Photo)</span>
+                            <MemoryStick className="h-4 w-4 text-sky-400" />
+                          </div>
+                          <div className="mt-2 flex items-baseline justify-between">
+                            <span className="tabular-nums text-2xl font-bold text-[var(--text-primary)]">
+                              {stackRamPct.toFixed(1)}%
+                            </span>
+                            <span className="tabular-nums text-[11px] text-[var(--text-muted)]">
+                              {formatBytes(stackUsed)} / {formatBytes(stackLimit)}
+                            </span>
+                          </div>
+                          <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-[var(--surface-subtle)]">
+                            <div
+                              className="h-full rounded-full bg-sky-500"
+                              style={{ width: `${Math.min(100, stackRamPct)}%` }}
+                            />
+                          </div>
+                          <dl className="tabular-nums mt-3 space-y-1 text-[11px] text-[var(--text-secondary)]">
+                            <div className="flex justify-between">
+                              <span>API Container</span>
+                              <span className="font-medium text-[var(--text-primary)]">
+                                {formatBytes(live.container_ram_bytes)} / {formatBytes(live.container_ram_max_bytes)}
+                              </span>
+                            </div>
+                            <div className="flex justify-between">
+                              <span>Worker Container • Go Heap</span>
+                              <span className="font-medium text-[var(--text-primary)]">
+                                {formatBytes(live.worker.mem_used_bytes)} • {formatBytes(live.go_heap_alloc_bytes)}
+                              </span>
+                            </div>
+                          </dl>
                         </div>
-                        <div className="flex justify-between">
-                          <span>Go Heap / Goroutines</span>
-                          <span className="font-medium text-[var(--text-primary)]">
-                            {formatBytes(live.go_heap_alloc_bytes)} • {live.go_goroutines}
-                          </span>
-                        </div>
-                      </dl>
-                    </div>
+                      );
+                    })()}
 
                     {/* Network & Active Load */}
                     <div className="rounded-2xl border border-[var(--hairline)] bg-[var(--surface)] p-4">
@@ -697,38 +914,58 @@ export default function AdminHealthPage() {
                     </div>
                   </div>
 
-                  {/* Worker/GPU + Primary Storage + Archive Storage */}
+                  {/* Worker/GPU + Tier 1 SSD + Tier 2 HDD */}
                   <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
-                    <div className="rounded-2xl border border-[var(--hairline)] bg-[var(--surface)] p-4">
+                    <div className="rounded-2xl border border-amber-500/30 bg-[var(--surface)] p-4">
                       <div className="flex items-center justify-between text-xs">
                         <span className="inline-flex items-center gap-1.5 font-medium text-[var(--text-primary)]">
-                          <Server className="h-4 w-4 text-[var(--accent-purple)]" />
-                          Worker & การ์ดจอ (GPU)
+                          <Server className="h-4 w-4 text-amber-400" />
+                          การ์ดจอ GPU &amp; Worker CUDA
                         </span>
                         <span
                           className={cn(
                             "rounded-full px-2 py-0.5 text-[10px] font-semibold",
-                            live.worker.reachable
+                            live.worker.gpu_available
                               ? "bg-emerald-500/15 text-emerald-400"
-                              : "bg-red-500/15 text-red-400"
+                              : live.worker.reachable
+                                ? "bg-amber-500/15 text-amber-400"
+                                : "bg-red-500/15 text-red-400"
                           )}
                         >
-                          {live.worker.reachable ? "ออนไลน์" : "ไม่ตอบสนอง"}
+                          {live.worker.gpu_available
+                            ? `${live.worker.gpu_name || "NVIDIA CUDA GPU"} • ${live.worker.gpu_temp_c}°C`
+                            : live.worker.reachable
+                              ? "ออนไลน์"
+                              : "ไม่ตอบสนอง"}
                         </span>
                       </div>
-                      <dl className="tabular-nums mt-3 space-y-1 text-[11px] text-[var(--text-secondary)]">
-                        <div className="flex justify-between">
-                          <span>CPU / RAM Worker</span>
-                          <span className="font-medium text-[var(--text-primary)]">
-                            {live.worker.cpu_pct.toFixed(1)}% • {formatBytes(live.worker.mem_used_bytes)}
-                          </span>
+                      {live.worker.gpu_available && (
+                        <div className="mt-2.5 space-y-1">
+                          <div className="tabular-nums flex justify-between text-[11px] text-[var(--text-secondary)]">
+                            <span>GPU Load: <strong className="text-amber-400">{live.worker.gpu_util_pct.toFixed(0)}%</strong></span>
+                            <span>
+                              VRAM {live.worker.gpu_mem_used_mb.toLocaleString("th-TH")} / {live.worker.gpu_mem_total_mb.toLocaleString("th-TH")} MiB
+                            </span>
+                          </div>
+                          <div className="h-1.5 overflow-hidden rounded-full bg-[var(--surface-subtle)]">
+                            <div
+                              className="h-full rounded-full bg-amber-400"
+                              style={{
+                                width: `${
+                                  live.worker.gpu_mem_total_mb > 0
+                                    ? Math.min(100, Math.round((live.worker.gpu_mem_used_mb / live.worker.gpu_mem_total_mb) * 100))
+                                    : 0
+                                }%`,
+                              }}
+                            />
+                          </div>
                         </div>
+                      )}
+                      <dl className="tabular-nums mt-2.5 space-y-1 text-[11px] text-[var(--text-secondary)]">
                         <div className="flex justify-between">
-                          <span>GPU</span>
+                          <span>Worker Container CPU / RAM</span>
                           <span className="font-medium text-[var(--text-primary)]">
-                            {live.worker.gpu_available
-                              ? `${live.worker.gpu_name || "GPU Accelerator (Optional)"} (${live.worker.gpu_util_pct.toFixed(0)}% • ${live.worker.gpu_temp_c}°C)`
-                              : "CPU Multi-Thread"}
+                            {live.worker.cpu_pct.toFixed(1)}% • {formatBytes(live.worker.mem_used_bytes)} / {formatBytes(live.worker.mem_max_bytes)}
                           </span>
                         </div>
                       </dl>
@@ -738,7 +975,7 @@ export default function AdminHealthPage() {
                       <div className="flex items-center justify-between text-xs">
                         <span className="inline-flex items-center gap-1.5 font-medium text-[var(--text-primary)]">
                           <HardDrive className="h-4 w-4 text-[var(--accent-purple)]" />
-                          Primary Media Storage (WebP / Staging)
+                          Tier 1: SSD (WebP / Staging)
                         </span>
                         <span className="tabular-nums text-[11px] font-semibold text-[var(--text-secondary)]">
                           {ssdPct}%
@@ -991,12 +1228,14 @@ export default function AdminHealthPage() {
                   </div>
 
                   <div className="rounded-2xl border border-[var(--hairline)] bg-[var(--surface)] p-4">
-                    <p className="text-[11px] text-[var(--text-muted)]">ปริมาณข้อมูลที่ส่งออก</p>
-                    <p className="tabular-nums mt-1 text-xl font-bold text-[var(--text-primary)]">
-                      {formatBytes(totals.download_bytes)}
+                    <p className="text-[11px] text-[var(--text-muted)]">ทราฟฟิกเข้า (RX) / ออก (TX)</p>
+                    <p className="tabular-nums mt-1 text-base font-bold text-[var(--text-primary)]">
+                      <span className="text-sky-400">↓ {formatBytes(live?.net_rx_total_bytes ?? 0)}</span>
+                      {" / "}
+                      <span className="text-emerald-400">↑ {formatBytes(live?.net_tx_total_bytes ?? 0)}</span>
                     </p>
                     <p className="tabular-nums mt-0.5 text-[11px] text-[var(--text-secondary)]">
-                      ความหน่วงเฉลี่ย {totals.avg_latency_ms.toFixed(1)} ms
+                      โหลดไฟล์ {formatBytes(totals.download_bytes)} • เฉลี่ย {totals.avg_latency_ms.toFixed(1)} ms
                     </p>
                   </div>
 
@@ -1016,10 +1255,12 @@ export default function AdminHealthPage() {
               <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
                 <MultiSeriesAreaChart
                   title="กราฟปริมาณคำขอทั้งหมด (Total Requests)"
-                  subtitle={`ช่วงเวลา ${RANGE_OPTIONS.find((r) => r.value === range)?.label ?? range} • แยกสเกลเฉพาะคำขอทั้งหมดเพื่อให้เห็นกราฟผู้ใช้งานชัดเจน`}
+                  subtitle={`จุดละ ${formatBucketResolution(data?.bucket_seconds)} • แยกสเกลเฉพาะคำขอทั้งหมดเพื่อให้เห็นจุดพีคชัดเจน`}
                   icon={<Activity className="h-4 w-4 text-[var(--accent-purple)]" />}
                   labels={trafficLabels}
-                  height={200}
+                  timestamps={trafficTimestamps}
+                  onZoomRange={handleChartZoom}
+                  height={225}
                   series={[
                     {
                       key: "req",
@@ -1032,10 +1273,12 @@ export default function AdminHealthPage() {
 
                 <MultiSeriesAreaChart
                   title="กราฟเปิดดูแกลเลอรี่ ผู้ใช้งานพร้อมกัน และข้อผิดพลาด"
-                  subtitle={`ช่วงเวลา ${RANGE_OPTIONS.find((r) => r.value === range)?.label ?? range} • คลิกที่ป้ายด้านขวาเพื่อเปิด/ปิดแต่ละเส้นกราฟ`}
+                  subtitle={`จุดละ ${formatBucketResolution(data?.bucket_seconds)} • คลิกป้ายเพื่อเปิด/ปิดเส้น ลากคลุมเพื่อซูม`}
                   icon={<Users className="h-4 w-4 text-sky-400" />}
                   labels={trafficLabels}
-                  height={200}
+                  timestamps={trafficTimestamps}
+                  onZoomRange={handleChartZoom}
+                  height={225}
                   series={[
                     {
                       key: "views",
@@ -1065,16 +1308,18 @@ export default function AdminHealthPage() {
               {/* CHARTS 2 & 3: Latency/Pings + Downloads/Bandwidth */}
               <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
                 <MultiSeriesAreaChart
-                  title="กราฟความหน่วงและปิงระบบ (ms)"
-                  subtitle="API P95, API เฉลี่ย, ฐานข้อมูล (DB), Worker และอินเทอร์เน็ต (WAN)"
+                  title="กราฟความหน่วงและปิงระบบ (ms — จับค่าพีคสูงสุด)"
+                  subtitle="API P95/Peak, API เฉลี่ย, ฐานข้อมูล (DB), Worker และอินเทอร์เน็ต (WAN)"
                   icon={<Wifi className="h-4 w-4 text-[var(--accent-rose)]" />}
                   labels={healthLabels}
+                  timestamps={healthTimestamps}
+                  onZoomRange={handleChartZoom}
                   unitSuffix=" ms"
-                  height={195}
+                  height={225}
                   series={[
                     {
                       key: "p95",
-                      label: "API P95",
+                      label: "API Peak/P95",
                       color: "#e11d74",
                       values: (data?.health_history ?? []).map((h) => h.api_p95_ms),
                     },
@@ -1091,6 +1336,12 @@ export default function AdminHealthPage() {
                       values: (data?.health_history ?? []).map((h) => h.db_ping_ms),
                     },
                     {
+                      key: "wk",
+                      label: "Worker Ping",
+                      color: "#22c55e",
+                      values: (data?.health_history ?? []).map((h) => h.worker_ping_ms),
+                    },
+                    {
                       key: "wan",
                       label: "WAN Ping",
                       color: "#f59e0b",
@@ -1105,7 +1356,9 @@ export default function AdminHealthPage() {
                   subtitle="ยอดดาวน์โหลดรวม รูปเดี่ยว ชุด ZIP และขนาดไฟล์ (MB)"
                   icon={<Download className="h-4 w-4 text-emerald-400" />}
                   labels={trafficLabels}
-                  height={195}
+                  timestamps={trafficTimestamps}
+                  onZoomRange={handleChartZoom}
+                  height={225}
                   series={[
                     {
                       key: "tot_dl",
@@ -1139,52 +1392,120 @@ export default function AdminHealthPage() {
                 />
               </div>
 
-              {/* CHARTS 4 & 5: Hardware CPU/RAM/GPU + Network RX/TX & Concurrency */}
+              {/* CHARTS 4 & 5: Container CPU/RAM + Dedicated NVIDIA NVIDIA CUDA GPU GPU Telemetry */}
               <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
                 <MultiSeriesAreaChart
-                  title="กราฟทรัพยากรเครื่องและ GPU (%)"
-                  subtitle="Host CPU, RAM, Worker CPU และ GPU GPU Accelerator (Optional)"
+                  title="กราฟ CPU และ RAM คอนเทนเนอร์จริง (% — SC-Photo Stack)"
+                  subtitle="แสดงค่าจริงของ API Container และ Worker Container แยกออกจาก Host OS ชัดเจน"
                   icon={<Cpu className="h-4 w-4 text-[var(--accent-purple)]" />}
                   labels={healthLabels}
+                  timestamps={healthTimestamps}
+                  onZoomRange={handleChartZoom}
                   unitSuffix="%"
                   fixedMax={100}
-                  height={195}
+                  height={225}
                   series={[
                     {
-                      key: "cpu",
-                      label: "Host CPU",
-                      color: "#7c3aed",
-                      values: (data?.health_history ?? []).map((h) => h.cpu_pct),
-                    },
-                    {
-                      key: "ram",
-                      label: "Host RAM",
-                      color: "#38bdf8",
-                      values: (data?.health_history ?? []).map((h) => h.ram_pct),
+                      key: "acpu",
+                      label: "API CPU %",
+                      color: "#ec4899",
+                      values: (data?.health_history ?? []).map((h) => h.api_cpu_pct ?? 0),
                     },
                     {
                       key: "wcpu",
-                      label: "Worker CPU",
+                      label: "Worker CPU %",
                       color: "#22c55e",
                       values: (data?.health_history ?? []).map((h) => h.worker_cpu_pct ?? 0),
                     },
                     {
-                      key: "gpu",
-                      label: "GPU Util",
-                      color: "#f59e0b",
+                      key: "aram",
+                      label: "API RAM %",
+                      color: "#38bdf8",
+                      values: (data?.health_history ?? []).map((h) => {
+                        const maxB = live?.container_ram_max_bytes || 1610612736;
+                        const usedB = h.api_mem_bytes || 0;
+                        return usedB > 0 ? Math.min(100, Math.round((usedB / maxB) * 1000) / 10) : 0;
+                      }),
+                    },
+                    {
+                      key: "wram",
+                      label: "Worker RAM %",
+                      color: "#7c3aed",
+                      values: (data?.health_history ?? []).map((h) => {
+                        const maxB = live?.worker.mem_max_bytes || 3221225472;
+                        const usedB = h.worker_mem_bytes || 0;
+                        return usedB > 0 ? Math.min(100, Math.round((usedB / maxB) * 1000) / 10) : 0;
+                      }),
+                    },
+                    {
+                      key: "hcpu",
+                      label: "Host OS CPU %",
+                      color: "#94a3b8",
                       dashed: true,
-                      values: (data?.health_history ?? []).map((h) => h.gpu_util_pct ?? 0),
+                      values: (data?.health_history ?? []).map((h) => h.cpu_pct),
                     },
                   ]}
                 />
 
                 <MultiSeriesAreaChart
-                  title="กราฟทราฟฟิกเครือข่าย (KB/s) และคิวงานสด"
-                  subtitle="ความเร็วรับเข้า (RX) ส่งออก (TX) และคำขอพร้อมกัน (In-Flight)"
+                  title={`กราฟการ์ดจอ ${live?.worker.gpu_name || "NVIDIA NVIDIA CUDA GPU"} (NVML สด)`}
+                  subtitle="เปอร์เซ็นต์โหลด GPU (%), เปอร์เซ็นต์ VRAM ที่ใช้ (%) และอุณหภูมิ (°C)"
+                  icon={<Sparkles className="h-4 w-4 text-amber-400" />}
+                  labels={healthLabels}
+                  timestamps={healthTimestamps}
+                  onZoomRange={handleChartZoom}
+                  unitSuffix="%"
+                  fixedMax={100}
+                  height={225}
+                  series={[
+                    {
+                      key: "gpu",
+                      label: "GPU Load (%)",
+                      color: "#f59e0b",
+                      values: (data?.health_history ?? []).map((h) => h.gpu_util_pct ?? 0),
+                    },
+                    {
+                      key: "vram",
+                      label: "VRAM Used (%)",
+                      color: "#a855f7",
+                      values: (data?.health_history ?? []).map((h) => {
+                        const tot = live?.worker.gpu_mem_total_mb || 5754;
+                        const used = h.gpu_mem_used_mb || 0;
+                        return used > 0 ? Math.min(100, Math.round((used / tot) * 1000) / 10) : 0;
+                      }),
+                    },
+                    {
+                      key: "temp",
+                      label: "Temp (°C)",
+                      color: "#ef4444",
+                      dashed: true,
+                      values: (data?.health_history ?? []).map((h) => h.gpu_temp_c ?? 0),
+                      format: (v) => `${Math.round(v)}°C`,
+                    },
+                  ]}
+                />
+              </div>
+
+              {/* CHART 6: Inbound (RX) vs Outbound (TX) Network Bandwidth + Concurrency */}
+              <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
+                <MultiSeriesAreaChart
+                  title="กราฟทราฟฟิกเครือข่าย รับเข้า (RX) และส่งออก (TX)"
+                  subtitle="แสดงปริมาณข้อมูลรับเข้า (RX) และส่งออก (TX) หน่วย KB/s แยกเส้นชัดเจน"
                   icon={<Network className="h-4 w-4 text-sky-400" />}
                   labels={healthLabels}
-                  height={195}
+                  timestamps={healthTimestamps}
+                  onZoomRange={handleChartZoom}
+                  height={225}
                   series={[
+                    {
+                      key: "rx",
+                      label: "รับเข้า RX (KB/s)",
+                      color: "#38bdf8",
+                      values: (data?.health_history ?? []).map((h) =>
+                        Math.round((h.net_rx_bps / 1024) * 10) / 10
+                      ),
+                      format: (v) => `${v.toFixed(1)} KB/s`,
+                    },
                     {
                       key: "tx",
                       label: "ส่งออก TX (KB/s)",
@@ -1194,14 +1515,23 @@ export default function AdminHealthPage() {
                       ),
                       format: (v) => `${v.toFixed(1)} KB/s`,
                     },
+                  ]}
+                />
+
+                <MultiSeriesAreaChart
+                  title="กราฟคิวคำขอพร้อมกันและ Connection ฐานข้อมูล"
+                  subtitle="คำขอค้าง (In-Flight), คนออนไลน์พร้อมกัน และ PostgreSQL Active Connections"
+                  icon={<Database className="h-4 w-4 text-[var(--accent-purple)]" />}
+                  labels={healthLabels}
+                  timestamps={healthTimestamps}
+                  onZoomRange={handleChartZoom}
+                  height={225}
+                  series={[
                     {
-                      key: "rx",
-                      label: "รับเข้า RX (KB/s)",
-                      color: "#38bdf8",
-                      values: (data?.health_history ?? []).map((h) =>
-                        Math.round((h.net_rx_bps / 1024) * 10) / 10
-                      ),
-                      format: (v) => `${v.toFixed(1)} KB/s`,
+                      key: "inflight",
+                      label: "คำขอพร้อมกัน",
+                      color: "#e11d74",
+                      values: (data?.health_history ?? []).map((h) => h.in_flight_requests ?? 0),
                     },
                     {
                       key: "vis",
@@ -1506,7 +1836,7 @@ export default function AdminHealthPage() {
                 <option value="super_admin">แอดมินระดับสูง</option>
                 <option value="admin">แอดมินสภา</option>
                 <option value="photographer">ช่างภาพ</option>
-                <option value="student">นักเรียน (@school.example.edu)</option>
+                <option value="student">นักเรียน (@school.edu)</option>
                 <option value="guest">ผู้เยี่ยมชม (ยังไม่ล็อกอิน)</option>
               </select>
 
@@ -2138,7 +2468,7 @@ export default function AdminHealthPage() {
           {/* Automated HDD Backup Archives List */}
           <div className="rounded-2xl border border-[var(--hairline)] bg-[var(--surface)] p-4">
             <h3 className="text-xs font-semibold text-[var(--text-primary)] md:text-sm">
-              รายการไฟล์สำรองคลัง Log อัตโนมัติบน Archive Storage (.jsonl.gz • เก็บย้อนหลัง 90 วัน)
+              รายการไฟล์สำรองคลัง Log อัตโนมัติบน Tier 2 HDD (.jsonl.gz • เก็บย้อนหลัง 90 วัน)
             </h3>
             <div className="mt-3 overflow-x-auto">
               <table className="w-full min-w-[680px] text-left text-xs">

@@ -12,7 +12,6 @@
  *   GitHub: https://github.com/Choke7850
  * ==============================================================================
  */
-
 export class ApiError extends Error {
   status: number;
   code: string;

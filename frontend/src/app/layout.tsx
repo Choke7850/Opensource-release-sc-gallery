@@ -12,12 +12,12 @@
  *   GitHub: https://github.com/Choke7850
  * ==============================================================================
  */
-
 import type { Metadata, Viewport } from "next";
 import { IBM_Plex_Sans_Thai, Inter } from "next/font/google";
 import { ThemeProvider } from "next-themes";
 import { AuthProvider } from "@/hooks/use-auth";
 import { ToastProvider } from "@/components/ui/toast-provider";
+import { ConfirmDialogProvider } from "@/components/ui/confirm-dialog-provider";
 import { MotionProvider } from "@/components/ui/motion-provider";
 import { DitherBackdrop } from "@/components/layout/dither-backdrop";
 import { ViewportEdgeBlur } from "@/components/layout/viewport-edge-blur";
@@ -45,61 +45,37 @@ const ibmPlexSansThai = IBM_Plex_Sans_Thai({
 export const metadata: Metadata = {
   metadataBase: new URL("https://gallery.example.org"),
   title: {
-    default: "คลังภาพกิจกรรม โรงเรียนของคุณ (Your School) (รร. / ORG) | SC Photo Gallery",
-    template: "%s | คลังภาพกิจกรรม โรงเรียนของคุณ (Your School) (School SC)",
+    default: "คลังภาพกิจกรรม โรงเรียนของคุณ (Your School) (น.ว. / NBW) | SC SC Photo Gallery",
+    template: "%s | คลังภาพกิจกรรม โรงเรียนของคุณ (Your School) (SC SC)",
   },
   description:
-    "ศูนย์รวมรูปถ่ายและคลังภาพกิจกรรม โรงเรียนของคุณ (Your School) (โรงเรียน / โรงเรียน / รร. / ORG) โดยคณะกรรมการสภานักเรียน ค้นหารูปตัวเองด้วย AI ค้นหาตามงานกีฬาสี วัน เวลา ช่างภาพ และดาวน์โหลดภาพความละเอียดต้นฉบับฟรี",
+    "ศูนย์รวมรูปถ่ายและคลังภาพกิจกรรม โรงเรียนของคุณ (Your School) โดยคณะกรรมการสภานักเรียน ค้นหารูปตัวเองด้วย AI ค้นหาตามงานกีฬาสี วัน เวลา ช่างภาพ และดาวน์โหลดภาพความละเอียดต้นฉบับฟรี",
   keywords: [
-    "โรงเรียนของคุณ (Your School)",
-    "โรงเรียนของคุณ",
-    "โรงเรียน",
-    "โรงเรียน",
-    "รร.",
-    "ORG",
-    "School",
-    "Your School",
-    "Your School",
-    "schoolgallery",
-    "org_sc",
-    "gallery schoolgallery",
-    "สภานักเรียนโรงเรียนของคุณ (Your School)",
-    "สภานักเรียน โรงเรียน",
-    "สภานักเรียน ORG",
-    "คลังภาพกิจกรรม",
-    "คลังภาพโรงเรียนของคุณ",
-    "คลังภาพ รร.",
-    "คลังรูปโรงเรียนของคุณ (Your School)",
-    "รูปกิจกรรม โรงเรียนของคุณ",
-    "รูปถ่ายโรงเรียนของคุณ (Your School)",
-    "ภาพถ่ายกิจกรรม โรงเรียนของคุณ",
-    "แกลเลอรี่ โรงเรียนของคุณ",
-    "แกลเลอรีโรงเรียนของคุณ (Your School)",
-    "ดาวน์โหลดรูปกิจกรรม รร.",
-    "รวมรูปกีฬาสี โรงเรียนของคุณ",
-    "รูปกีฬาสี โรงเรียน",
-    "รูปกีฬาสี ORG",
-    "รูปงานโรงเรียน โรงเรียนของคุณ",
-    "ช่างภาพสภานักเรียน โรงเรียนของคุณ",
-    "ค้นหารูปตัวเองด้วย AI โรงเรียนของคุณ",
     "SC Photo Gallery",
-    "Year-End Wrapped",
+    "SC Gallery",
     "School Photo Gallery",
+    "Student Council Gallery",
+    "คลังภาพกิจกรรม",
+    "คลังภาพโรงเรียน",
+    "ภาพถ่ายกิจกรรมโรงเรียน",
+    "แกลเลอรี่กิจกรรม",
+    "ค้นหารูปตัวเองด้วย AI",
+    "SC Wrapped",
   ],
   alternates: {
     canonical: "/",
   },
   openGraph: {
-    title: "คลังภาพกิจกรรม โรงเรียนของคุณ (Your School) (รร. / ORG) | SC Photo Gallery",
+    title: "คลังภาพกิจกรรม โรงเรียนของคุณ (Your School) | SC Photo Gallery",
     description:
-      "ศูนย์รวมรูปถ่ายและคลังภาพกิจกรรม โรงเรียนของคุณ (Your School) (โรงเรียน / รร. / ORG) โดยคณะกรรมการสภานักเรียน ค้นหารูปตัวเองด้วย AI ค้นหาตามกิจกรรม ช่างภาพ และดาวน์โหลดความละเอียดต้นฉบับฟรี",
+      "ศูนย์รวมรูปถ่ายและคลังภาพกิจกรรม โรงเรียนของคุณ (Your School) โดยคณะกรรมการสภานักเรียน ค้นหารูปตัวเองด้วย AI ค้นหาตามกิจกรรม ช่างภาพ และดาวน์โหลดความละเอียดต้นฉบับฟรี",
     url: "https://gallery.example.org",
-    siteName: "SC Photo Gallery — คลังภาพโรงเรียนของคุณ (Your School)",
+    siteName: "SC Photo Gallery — คลังภาพกิจกรรมโรงเรียนของคุณ",
     locale: "th_TH",
     type: "website",
     images: [
       {
-        url: "/logo.svg",
+        url: "/logo.png",
         width: 512,
         height: 512,
         alt: "ตราสภานักเรียนโรงเรียนของคุณ (Your School)",
@@ -110,8 +86,8 @@ export const metadata: Metadata = {
     card: "summary",
     title: "คลังภาพกิจกรรม โรงเรียนของคุณ (Your School) | SC Photo Gallery",
     description:
-      "รวมรูปถ่ายกิจกรรมโรงเรียนของคุณ (Your School) (โรงเรียน / รร. / ORG) ค้นหารูปตัวเองด้วย AI และดาวน์โหลดภาพต้นฉบับฟรี",
-    images: ["/logo.svg"],
+      "รวมรูปถ่ายกิจกรรมโรงเรียนของคุณ (Your School) ค้นหารูปตัวเองด้วย AI และดาวน์โหลดภาพต้นฉบับฟรี",
+    images: ["/logo.png"],
   },
   robots: {
     index: true,
@@ -128,8 +104,8 @@ export const metadata: Metadata = {
     robots: "noai, noimageai",
   },
   icons: {
-    icon: "/logo.svg",
-    apple: "/logo.svg",
+    icon: "/logo.png",
+    apple: "/logo.png",
   },
 };
 
@@ -168,9 +144,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
                   name: "คลังภาพกิจกรรม โรงเรียนของคุณ (Your School)",
                   alternateName: [
                     "SC Photo Gallery",
-                    "คลังภาพโรงเรียน",
-                    "คลังภาพ รร.",
-                    "School Photo Gallery",
+                    "School Event Photo Gallery",
                   ],
                   url: "https://gallery.example.org",
                   inLanguage: "th-TH",
@@ -183,9 +157,9 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
                 {
                   "@type": "Organization",
                   name: "คณะกรรมการสภานักเรียน โรงเรียนของคุณ (Your School)",
-                  alternateName: ["สภานักเรียน โรงเรียน", "Student Council", "Student Council"],
+                  alternateName: ["Student Council", "SC Gallery"],
                   url: "https://gallery.example.org",
-                  logo: "https://gallery.example.org/logo.svg",
+                  logo: "https://gallery.example.org/logo.png",
                   sameAs: [
                     "https://www.instagram.com/your_organization_ig",
                     "https://www.instagram.com/your_it_support_ig",
@@ -239,10 +213,12 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
             />
             <AuthProvider>
               <ToastProvider>
-                <AutoErrorReporter />
-                {children}
-                <AiFaceDock />
-                <PcContextMenu />
+                <ConfirmDialogProvider>
+                  <AutoErrorReporter />
+                  {children}
+                  <AiFaceDock />
+                  <PcContextMenu />
+                </ConfirmDialogProvider>
               </ToastProvider>
             </AuthProvider>
           </MotionProvider>

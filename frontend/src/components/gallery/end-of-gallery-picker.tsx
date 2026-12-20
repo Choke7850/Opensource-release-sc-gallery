@@ -14,7 +14,6 @@
  *   GitHub: https://github.com/Choke7850
  * ==============================================================================
  */
-
 import { useState } from "react";
 import { ArrowDownCircle, Calendar, ExternalLink, Images, Loader2, Shuffle } from "lucide-react";
 import type { EventSummary } from "@/types/api";

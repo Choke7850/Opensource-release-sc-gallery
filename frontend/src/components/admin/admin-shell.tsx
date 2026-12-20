@@ -14,7 +14,6 @@
  *   GitHub: https://github.com/Choke7850
  * ==============================================================================
  */
-
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
@@ -22,11 +21,13 @@ import { AnimatePresence, motion, useDragControls, type PanInfo } from "motion/r
 import {
   LayoutDashboard,
   Activity,
+  BarChart3,
   UploadCloud,
   Link2,
   Calendar,
   Images,
   Sparkles,
+  Trophy,
   Flag,
   Bug,
   Megaphone,
@@ -41,6 +42,7 @@ import {
   ShieldAlert,
   Info,
   Menu,
+  Monitor,
   X,
 } from "lucide-react";
 import { useAuth } from "@/hooks/use-auth";
@@ -50,7 +52,7 @@ import { NotificationBell } from "@/components/ui/notification-bell";
 import { ProgressiveBlur } from "@/components/ui/progressive-blur";
 import { SoftwareInfoSheet } from "@/components/layout/software-info";
 import { APP_META } from "@/lib/app-meta";
-import { ROLE_LABELS_TH, isAdminRole, type ExternalSubmissionStats, type UserRole } from "@/types/api";
+import { ROLE_LABELS_TH, canUseMonitorMode, isAdminRole, isMonitorAccount, type ExternalSubmissionStats, type UserRole } from "@/types/api";
 import { apiFetch } from "@/lib/api-client";
 import { cn } from "@/lib/utils";
 
@@ -76,7 +78,9 @@ const NAV_ITEMS: {
   { href: "/admin/submissions", label: "ลิงก์รับรูป & ตรวจรับ", shortLabel: "รับรูปนอก", icon: Link2, minRole: "admin" },
   { href: "/admin/events", label: "อีเวนต์และอัลบั้ม", shortLabel: "อีเวนต์", icon: Calendar, minRole: "photographer" },
   { href: "/admin/photos", label: "จัดการรูปภาพ", shortLabel: "รูปภาพ", icon: Images, minRole: "photographer" },
-  { href: "/admin/ai", label: "AI วิเคราะห์ภาพ", shortLabel: "AI ภาพ", icon: Sparkles, minRole: "admin" },
+  { href: "/admin/ai", label: "AI บริบท & หมวดหมู่ภาพ", shortLabel: "AI บริบท", icon: Sparkles, minRole: "admin" },
+  { href: "/admin/ai-stats", label: "สถิติ & คำค้นหา AI", shortLabel: "สถิติ AI", icon: BarChart3, minRole: "admin" },
+  { href: "/admin/rewards", label: "รางวัล & สถิติความสำเร็จ", shortLabel: "รางวัล", icon: Trophy, minRole: "admin" },
   { href: "/admin/takedowns", label: "คำร้องขอลบรูป", shortLabel: "PDPA", icon: Flag, minRole: "admin" },
   { href: "/admin/reports", label: "รายงานปัญหา", shortLabel: "รายงาน", icon: Bug, minRole: "admin" },
   { href: "/admin/announcements", label: "ประกาศข่าวสาร", shortLabel: "ประกาศ", icon: Megaphone, minRole: "admin" },
@@ -89,31 +93,100 @@ const NAV_ITEMS: {
 
 export function AdminShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
-  const { user, config, loading, loginWithGoogle, logout } = useAuth();
+  const { user, config, loading, loginWithGoogle, logout, refreshUser } = useAuth();
   const { pushToast } = useToast();
   const [aboutOpen, setAboutOpen] = useState(false);
   const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
   const [drawerSettled, setDrawerSettled] = useState(false);
-  const [pendingSubmissions, setPendingSubmissions] = useState(0);
+  const [badges, setBadges] = useState<{
+    pending_submissions: number;
+    open_takedowns: number;
+    open_reports: number;
+    failed_jobs: number;
+    queued_jobs: number;
+    ai_pending: number;
+  }>({
+    pending_submissions: 0,
+    open_takedowns: 0,
+    open_reports: 0,
+    failed_jobs: 0,
+    queued_jobs: 0,
+    ai_pending: 0,
+  });
+  const [togglingMonitor, setTogglingMonitor] = useState(false);
   const drawerDragControls = useDragControls();
+  const canToggleMonitor = canUseMonitorMode(user);
+  const monitorOnly = isMonitorAccount(user);
+
+  const handleToggleMonitorMode = async () => {
+    if (!canToggleMonitor || togglingMonitor) return;
+    const next = !monitorOnly;
+    setTogglingMonitor(true);
+    try {
+      await apiFetch("/api/v1/admin/telemetry/monitor-mode", {
+        method: "PATCH",
+        body: JSON.stringify({ enabled: next }),
+      });
+      await refreshUser();
+      pushToast({
+        title: next
+          ? "เปิดโหมดมอนิเตอร์ประหยัดฐานข้อมูลแล้ว (0 DB)"
+          : "ปิดโหมดมอนิเตอร์แล้ว กลับสู่หน้าแอดมินปกติ",
+        tone: "success",
+      });
+    } catch {
+      pushToast({ title: "ไม่สามารถสลับโหมดมอนิเตอร์ได้", tone: "error" });
+    } finally {
+      setTogglingMonitor(false);
+    }
+  };
 
   useEffect(() => {
-    if (!user || !isAdminRole(user.role)) return;
+    if (!user || !isAdminRole(user.role) || monitorOnly) return;
     let active = true;
-    const loadStats = () => {
-      apiFetch<ExternalSubmissionStats>("/api/v1/admin/submissions/stats")
+    const loadBadges = () => {
+      if (typeof document !== "undefined" && document.visibilityState !== "visible") return;
+      apiFetch<{
+        pending_submissions: number;
+        open_takedowns: number;
+        open_reports: number;
+        failed_jobs: number;
+        queued_jobs: number;
+        ai_pending: number;
+      }>("/api/v1/admin/sidebar/badges")
         .then((res) => {
-          if (active) setPendingSubmissions(res.data?.pending_count ?? 0);
+          if (active && res.data) setBadges(res.data);
         })
         .catch(() => {});
     };
-    loadStats();
-    const timer = window.setInterval(loadStats, 45000);
+    loadBadges();
+    const timer = window.setInterval(loadBadges, 10000);
     return () => {
       active = false;
       window.clearInterval(timer);
     };
-  }, [user, pathname]);
+  }, [user, pathname, monitorOnly]);
+
+  const getBadgeForHref = (href: string): { count: number; tone: "red" | "amber" } | null => {
+    if (monitorOnly) return null;
+    if (href === "/admin/submissions" && badges.pending_submissions > 0) {
+      return { count: badges.pending_submissions, tone: "red" };
+    }
+    if (href === "/admin/takedowns" && badges.open_takedowns > 0) {
+      return { count: badges.open_takedowns, tone: "red" };
+    }
+    if (href === "/admin/reports" && badges.open_reports > 0) {
+      return { count: badges.open_reports, tone: "red" };
+    }
+    if (href === "/admin/jobs") {
+      if (badges.failed_jobs > 0) return { count: badges.failed_jobs, tone: "red" };
+      if (badges.queued_jobs > 0) return { count: badges.queued_jobs, tone: "amber" };
+    }
+    if (href === "/admin/ai" && badges.ai_pending > 0) {
+      return { count: badges.ai_pending, tone: "amber" };
+    }
+    return null;
+  };
 
   useEffect(() => {
     setMobileDrawerOpen(false);
@@ -161,7 +234,7 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
       <div className="flex min-h-dvh items-center justify-center bg-transparent p-4">
         <div className="w-full max-w-sm rounded-3xl border border-[var(--hairline)] bg-[var(--surface)] p-7 text-center">
           <img
-            src="/logo.svg"
+            src="/logo-96.webp"
             alt="สภานักเรียนโรงเรียนของคุณ (Your School)"
             width={64}
             height={64}
@@ -241,13 +314,13 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
             aria-label="กลับหน้าแรกหลังบ้าน"
             className="flex min-w-0 items-center gap-2.5 rounded-xl transition-opacity hover:opacity-85 active:scale-[0.98]"
           >
-            <img src="/logo.svg" alt="โลโก้สภา" width={36} height={36} className="h-9 w-9 shrink-0 rounded-full object-cover" />
+            <img src="/logo-96.webp" alt="โลโก้สภา" width={36} height={36} className="h-9 w-9 shrink-0 rounded-full object-cover" />
             <div className="min-w-0">
               <p className="truncate text-sm font-semibold text-[var(--text-primary)]">
                 SC Admin Portal
               </p>
               <p className="truncate text-[11px] font-medium text-[var(--accent-purple)]">
-                {ROLE_LABELS_TH[user.role]}
+                {monitorOnly ? "โหมดมอนิเตอร์ (0 DB)" : ROLE_LABELS_TH[user.role]}
               </p>
             </div>
           </Link>
@@ -258,6 +331,7 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
           {visibleNav.map((item) => {
             const Icon = item.icon;
             const active = pathname === item.href;
+            const badge = getBadgeForHref(item.href);
             return (
               <Link
                 key={item.href}
@@ -271,14 +345,24 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
               >
                 <Icon className="h-4 w-4 shrink-0" />
                 <span className="flex-1 truncate">{item.label}</span>
-                {item.href === "/admin/submissions" && pendingSubmissions > 0 && (
+                {badge && (
                   <span
                     className={cn(
-                      "tabular-nums rounded-full px-1.5 py-0.5 text-[10px] font-bold leading-none",
-                      active ? "bg-white/25 text-white" : "bg-[var(--accent-rose)] text-white"
+                      "tabular-nums inline-flex items-center gap-1 rounded-full px-1.5 py-0.5 text-[10px] font-bold leading-none",
+                      active
+                        ? "bg-white/25 text-white"
+                        : badge.tone === "red"
+                          ? "bg-rose-500 text-white shadow-sm shadow-rose-500/40"
+                          : "bg-amber-500/20 text-amber-400"
                     )}
                   >
-                    {pendingSubmissions > 99 ? "99+" : pendingSubmissions}
+                    <span
+                      className={cn(
+                        "h-1.5 w-1.5 rounded-full",
+                        badge.tone === "red" ? "bg-white animate-pulse" : "bg-amber-400"
+                      )}
+                    />
+                    {badge.count > 99 ? "99+" : badge.count}
                   </span>
                 )}
               </Link>
@@ -287,6 +371,32 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
         </nav>
 
         <div className="mt-3 shrink-0 space-y-2 border-t border-[var(--hairline)] pt-3">
+          {canToggleMonitor && (
+            <button
+              type="button"
+              disabled={togglingMonitor}
+              onClick={() => void handleToggleMonitorMode()}
+              className={cn(
+                "flex w-full items-center justify-between rounded-xl px-3 py-2 text-xs font-semibold transition-colors disabled:opacity-60",
+                monitorOnly
+                  ? "bg-emerald-500/15 text-emerald-400 ring-1 ring-emerald-500/35 hover:bg-emerald-500/20"
+                  : "bg-[var(--surface-subtle)] text-[var(--text-primary)] hover:bg-[var(--surface-hover)]"
+              )}
+            >
+              <span className="flex items-center gap-1.5">
+                <Monitor className="h-3.5 w-3.5" />
+                <span>โหมดมอนิเตอร์ (0 DB)</span>
+              </span>
+              <span
+                className={cn(
+                  "rounded-full px-2 py-0.5 text-[10px] font-bold",
+                  monitorOnly ? "bg-emerald-500 text-white" : "bg-[var(--surface)] text-[var(--text-muted)]"
+                )}
+              >
+                {togglingMonitor ? "..." : monitorOnly ? "เปิดอยู่" : "ปิด"}
+              </span>
+            </button>
+          )}
           <button
             type="button"
             onClick={() => setAboutOpen(true)}
@@ -334,13 +444,13 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
             aria-label="กลับหน้าแรกหลังบ้าน"
             className="flex min-w-0 items-center gap-2 rounded-full transition-opacity active:scale-[0.97]"
           >
-            <img src="/logo.svg" alt="โลโก้สภา" width={28} height={28} className="h-7 w-7 shrink-0 rounded-full object-cover" />
+            <img src="/logo-96.webp" alt="โลโก้สภา" width={28} height={28} className="h-7 w-7 shrink-0 rounded-full object-cover" />
             <div className="min-w-0">
               <p className="truncate text-xs font-semibold leading-tight text-[var(--text-primary)]">
                 {currentNav?.label ?? "SC Admin"}
               </p>
               <p className="truncate text-[10px] font-medium leading-tight text-[var(--accent-purple)]">
-                {ROLE_LABELS_TH[user.role]}
+                {monitorOnly ? "โหมดมอนิเตอร์ (0 DB)" : ROLE_LABELS_TH[user.role]}
               </p>
             </div>
           </Link>
@@ -511,7 +621,7 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
                 <div className="flex items-center justify-between border-b border-[var(--hairline)] px-5 pb-3">
                   <div className="flex min-w-0 items-center gap-2.5">
                     <img
-                      src="/logo.svg"
+                      src="/logo-96.webp"
                       alt="โลโก้สภา"
                       width={36}
                       height={36}
@@ -543,20 +653,37 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
                   {visibleNav.map((item) => {
                     const Icon = item.icon;
                     const active = pathname === item.href;
+                    const badge = getBadgeForHref(item.href);
                     return (
                       <Link
                         key={item.href}
                         href={item.href}
                         onClick={() => setMobileDrawerOpen(false)}
                         className={cn(
-                          "flex items-center gap-2.5 rounded-2xl border px-3.5 py-3 text-xs font-medium transition-transform active:scale-[0.97]",
+                          "flex items-center justify-between gap-2 rounded-2xl border px-3.5 py-3 text-xs font-medium transition-transform active:scale-[0.97]",
                           active
                             ? "border-[var(--accent-purple)] bg-[var(--accent-purple)] text-white"
                             : "border-[var(--hairline)] bg-[var(--surface)] text-[var(--text-primary)]"
                         )}
                       >
-                        <Icon className="h-4 w-4 shrink-0" />
-                        <span className="truncate">{item.label}</span>
+                        <span className="flex min-w-0 items-center gap-2">
+                          <Icon className="h-4 w-4 shrink-0" />
+                          <span className="truncate">{item.label}</span>
+                        </span>
+                        {badge && (
+                          <span
+                            className={cn(
+                              "tabular-nums shrink-0 rounded-full px-1.5 py-0.5 text-[10px] font-bold leading-none",
+                              active
+                                ? "bg-white/25 text-white"
+                                : badge.tone === "red"
+                                  ? "bg-rose-500 text-white"
+                                  : "bg-amber-500/20 text-amber-400"
+                            )}
+                          >
+                            {badge.count > 99 ? "99+" : badge.count}
+                          </span>
+                        )}
                       </Link>
                     );
                   })}

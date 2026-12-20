@@ -14,10 +14,14 @@
  *   GitHub: https://github.com/Choke7850
  * ==============================================================================
  */
-
 import { useMemo, useState } from "react";
-import { Bookmark, Check, Download, Heart, RotateCw } from "lucide-react";
+import { Check, Download, RotateCw } from "lucide-react";
 import { decodeBlurHashToDataURL } from "@/lib/blurhash-decoder";
+import { notifyPhotosAutoLiked } from "@/lib/smart-download";
+import { trackRewardSignal } from "@/lib/rewards-tracker";
+import type { FaceMatchBox } from "@/lib/face-filter-bus";
+import { FaceCircleOverlay } from "@/components/face/face-circle-overlay";
+import { TikTokBookmarkButton, TikTokHeartButton } from "@/components/ui/tiktok-action-buttons";
 import type { PhotoCard as PhotoCardType } from "@/types/api";
 import { cn } from "@/lib/utils";
 
@@ -38,6 +42,8 @@ interface PhotoCardProps {
   onToggleLike?: () => void;
   onToggleFavorite?: () => void;
   shouldSuppressClick?: () => boolean;
+  faceMatch?: FaceMatchBox;
+  showFaceCircle?: boolean;
 }
 
 /**
@@ -61,6 +67,8 @@ export function PhotoCard({
   onToggleLike,
   onToggleFavorite,
   shouldSuppressClick,
+  faceMatch,
+  showFaceCircle = true,
 }: PhotoCardProps) {
   const [loaded, setLoaded] = useState(false);
   const [failed, setFailed] = useState(false);
@@ -152,6 +160,16 @@ export function PhotoCard({
         </div>
       )}
 
+      {/* AI Face Match Circular Highlight Ring + Confidence % */}
+      {faceMatch && showFaceCircle && (
+        <FaceCircleOverlay
+          match={faceMatch}
+          containerWidth={width}
+          containerHeight={height}
+          size="md"
+        />
+      )}
+
       {/* Selection Checkbox (always visible in selectMode, hover on desktop) */}
       <button
         type="button"
@@ -172,45 +190,46 @@ export function PhotoCard({
         {selected && <Check className="h-4 w-4" strokeWidth={2.6} />}
       </button>
 
-      {/* Quick Heart (Like) & Bookmark (Favorite) Pills (Top-Right — always visible) */}
+      {/* Quick TikTok-Style Heart (Like) & Bookmark (Favorite) Pills (Top-Right — always visible) */}
       {!selectMode && (onToggleLike || onToggleFavorite) && (
-        <div className="absolute top-2 right-2 z-[2] flex items-center gap-1">
+        <div className="absolute top-2 right-2 z-[4] flex items-center gap-1">
           {onToggleLike && (
-            <button
-              type="button"
-              aria-label={liked ? "ยกเลิกถูกใจรูปนี้" : "ถูกใจรูปนี้"}
+            <TikTokHeartButton
+              liked={liked}
+              count={likeCount}
+              size="sm"
+              ariaLabel={`${liked ? "ยกเลิกถูกใจรูปนี้" : "ถูกใจรูปนี้"} (${likeCount.toLocaleString("th-TH")} ถูกใจ)`}
+              title={`ถูกใจแล้ว ${likeCount.toLocaleString("th-TH")} ครั้ง`}
               onClick={(e) => {
                 e.stopPropagation();
+                if (!liked) {
+                  trackRewardSignal("like", {
+                    eventSlug: photo.event.slug,
+                    photographerId: photo.photographer.id,
+                    orientation: photo.orientation,
+                  });
+                }
                 onToggleLike();
               }}
-              className={cn(
-                "inline-flex h-7 items-center gap-1 rounded-full px-2 text-[11px] font-semibold backdrop-blur-md transition-transform active:scale-90",
-                liked
-                  ? "bg-[var(--accent-rose)] text-white"
-                  : "bg-black/55 text-white hover:bg-black/75"
-              )}
-            >
-              <Heart className={cn("h-3.5 w-3.5", liked && "fill-current")} />
-              {likeCount > 0 && <span className="tabular-nums">{likeCount}</span>}
-            </button>
+            />
           )}
           {onToggleFavorite && (
-            <button
-              type="button"
-              aria-label={favorited ? "นำออกจากรายการโปรด" : "บันทึกลงรายการโปรด"}
+            <TikTokBookmarkButton
+              favorited={favorited}
+              size="sm"
+              ariaLabel={favorited ? "นำออกจากรายการโปรด" : "บันทึกลงรายการโปรด"}
               onClick={(e) => {
                 e.stopPropagation();
+                if (!favorited) {
+                  trackRewardSignal("save", {
+                    eventSlug: photo.event.slug,
+                    photographerId: photo.photographer.id,
+                    orientation: photo.orientation,
+                  });
+                }
                 onToggleFavorite();
               }}
-              className={cn(
-                "inline-flex h-7 w-7 items-center justify-center rounded-full backdrop-blur-md transition-transform active:scale-90",
-                favorited
-                  ? "bg-amber-500 text-white"
-                  : "bg-black/55 text-white hover:bg-black/75"
-              )}
-            >
-              <Bookmark className={cn("h-3.5 w-3.5", favorited && "fill-current")} />
-            </button>
+            />
           )}
         </div>
       )}
@@ -226,7 +245,10 @@ export function PhotoCard({
           </div>
           <a
             href={photo.download_url}
-            onClick={(e) => e.stopPropagation()}
+            onClick={(e) => {
+              e.stopPropagation();
+              notifyPhotosAutoLiked([photo.id]);
+            }}
             aria-label={`ดาวน์โหลด ${photo.short_code}`}
             className="pointer-events-auto inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-black/60 text-white hover:bg-[var(--accent-purple)]"
           >

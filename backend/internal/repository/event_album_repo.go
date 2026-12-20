@@ -12,7 +12,6 @@
  *   GitHub: https://github.com/Choke7850
  * ==============================================================================
  */
-
 package repository
 
 import (
@@ -61,13 +60,38 @@ func mapPGSlugError(err error, entityLabel string) error {
 func (r *EventAlbumRepo) ListEvents(ctx context.Context, onlyPublished bool, imgBaseURL string) ([]domain.EventSummary, error) {
 	const q = `
 		SELECT e.id, e.slug, e.title, e.description, to_char(e.event_date, 'YYYY-MM-DD'),
-		       e.cover_photo_id, COALESCE(cp.thumb_path, ''), COALESCE(cp.blurhash, ''),
+		       e.cover_photo_id, COALESCE(cp.thumb_path, fp.thumb_path, ''), COALESCE(cp.blurhash, fp.blurhash, ''),
 		       e.priority, e.is_published,
-		       (SELECT COUNT(*) FROM photos p WHERE p.event_id = e.id AND p.processing_status = 'ready' AND p.visibility = 'public') AS photo_count,
+		       COALESCE(ps.photo_count, 0),
+		       COALESCE(ps.total_likes, 0),
+		       COALESCE(ps.total_downloads, 0),
+		       COALESCE(ps.total_views, 0),
 		       (SELECT COUNT(*) FROM event_drop_alerts da WHERE da.event_id = e.id AND da.notified_at IS NULL) AS alert_count,
 		       e.created_at
 		FROM events e
 		LEFT JOIN photos cp ON cp.id = e.cover_photo_id AND cp.processing_status = 'ready' AND cp.visibility = 'public'
+		LEFT JOIN LATERAL (
+			SELECT
+				COUNT(*)::bigint AS photo_count,
+				COALESCE(SUM(p.like_count), 0)::bigint AS total_likes,
+				COALESCE(SUM(p.download_count), 0)::bigint AS total_downloads,
+				COALESCE(SUM(p.view_count), 0)::bigint AS total_views
+			FROM photos p
+			WHERE p.event_id = e.id
+			  AND p.processing_status = 'ready'
+			  AND p.visibility = 'public'
+		) ps ON TRUE
+		LEFT JOIN LATERAL (
+			SELECT p.thumb_path, p.blurhash
+			FROM photos p
+			JOIN albums a ON a.id = p.album_id
+			WHERE p.event_id = e.id
+			  AND p.processing_status = 'ready'
+			  AND p.visibility = 'public'
+			  AND ($1 = FALSE OR a.is_published = TRUE)
+			ORDER BY p.like_count DESC, p.download_count DESC, p.taken_at DESC, p.id DESC
+			LIMIT 1
+		) fp ON cp.id IS NULL
 		WHERE ($1 = FALSE OR e.is_published = TRUE)
 		ORDER BY e.priority DESC, e.event_date DESC, e.created_at DESC`
 	rows, err := r.pool.Query(ctx, q, onlyPublished)
@@ -81,7 +105,8 @@ func (r *EventAlbumRepo) ListEvents(ctx context.Context, onlyPublished bool, img
 		var thumbRel string
 		if err := rows.Scan(
 			&ev.ID, &ev.Slug, &ev.Title, &ev.Description, &ev.EventDate,
-			&ev.CoverPhotoID, &thumbRel, &ev.CoverBlur, &ev.Priority, &ev.IsPublished, &ev.PhotoCount, &ev.AlertCount, &ev.CreatedAt,
+			&ev.CoverPhotoID, &thumbRel, &ev.CoverBlur, &ev.Priority, &ev.IsPublished,
+			&ev.PhotoCount, &ev.TotalLikes, &ev.TotalDownloads, &ev.TotalViews, &ev.AlertCount, &ev.CreatedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -96,19 +121,45 @@ func (r *EventAlbumRepo) ListEvents(ctx context.Context, onlyPublished bool, img
 func (r *EventAlbumRepo) FindEventBySlug(ctx context.Context, slug string, onlyPublished bool, imgBaseURL string) (*domain.EventDetail, error) {
 	const q = `
 		SELECT e.id, e.slug, e.title, e.description, to_char(e.event_date, 'YYYY-MM-DD'),
-		       e.cover_photo_id, COALESCE(cp.thumb_path, ''), COALESCE(cp.blurhash, ''),
+		       e.cover_photo_id, COALESCE(cp.thumb_path, fp.thumb_path, ''), COALESCE(cp.blurhash, fp.blurhash, ''),
 		       e.priority, e.is_published,
-		       (SELECT COUNT(*) FROM photos p WHERE p.event_id = e.id AND p.processing_status = 'ready' AND p.visibility = 'public') AS photo_count,
+		       COALESCE(ps.photo_count, 0),
+		       COALESCE(ps.total_likes, 0),
+		       COALESCE(ps.total_downloads, 0),
+		       COALESCE(ps.total_views, 0),
 		       (SELECT COUNT(*) FROM event_drop_alerts da WHERE da.event_id = e.id AND da.notified_at IS NULL) AS alert_count,
 		       e.created_at
 		FROM events e
 		LEFT JOIN photos cp ON cp.id = e.cover_photo_id AND cp.processing_status = 'ready' AND cp.visibility = 'public'
+		LEFT JOIN LATERAL (
+			SELECT
+				COUNT(*)::bigint AS photo_count,
+				COALESCE(SUM(p.like_count), 0)::bigint AS total_likes,
+				COALESCE(SUM(p.download_count), 0)::bigint AS total_downloads,
+				COALESCE(SUM(p.view_count), 0)::bigint AS total_views
+			FROM photos p
+			WHERE p.event_id = e.id
+			  AND p.processing_status = 'ready'
+			  AND p.visibility = 'public'
+		) ps ON TRUE
+		LEFT JOIN LATERAL (
+			SELECT p.thumb_path, p.blurhash
+			FROM photos p
+			JOIN albums a ON a.id = p.album_id
+			WHERE p.event_id = e.id
+			  AND p.processing_status = 'ready'
+			  AND p.visibility = 'public'
+			  AND ($2 = FALSE OR a.is_published = TRUE)
+			ORDER BY p.like_count DESC, p.download_count DESC, p.taken_at DESC, p.id DESC
+			LIMIT 1
+		) fp ON cp.id IS NULL
 		WHERE e.slug = $1 AND ($2 = FALSE OR e.is_published = TRUE)`
 	var detail domain.EventDetail
 	var thumbRel string
 	err := r.pool.QueryRow(ctx, q, strings.TrimSpace(slug), onlyPublished).Scan(
 		&detail.ID, &detail.Slug, &detail.Title, &detail.Description, &detail.EventDate,
-		&detail.CoverPhotoID, &thumbRel, &detail.CoverBlur, &detail.Priority, &detail.IsPublished, &detail.PhotoCount, &detail.AlertCount, &detail.CreatedAt,
+		&detail.CoverPhotoID, &thumbRel, &detail.CoverBlur, &detail.Priority, &detail.IsPublished,
+		&detail.PhotoCount, &detail.TotalLikes, &detail.TotalDownloads, &detail.TotalViews, &detail.AlertCount, &detail.CreatedAt,
 	)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil

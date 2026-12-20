@@ -14,7 +14,6 @@
  *   GitHub: https://github.com/Choke7850
  * ==============================================================================
  */
-
 import { useRef } from "react";
 import { ChevronLeft, ChevronRight, Download, Flame, Heart } from "lucide-react";
 import type { PhotoCard } from "@/types/api";
@@ -179,11 +178,11 @@ export function TrendingStrip({
                     <div className="tabular-nums flex shrink-0 items-center gap-2 text-[10px] font-semibold">
                       <span className="inline-flex items-center gap-0.5">
                         <Heart className="h-3 w-3 fill-current text-[var(--accent-rose)]" />
-                        {likes}
+                        {likes.toLocaleString("th-TH")}
                       </span>
                       <span className="inline-flex items-center gap-0.5 text-white/85">
                         <Download className="h-3 w-3" />
-                        {photo.download_count}
+                        {photo.download_count.toLocaleString("th-TH")}
                       </span>
                     </div>
                   </div>

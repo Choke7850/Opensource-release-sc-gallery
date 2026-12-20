@@ -12,8 +12,20 @@
  *   GitHub: https://github.com/Choke7850
  * ==============================================================================
  */
-
 import { readCSRFCookie } from "@/lib/api-client";
+
+export const AUTO_LIKE_EVENT = "scphoto:photos-auto-liked";
+
+export function notifyPhotosAutoLiked(photoIds: string[]): void {
+  if (typeof window === "undefined") return;
+  const clean = photoIds.map((id) => id.trim()).filter(Boolean);
+  if (clean.length === 0) return;
+  window.dispatchEvent(
+    new CustomEvent<{ photoIds: string[] }>(AUTO_LIKE_EVENT, {
+      detail: { photoIds: clean },
+    })
+  );
+}
 
 export type DownloadDiagnosticCode =
   | "OFFLINE"
@@ -177,8 +189,11 @@ export async function smartDownloadSinglePhoto(params: {
 
     const filename =
       parseFilenameFromHeader(res.headers.get("Content-Disposition")) ||
-      `SCHOOL-${params.shortCode}.jpg`;
+      `NONWIT-${params.shortCode}.jpg`;
     triggerBrowserSave(blob, filename);
+    if (params.photoId) {
+      notifyPhotosAutoLiked([params.photoId]);
+    }
     return { ok: true, filename };
   } catch (err) {
     if (controller.signal.aborted && controller.signal.reason === "timeout") {
@@ -306,6 +321,7 @@ export async function smartDownloadBulkZIP(params: {
       parseFilenameFromHeader(res.headers.get("Content-Disposition")) ||
       params.fallbackFilename;
     triggerBrowserSave(blob, filename);
+    notifyPhotosAutoLiked(params.photoIds);
     return { ok: true, filename };
   } catch (err) {
     if (controller.signal.aborted && controller.signal.reason === "timeout") {

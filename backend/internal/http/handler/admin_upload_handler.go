@@ -12,7 +12,6 @@
  *   GitHub: https://github.com/Choke7850
  * ==============================================================================
  */
-
 package handler
 
 import (
@@ -1141,9 +1140,84 @@ func (h *AdminUploadHandler) SendTestEmail(w http.ResponseWriter, r *http.Reques
 	})
 }
 
+// LiveVisitorMonitor returns ONLY live online visitor counts strictly from in-memory TelemetryService state
+// with ZERO PostgreSQL queries and ZERO database writes for 24/7 wall-monitor screens.
+func (h *AdminUploadHandler) LiveVisitorMonitor(w http.ResponseWriter, r *http.Request) {
+	now := time.Now().UTC()
+	w.Header().Set("Cache-Control", "no-store, no-cache, must-revalidate")
+	if h.teleSvc == nil {
+		httpserver.WriteJSON(w, r, http.StatusOK, map[string]any{
+			"sampled_at":             now,
+			"server_time":            now,
+			"active_visitors":        0,
+			"active_public_visitors": 0,
+			"active_admin_visitors":  0,
+			"total_online":           0,
+			"requests_per_min":       0,
+			"congestion_level":       domain.CongestionNormal,
+			"monitor_mode_enabled":   false,
+		})
+		return
+	}
+	live := h.teleSvc.GetLiveSnapshot()
+	httpserver.WriteJSON(w, r, http.StatusOK, map[string]any{
+		"sampled_at":             live.SampledAt,
+		"server_time":            now,
+		"active_visitors":        live.ActivePublicVisitors,
+		"active_public_visitors": live.ActivePublicVisitors,
+		"active_admin_visitors":  live.ActiveAdminVisitors,
+		"total_online":           live.ActivePublicVisitors + live.ActiveAdminVisitors,
+		"requests_per_min":       live.RequestsPerMin,
+		"congestion_level":       live.CongestionLevel,
+		"monitor_mode_enabled":   h.teleSvc.IsMonitorModeEnabled(),
+	})
+}
+
+func (h *AdminUploadHandler) GetMonitorMode(w http.ResponseWriter, r *http.Request) {
+	enabled := h.teleSvc != nil && h.teleSvc.IsMonitorModeEnabled()
+	httpserver.WriteJSON(w, r, http.StatusOK, map[string]any{"enabled": enabled})
+}
+
+func (h *AdminUploadHandler) SetMonitorMode(w http.ResponseWriter, r *http.Request) {
+	admin := middleware.GetUser(r.Context())
+	if admin == nil || (!admin.IsMonitorAccount && admin.Role != domain.RoleSuperAdmin) {
+		httpserver.WriteError(w, r, domain.ErrForbidden)
+		return
+	}
+	var body struct {
+		Enabled bool `json:"enabled"`
+	}
+	if err := httpserver.DecodeJSON(r, &body, 4*1024); err != nil {
+		httpserver.WriteError(w, r, err)
+		return
+	}
+	if h.teleSvc == nil {
+		httpserver.WriteJSON(w, r, http.StatusOK, map[string]any{"enabled": false})
+		return
+	}
+	if err := h.teleSvc.SetMonitorModeEnabled(r.Context(), body.Enabled); err != nil {
+		httpserver.WriteError(w, r, err)
+		return
+	}
+	httpserver.WriteJSON(w, r, http.StatusOK, map[string]any{"enabled": body.Enabled})
+}
+
 func (h *AdminUploadHandler) TelemetryOverview(w http.ResponseWriter, r *http.Request) {
 	rangeParam := strings.TrimSpace(r.URL.Query().Get("range"))
-	overview, err := h.teleSvc.GetAdminOverview(r.Context(), rangeParam)
+	var fromPtr, toPtr *time.Time
+	if rawFrom := strings.TrimSpace(r.URL.Query().Get("from")); rawFrom != "" {
+		if t, err := time.Parse(time.RFC3339, rawFrom); err == nil {
+			u := t.UTC()
+			fromPtr = &u
+		}
+	}
+	if rawTo := strings.TrimSpace(r.URL.Query().Get("to")); rawTo != "" {
+		if t, err := time.Parse(time.RFC3339, rawTo); err == nil {
+			u := t.UTC()
+			toPtr = &u
+		}
+	}
+	overview, err := h.teleSvc.GetAdminOverviewWithBounds(r.Context(), rangeParam, fromPtr, toPtr)
 	if err != nil {
 		httpserver.WriteError(w, r, err)
 		return
@@ -1447,6 +1521,15 @@ func (h *AdminUploadHandler) CancelZIPUploadSession(w http.ResponseWriter, r *ht
 		return
 	}
 	httpserver.WriteJSON(w, r, http.StatusOK, map[string]any{"cancelled": true})
+}
+
+func (h *AdminUploadHandler) SidebarBadges(w http.ResponseWriter, r *http.Request) {
+	badges, err := h.teleSvc.GetAdminSidebarBadges(r.Context())
+	if err != nil {
+		httpserver.WriteError(w, r, err)
+		return
+	}
+	httpserver.WriteJSON(w, r, http.StatusOK, badges)
 }
 
 func validateStrictEmail(raw string) (string, bool) {

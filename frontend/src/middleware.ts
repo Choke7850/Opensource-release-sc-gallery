@@ -12,7 +12,6 @@
  *   GitHub: https://github.com/Choke7850
  * ==============================================================================
  */
-
 import { NextResponse, type NextRequest } from "next/server";
 
 export function middleware(req: NextRequest) {
@@ -24,7 +23,7 @@ export function middleware(req: NextRequest) {
   if (
     pathname.startsWith("/_next") ||
     pathname.startsWith("/api/") ||
-    pathname === "/logo.svg" ||
+    pathname === "/logo.png" ||
     pathname === "/favicon.ico"
   ) {
     return NextResponse.next();

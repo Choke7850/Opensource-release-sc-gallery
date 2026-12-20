@@ -12,7 +12,6 @@
  *   GitHub: https://github.com/Choke7850
  * ==============================================================================
  */
-
 package middleware
 
 import (
@@ -145,6 +144,9 @@ func AccessLog(log *slog.Logger) func(http.Handler) http.Handler {
 			start := time.Now()
 			rec := &statusRecorder{ResponseWriter: w, status: http.StatusOK}
 			next.ServeHTTP(rec, r)
+			if r.URL.Path == "/api/v1/admin/telemetry/live-visitors" && rec.status < 400 {
+				return
+			}
 			log.Info("http_request",
 				"req_id", GetRequestID(r.Context()),
 				"ip", GetClientIP(r.Context()),
@@ -162,6 +164,10 @@ func Telemetry(tele *service.TelemetryService) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if tele == nil {
+				next.ServeHTTP(w, r)
+				return
+			}
+			if u := GetUser(r.Context()); u != nil && u.IsMonitorAccount && tele.IsMonitorModeEnabled() {
 				next.ServeHTTP(w, r)
 				return
 			}
@@ -183,13 +189,25 @@ func ActivityLog(tele *service.TelemetryService) func(http.Handler) http.Handler
 				next.ServeHTTP(w, r)
 				return
 			}
+			user := GetUser(r.Context())
+			if user != nil && user.IsMonitorAccount && tele.IsMonitorModeEnabled() {
+				next.ServeHTTP(w, r)
+				return
+			}
 			start := time.Now()
 			rec := &statusRecorder{ResponseWriter: w, status: http.StatusOK}
 			next.ServeHTTP(rec, r)
 
 			durMs := float64(time.Since(start).Microseconds()) / 1000.0
+			loggedStatus := rec.status
+			if ctxErr := r.Context().Err(); ctxErr != nil {
+				if ctxErr == context.DeadlineExceeded && loggedStatus < 500 {
+					loggedStatus = http.StatusGatewayTimeout
+				} else if ctxErr == context.Canceled && loggedStatus < 400 {
+					loggedStatus = 499
+				}
+			}
 			clientIP := GetClientIP(r.Context())
-			user := GetUser(r.Context())
 			visitorKey := tele.VisitorKey(clientIP, r.UserAgent())
 			rawQuery := r.URL.RawQuery
 			if strings.HasPrefix(r.URL.Path, "/api/v1/auth/") {
@@ -205,7 +223,7 @@ func ActivityLog(tele *service.TelemetryService) func(http.Handler) http.Handler
 				r.UserAgent(),
 				r.Referer(),
 				GetRequestID(r.Context()),
-				rec.status,
+				loggedStatus,
 				durMs,
 				rec.bytes,
 			)

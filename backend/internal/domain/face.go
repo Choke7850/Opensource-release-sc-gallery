@@ -12,10 +12,10 @@
  *   GitHub: https://github.com/Choke7850
  * ==============================================================================
  */
-
 package domain
 
 import (
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -29,7 +29,47 @@ const (
 	FaceMaxChangesPer7Days  = 1
 	FaceMaxChangesPer30Days = 2
 	FaceMaxMismatchStrikes  = 4
+
+	// Council Developer / Testing Mode (exclusively for council@example.org when toggled ON)
+	FaceDevMaxChangesPer7Days  = 10
+	FaceDevMaxChangesPer30Days = 30
+
+	CouncilFaceAccountEmail  = "council@example.org"
+	CoSuperAdminFaceDevEmail = "superadmin@example.org"
 )
+
+// IsCouncilFaceAccount returns true strictly for the main Student Council account.
+func IsCouncilFaceAccount(email string) bool {
+	return strings.EqualFold(strings.TrimSpace(email), CouncilFaceAccountEmail)
+}
+
+// CanManageFaceDevMode returns true strictly for the 2 authorized super-admin emails.
+func CanManageFaceDevMode(email string) bool {
+	clean := strings.ToLower(strings.TrimSpace(email))
+	return clean == CouncilFaceAccountEmail || clean == CoSuperAdminFaceDevEmail
+}
+
+type FaceAngleEmbedding struct {
+	Angle     string    `json:"angle"`
+	DetScore  float32   `json:"det_score"`
+	Embedding []float32 `json:"embedding"`
+}
+
+type NamedFaceProfile struct {
+	ID          uuid.UUID `json:"id"`
+	Label       string    `json:"label"`
+	AnglesCount int       `json:"angles_count"`
+	DetScore    float32   `json:"det_score"`
+	CreatedAt   time.Time `json:"created_at"`
+	UpdatedAt   time.Time `json:"updated_at"`
+}
+
+type NamedFaceProfileWithVectors struct {
+	NamedFaceProfile
+	UserID          uuid.UUID
+	Embedding       []float32
+	AngleEmbeddings []FaceAngleEmbedding
+}
 
 type PhotoFaceRecord struct {
 	ID        int64     `json:"id"`
@@ -66,6 +106,13 @@ type UserFaceSecurity struct {
 	LastChangedAt       *time.Time `json:"last_changed_at,omitempty"`
 }
 
+type FaceDevModeSetting struct {
+	Enabled   bool       `json:"enabled"`
+	CanManage bool       `json:"can_manage"`
+	UpdatedBy string     `json:"updated_by,omitempty"`
+	UpdatedAt *time.Time `json:"updated_at,omitempty"`
+}
+
 type FaceServiceStatus struct {
 	Available       bool       `json:"available"`
 	Provider        string     `json:"provider"`
@@ -78,6 +125,7 @@ type FaceServiceStatus struct {
 	NeedsReconsent  bool       `json:"needs_reconsent"`
 	ConsentAccepted *time.Time `json:"consent_accepted_at,omitempty"`
 	HasSavedProfile bool       `json:"has_saved_profile"`
+	SavedAngles     int        `json:"saved_angles_count"`
 	ProfileUpdated  *time.Time `json:"profile_updated_at,omitempty"`
 
 	// Anti-Stalking Face-Lock & Quota Status
@@ -90,15 +138,23 @@ type FaceServiceStatus struct {
 	ChangesLast30d  int        `json:"changes_last_30d"`
 	MaxChanges30d   int        `json:"max_changes_30d"`
 	NextChangeAt    *time.Time `json:"next_change_at,omitempty"`
+
+	// Developer / Council Test Mode (council@example.org only)
+	IsCouncilAccount bool               `json:"is_council_account"`
+	DevModeEnabled   bool               `json:"dev_mode_enabled"`
+	DevModeActive    bool               `json:"dev_mode_active"`
+	FaceLockBypassed bool               `json:"face_lock_bypassed"`
+	NamedProfiles    []NamedFaceProfile `json:"named_profiles,omitempty"`
 }
 
 type FaceSearchMatch struct {
-	Photo      PhotoCard `json:"photo"`
-	Similarity float32   `json:"similarity"`
-	BBoxX      float32   `json:"bbox_x"`
-	BBoxY      float32   `json:"bbox_y"`
-	BBoxW      float32   `json:"bbox_w"`
-	BBoxH      float32   `json:"bbox_h"`
+	Photo         PhotoCard `json:"photo"`
+	Similarity    float32   `json:"similarity"`
+	ConfidencePct int       `json:"confidence_pct"`
+	BBoxX         float32   `json:"bbox_x"`
+	BBoxY         float32   `json:"bbox_y"`
+	BBoxW         float32   `json:"bbox_w"`
+	BBoxH         float32   `json:"bbox_h"`
 }
 
 type FaceSearchResponse struct {
@@ -107,5 +163,8 @@ type FaceSearchResponse struct {
 	IndexedPhotos int64             `json:"indexed_photos"`
 	TotalPhotos   int64             `json:"total_photos"`
 	ProfileSaved  bool              `json:"profile_saved"`
+	AnglesUsed    int               `json:"angles_used"`
+	ProfileID     string            `json:"profile_id,omitempty"`
+	ProfileLabel  string            `json:"profile_label,omitempty"`
 	SearchMs      int64             `json:"search_ms"`
 }

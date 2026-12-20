@@ -12,7 +12,6 @@
  *   GitHub: https://github.com/Choke7850
  * ==============================================================================
  */
-
 import type { UserWrappedStats } from "@/types/api";
 import { generateQrMatrix } from "@/lib/qr-matrix";
 
@@ -129,7 +128,7 @@ export async function renderWrappedStoryCanvas(stats: UserWrappedStats): Promise
   }
 
   const [logo, ...loadedPhotos] = await Promise.all([
-    loadSameOrigin("/logo.svg"),
+    loadSameOrigin("/logo.png"),
     ...stats.highlight_photos.slice(0, 3).map((hp) => loadCorsImg(hp.thumb_url)),
   ]);
   const validPhotos = loadedPhotos.filter((x): x is HTMLImageElement => Boolean(x));
@@ -158,7 +157,7 @@ export async function renderWrappedStoryCanvas(stats: UserWrappedStats): Promise
     }
   }
 
-  // Signature solid 12px School purple top bar
+  // Signature solid 12px SC purple top bar
   ctx.fillStyle = "#7c3aed";
   ctx.fillRect(0, 0, W, 12);
 
@@ -183,7 +182,7 @@ export async function renderWrappedStoryCanvas(stats: UserWrappedStats): Promise
 
   ctx.fillStyle = "#c4b5fd";
   ctx.font = `700 28px ${fontStack}`;
-  ctx.fillText(`YEAR-END WRAPPED ${stats.year_be}`, 168, 108);
+  ctx.fillText(`NONWIT WRAPPED ${stats.year_be}`, 168, 108);
   ctx.fillStyle = "rgba(255,255,255,0.7)";
   ctx.font = `500 22px ${fontStack}`;
   ctx.fillText("สรุปความทรงจำคลังภาพ สภานักเรียนโรงเรียนของคุณ (Your School)", 168, 142);
@@ -367,10 +366,10 @@ export async function renderWrappedStoryCanvas(stats: UserWrappedStats): Promise
 
   ctx.fillStyle = "#ffffff";
   ctx.font = `700 32px ${fontStack}`;
-  ctx.fillText("ดู Year-End Wrapped ของคุณ", pad + 38, footY + 84);
+  ctx.fillText("ดู SC Wrapped ของคุณ", pad + 38, footY + 84);
   ctx.fillStyle = "rgba(255,255,255,0.72)";
   ctx.font = `500 24px ${fontStack}`;
-  ctx.fillText("สแกน QR Code หรือเข้าสู่ระบบด้วย @school.example.edu", pad + 38, footY + 128);
+  ctx.fillText("สแกน QR Code หรือเข้าสู่ระบบด้วย @school.edu", pad + 38, footY + 128);
   ctx.fillStyle = "#c4b5fd";
   ctx.font = `600 24px ${fontStack}`;
   ctx.fillText("gallery.example.org/wrapped  •  @your_organization_ig", pad + 38, footY + 174);

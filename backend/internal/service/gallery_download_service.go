@@ -12,7 +12,6 @@
  *   GitHub: https://github.com/Choke7850
  * ==============================================================================
  */
-
 package service
 
 import (
@@ -29,6 +28,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/Choke7850/sc-gallery-oss/internal/config"
 	"github.com/Choke7850/sc-gallery-oss/internal/domain"
 	"github.com/Choke7850/sc-gallery-oss/internal/repository"
@@ -39,12 +39,13 @@ import (
 var nonAlnumFilename = regexp.MustCompile(`[^A-Za-z0-9_-]+`)
 
 type GalleryDownloadService struct {
-	cfg     *config.Config
-	photos  *repository.PhotoRepo
-	fs      *storage.TieredFS
-	tele    *TelemetryService
-	vision  *VisionService
-	zipSem  chan struct{}
+	cfg      *config.Config
+	photos   *repository.PhotoRepo
+	fs       *storage.TieredFS
+	tele     *TelemetryService
+	vision   *VisionService
+	cacheDB  *pgxpool.Pool
+	zipSem   chan struct{}
 }
 
 func NewGalleryDownloadService(cfg *config.Config, photos *repository.PhotoRepo, fs *storage.TieredFS, tele *TelemetryService) *GalleryDownloadService {
@@ -59,6 +60,32 @@ func NewGalleryDownloadService(cfg *config.Config, photos *repository.PhotoRepo,
 
 func (s *GalleryDownloadService) SetVisionService(v *VisionService) {
 	s.vision = v
+}
+
+func (s *GalleryDownloadService) SetHotCachePool(pool *pgxpool.Pool) {
+	s.cacheDB = pool
+}
+
+func (s *GalleryDownloadService) recordHotCacheAccess(origRel string, fileSize int64, inCache bool, heatWeight float64) {
+	if s.cacheDB == nil || strings.TrimSpace(origRel) == "" {
+		return
+	}
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		_, _ = s.cacheDB.Exec(ctx, `
+			INSERT INTO media_hot_cache (
+				original_path, file_size, access_count, heat_score,
+				last_accessed_at, cached_on_ssd, archived_on_hdd, updated_at
+			) VALUES ($1, $2, 1, $3, NOW(), $4, TRUE, NOW())
+			ON CONFLICT (original_path) DO UPDATE SET
+				access_count     = media_hot_cache.access_count + 1,
+				heat_score       = media_hot_cache.heat_score + $3,
+				last_accessed_at = NOW(),
+				cached_on_ssd    = media_hot_cache.cached_on_ssd OR $4,
+				updated_at       = NOW()
+		`, origRel, fileSize, heatWeight, inCache)
+	}()
 }
 
 func (s *GalleryDownloadService) ToPhotoCard(rec domain.PhotoRecord, includeAdminFields bool) domain.PhotoCard {
@@ -156,6 +183,13 @@ func (s *GalleryDownloadService) ListPhotos(ctx context.Context, f domain.PhotoF
 		case domain.SortTrending:
 			cnt := (last.LikeCount * 3) + (last.FavoriteCount * 4) + (last.DownloadCount * 2)
 			c.Count = &cnt
+		case domain.SortForYou:
+			prevOff := int64(0)
+			if f.Cursor != nil && f.Cursor.Count != nil {
+				prevOff = *f.Cursor.Count
+			}
+			nextOff := prevOff + int64(len(records))
+			c.Count = &nextOff
 		case domain.SortRecentlyUploaded:
 			t := last.UploadedAt
 			c.Time = &t
@@ -243,9 +277,12 @@ func (s *GalleryDownloadService) PrepareSingleDownload(ctx context.Context, idOr
 	}
 
 	accelPrefix := "/_internal_originals/"
+	inCacheHit := false
 	if _, inCache, rErr := s.fs.ResolveOriginalReadable(rec.OriginalPath); rErr == nil && inCache {
 		accelPrefix = "/_internal_originals_cache/"
+		inCacheHit = true
 	}
+	s.recordHotCacheAccess(rec.OriginalPath, rec.FileSize, inCacheHit, 2.5)
 
 	return &SingleDownloadPlan{
 		PhotoID:           rec.ID,
@@ -258,7 +295,7 @@ func (s *GalleryDownloadService) PrepareSingleDownload(ctx context.Context, idOr
 
 // StreamBulkZIP streams up to BulkZIPMaxPhotos originals directly from HDD using ZIP Store Mode (Level 0)
 // protected by a concurrency semaphore to prevent HDD I/O contention.
-func (s *GalleryDownloadService) StreamBulkZIP(ctx context.Context, w http.ResponseWriter, ids []uuid.UUID) error {
+func (s *GalleryDownloadService) StreamBulkZIP(ctx context.Context, w http.ResponseWriter, ids []uuid.UUID, onValidated func([]uuid.UUID)) error {
 	if len(ids) < 1 {
 		return domain.NewError(http.StatusBadRequest, "ZIP_EMPTY", "กรุณาเลือกรูปอย่างน้อย 1 รูป", nil)
 	}
@@ -304,8 +341,13 @@ func (s *GalleryDownloadService) StreamBulkZIP(ctx context.Context, w http.Respo
 	for _, r := range records {
 		downloadedIDs = append(downloadedIDs, r.ID)
 		expectedBytes += r.FileSize
+		_, inCache, _ := s.fs.ResolveOriginalReadable(r.OriginalPath)
+		s.recordHotCacheAccess(r.OriginalPath, r.FileSize, inCache, 2.0)
 	}
 	_ = s.photos.IncrementDownloadCount(ctx, downloadedIDs)
+	if onValidated != nil && len(downloadedIDs) > 0 {
+		onValidated(downloadedIDs)
+	}
 
 	var finishZIP func(int, int64)
 	if s.tele != nil {
@@ -315,7 +357,7 @@ func (s *GalleryDownloadService) StreamBulkZIP(ctx context.Context, w http.Respo
 		}()
 	}
 
-	zipName := fmt.Sprintf("SCHOOL-GALLERY-%s-%dphotos-%s.zip", time.Now().Format("20060102-1504"), len(records), randomDownloadSuffix(5))
+	zipName := fmt.Sprintf("NONWIT-GALLERY-%s-%dphotos-%s.zip", time.Now().Format("20060102-1504"), len(records), randomDownloadSuffix(5))
 	w.Header().Set("Content-Type", "application/zip")
 	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s"`, zipName))
 	w.Header().Set("Cache-Control", "no-store, private")
@@ -339,7 +381,7 @@ func (s *GalleryDownloadService) StreamBulkZIP(ctx context.Context, w http.Respo
 		}
 		f, err := os.Open(absPath)
 		if err != nil && inCache && os.IsNotExist(err) {
-			// Archiver moved the file from SSD cache to Archive HDD right before open; transparently open HDD copy
+			// Archiver moved the file from SSD cache to Exos HDD right before open; transparently open HDD copy
 			if hddPath, hErr := s.fs.ResolveOriginal(rec.OriginalPath); hErr == nil {
 				f, err = os.Open(hddPath)
 			}
@@ -394,7 +436,7 @@ func buildCleanDownloadName(eventSlug, shortCode, originalPath string) string {
 	if ext == "" {
 		ext = ".jpg"
 	}
-	return fmt.Sprintf("SCHOOL-%s-%s-%s%s", cleanEvent, strings.ToUpper(shortCode), randomDownloadSuffix(5), ext)
+	return fmt.Sprintf("NONWIT-%s-%s-%s%s", cleanEvent, strings.ToUpper(shortCode), randomDownloadSuffix(5), ext)
 }
 
 func randomDownloadSuffix(n int) string {

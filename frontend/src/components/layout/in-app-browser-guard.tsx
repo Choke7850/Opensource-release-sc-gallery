@@ -14,7 +14,6 @@
  *   GitHub: https://github.com/Choke7850
  * ==============================================================================
  */
-
 import { useCallback, useEffect, useState } from "react";
 import {
   AlertTriangle,
@@ -219,7 +218,7 @@ export function InAppBrowserGuard() {
             <p className="leading-snug text-[var(--text-primary)]">
               <strong className="font-semibold">เข้าสู่ระบบ Google ไม่ได้:</strong>{" "}
               <span className="text-[var(--text-secondary)]">
-                Google บล็อกการล็อกอินอีเมลโรงเรียน (@school.example.edu) ภายในเบราว์เซอร์ในแอป
+                Google บล็อกการล็อกอินอีเมลโรงเรียน (@school.edu) ภายในเบราว์เซอร์ในแอป
               </span>
             </p>
           </div>

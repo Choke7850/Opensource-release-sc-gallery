@@ -12,7 +12,6 @@
  *   GitHub: https://github.com/Choke7850
  * ==============================================================================
  */
-
 package security
 
 import "testing"
@@ -27,17 +26,17 @@ func TestSecureEqualAndContains(t *testing.T) {
 	if SecureEqual("short", "much-longer-string") {
 		t.Fatal("expected SecureEqual to reject differing lengths")
 	}
-	if !SecureEqualFold("  10001@SCHOOL.EXAMPLE.EDU ", "10001@school.example.edu") {
+	if !SecureEqualFold("  student01@SCHOOL.EDU ", "student01@school.edu") {
 		t.Fatal("expected SecureEqualFold to normalize whitespace and case")
 	}
-	if !HasSecureDomainSuffix("student01@SCHOOL.EXAMPLE.EDU", "school.example.edu") {
-		t.Fatal("expected HasSecureDomainSuffix to accept @school.example.edu")
+	if !HasSecureDomainSuffix("student01@SCHOOL.EDU", "school.edu") {
+		t.Fatal("expected HasSecureDomainSuffix to accept @school.edu")
 	}
-	if HasSecureDomainSuffix("evil@fake-school.example.edu", "school.example.edu") {
+	if HasSecureDomainSuffix("evil@fake-school.edu", "school.edu") {
 		t.Fatal("expected HasSecureDomainSuffix to reject lookalike domain")
 	}
-	admins := []string{"contact@example.org", "choke16614@gmail.com", "10001@school.example.edu"}
-	if !SecureContainsFold(admins, "CHOKE16614@gmail.com") {
+	admins := []string{"council@example.org", "superadmin@example.org", "student01@school.edu"}
+	if !SecureContainsFold(admins, "SUPERADMIN@example.org") {
 		t.Fatal("expected SecureContainsFold to find allowlisted admin")
 	}
 	if SecureContainsFold(admins, "attacker@gmail.com") {

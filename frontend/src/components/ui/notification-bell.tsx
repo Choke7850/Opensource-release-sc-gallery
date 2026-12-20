@@ -14,7 +14,6 @@
  *   GitHub: https://github.com/Choke7850
  * ==============================================================================
  */
-
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { AnimatePresence, motion } from "motion/react";
@@ -36,7 +35,8 @@ import { formatThaiDateTime } from "@/lib/date-bkk";
 import { useAuth } from "@/hooks/use-auth";
 import { useToast } from "@/components/ui/toast-provider";
 import { sendNativeBrowserNotification } from "@/lib/ui-preferences";
-import type { AppNotification, NotificationFeedResponse } from "@/types/api";
+import { playNotificationSound } from "@/lib/sound-engine";
+import { isMonitorAccount, type AppNotification, type NotificationFeedResponse } from "@/types/api";
 import { cn } from "@/lib/utils";
 
 interface NotificationBellProps {
@@ -214,6 +214,7 @@ export function NotificationBell({
       for (const n of fresh.slice(0, 2)) {
         if (GLOBAL_TOASTED_NOTIF_IDS.has(n.id)) continue;
         GLOBAL_TOASTED_NOTIF_IDS.add(n.id);
+        playNotificationSound(n.severity === "urgent");
         const actionUrl = n.primary_action_url || "";
         const actionLabel = n.primary_action_label || "";
         pushToast({
@@ -240,18 +241,23 @@ export function NotificationBell({
   }, [feedEndpoint, markSingleRead, mode, navigateAction, pushToast, user]);
 
   useEffect(() => {
+    if (isMonitorAccount(user)) return;
     void fetchFeed();
+    const pollMs = mode === "admin" ? 2000 : 10000;
     const interval = window.setInterval(() => {
       if (document.visibilityState === "visible") {
         void fetchFeed();
       }
-    }, 20000);
+    }, pollMs);
     return () => window.clearInterval(interval);
-  }, [fetchFeed]);
+  }, [fetchFeed, mode, user]);
 
   // Close on outside click or Escape
   useEffect(() => {
     if (!open) return;
+    if (isMonitorAccount(user)) {
+      void fetchFeed();
+    }
     const onDown = (e: PointerEvent) => {
       if (containerRef.current && !containerRef.current.contains(e.target as Node)) {
         setOpen(false);

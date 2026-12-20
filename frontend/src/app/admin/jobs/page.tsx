@@ -14,7 +14,6 @@
  *   GitHub: https://github.com/Choke7850
  * ==============================================================================
  */
-
 import { useEffect, useState } from "react";
 import { RotateCw, RefreshCw, AlertTriangle } from "lucide-react";
 import { apiFetch } from "@/lib/api-client";
@@ -45,6 +44,13 @@ export default function AdminJobsPage() {
 
   useEffect(() => {
     load();
+    if (!isSuperAdmin) return;
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === "visible") {
+        load();
+      }
+    }, 2000);
+    return () => window.clearInterval(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [statusFilter, isSuperAdmin]);
 

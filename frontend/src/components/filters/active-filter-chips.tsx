@@ -14,7 +14,6 @@
  *   GitHub: https://github.com/Choke7850
  * ==============================================================================
  */
-
 import { AnimatePresence, motion } from "motion/react";
 import { X } from "lucide-react";
 import type { GalleryFilterState, PhotoFacets } from "@/types/api";

@@ -12,7 +12,6 @@
  *   GitHub: https://github.com/Choke7850
  * ==============================================================================
  */
-
 package main
 
 import (
@@ -52,7 +51,7 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	pool, err := database.NewPool(ctx, cfg.DatabaseURL(), 12)
+	pool, err := database.NewPool(ctx, cfg.DatabaseURL(), 20)
 	if err != nil {
 		log.Error("worker failed connecting to postgresql", "error", err.Error())
 		os.Exit(1)
@@ -68,12 +67,13 @@ func main() {
 	jobRepo := repository.NewJobRepo(pool)
 	tieredFS := storage.NewTieredFS(cfg.MediaRoot, cfg.OriginalsRoot)
 	vipsProc := imaging.NewVipsProcessor(2)
-	archiver := service.NewHDDArchiver(tieredFS, log)
-	pipeline := service.NewWorkerPipeline(cfg, photoRepo, jobRepo, tieredFS, vipsProc, log)
+	gpuProc := imaging.NewGPUImageProcessor(vipsProc, 2, log)
+	archiver := service.NewHDDArchiver(tieredFS, pool, log)
+	pipeline := service.NewWorkerPipeline(cfg, photoRepo, jobRepo, tieredFS, gpuProc, log)
 	pipeline.SetArchiver(archiver)
 	go archiver.Start(ctx)
 
-	// Internal health & telemetry endpoint on custom port 8084
+	// Internal health & telemetry endpoint on custom port 16104
 	// Basic liveness is open for local Docker HEALTHCHECK; detailed GPU/cgroup metrics require internal HMAC auth.
 	collector := newWorkerMetricsCollector()
 	internalAuth := cfg.WorkerInternalAuthToken()
@@ -147,7 +147,7 @@ func (c *workerMetricsCollector) Snapshot() workerMetrics {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	now := time.Now()
-	if !c.lastSample.IsZero() && now.Sub(c.lastSample) < 5*time.Second {
+	if !c.lastSample.IsZero() && now.Sub(c.lastSample) < 2*time.Second {
 		return c.cached
 	}
 
@@ -200,22 +200,49 @@ func (c *workerMetricsCollector) Snapshot() workerMetrics {
 		}
 	}
 
-	// Optional NVIDIA GPU probe (non-fatal if nvidia-smi is absent)
-	ctx, cancel := context.WithTimeout(context.Background(), 1200*time.Millisecond)
-	out, err := exec.CommandContext(ctx, "nvidia-smi",
-		"--query-gpu=name,utilization.gpu,memory.used,memory.total,temperature.gpu",
-		"--format=csv,noheader,nounits").Output()
-	cancel()
-	if err == nil {
-		line := strings.TrimSpace(strings.Split(string(out), "\n")[0])
-		parts := strings.Split(line, ",")
-		if len(parts) >= 5 {
-			m.GPUAvailable = true
-			m.GPUName = strings.TrimSpace(parts[0])
-			m.GPUUtilPct, _ = strconv.ParseFloat(strings.TrimSpace(parts[1]), 64)
-			m.GPUMemUsedMB, _ = strconv.Atoi(strings.TrimSpace(parts[2]))
-			m.GPUMemTotMB, _ = strconv.Atoi(strings.TrimSpace(parts[3]))
-			m.GPUTempC, _ = strconv.Atoi(strings.TrimSpace(parts[4]))
+	// Fast pure-C NVML GPU probe first (<1ms, zero nvidia-smi overhead), falling back to nvidia-smi
+	probedNVML := false
+	if _, statErr := os.Stat("/usr/local/bin/scphoto-nvml-probe"); statErr == nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 800*time.Millisecond)
+		out, err := exec.CommandContext(ctx, "/usr/local/bin/scphoto-nvml-probe").Output()
+		cancel()
+		if err == nil {
+			var gp struct {
+				Available bool    `json:"gpu_available"`
+				Name      string  `json:"gpu_name"`
+				UtilPct   float64 `json:"gpu_util_pct"`
+				MemUsedMB int     `json:"gpu_mem_used_mb"`
+				MemTotMB  int     `json:"gpu_mem_total_mb"`
+				TempC     int     `json:"gpu_temp_c"`
+			}
+			if json.Unmarshal(out, &gp) == nil && gp.Available {
+				m.GPUAvailable = true
+				m.GPUName = gp.Name
+				m.GPUUtilPct = gp.UtilPct
+				m.GPUMemUsedMB = gp.MemUsedMB
+				m.GPUMemTotMB = gp.MemTotMB
+				m.GPUTempC = gp.TempC
+				probedNVML = true
+			}
+		}
+	}
+	if !probedNVML {
+		ctx, cancel := context.WithTimeout(context.Background(), 1200*time.Millisecond)
+		out, err := exec.CommandContext(ctx, "nvidia-smi",
+			"--query-gpu=name,utilization.gpu,memory.used,memory.total,temperature.gpu",
+			"--format=csv,noheader,nounits").Output()
+		cancel()
+		if err == nil {
+			line := strings.TrimSpace(strings.Split(string(out), "\n")[0])
+			parts := strings.Split(line, ",")
+			if len(parts) >= 5 {
+				m.GPUAvailable = true
+				m.GPUName = strings.TrimSpace(parts[0])
+				m.GPUUtilPct, _ = strconv.ParseFloat(strings.TrimSpace(parts[1]), 64)
+				m.GPUMemUsedMB, _ = strconv.Atoi(strings.TrimSpace(parts[2]))
+				m.GPUMemTotMB, _ = strconv.Atoi(strings.TrimSpace(parts[3]))
+				m.GPUTempC, _ = strconv.Atoi(strings.TrimSpace(parts[4]))
+			}
 		}
 	}
 

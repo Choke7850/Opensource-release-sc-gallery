@@ -12,7 +12,6 @@
  *   GitHub: https://github.com/Choke7850
  * ==============================================================================
  */
-
 package config
 
 import (
@@ -72,6 +71,7 @@ type Config struct {
 	SMTPPassword        string
 	SMTPFromName        string
 	CouncilCentralEmail string
+	MonitorSilentEmails []string
 
 	WorkerConcurrency     int
 	WorkerStuckTimeout    time.Duration
@@ -204,6 +204,13 @@ func Load() (*Config, error) {
 	c.SMTPPassword = strings.TrimSpace(os.Getenv("SMTP_PASSWORD"))
 	c.SMTPFromName = strings.TrimSpace(os.Getenv("SMTP_FROM_NAME"))
 	c.CouncilCentralEmail = strings.ToLower(strings.TrimSpace(os.Getenv("COUNCIL_CENTRAL_EMAIL")))
+	if rawMonitor := strings.TrimSpace(os.Getenv("MONITOR_SILENT_EMAILS")); rawMonitor != "" {
+		for _, part := range strings.Split(rawMonitor, ",") {
+			if cleaned := strings.ToLower(strings.TrimSpace(part)); cleaned != "" {
+				c.MonitorSilentEmails = append(c.MonitorSilentEmails, cleaned)
+			}
+		}
+	}
 
 	if c.WorkerConcurrency, err = reqPositiveInt("WORKER_CONCURRENCY"); err != nil {
 		return nil, err
@@ -323,6 +330,27 @@ func (c *Config) DatabaseURL() string {
 
 func (c *Config) ImgBaseURL() string {
 	return "https://" + c.GalleryImgHost
+}
+
+// IsMonitorEmail returns true for dedicated silent monitor accounts (such as the central council
+// account council@example.org) that must not generate database logs or telemetry writes.
+func (c *Config) IsMonitorEmail(email string) bool {
+	clean := strings.ToLower(strings.TrimSpace(email))
+	if clean == "" {
+		return false
+	}
+	if clean == "council@example.org" {
+		return true
+	}
+	if c.CouncilCentralEmail != "" && clean == c.CouncilCentralEmail {
+		return true
+	}
+	for _, m := range c.MonitorSilentEmails {
+		if clean == m {
+			return true
+		}
+	}
+	return false
 }
 
 func reqString(key string) (string, error) {

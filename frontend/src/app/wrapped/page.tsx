@@ -14,7 +14,6 @@
  *   GitHub: https://github.com/Choke7850
  * ==============================================================================
  */
-
 import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { AnimatePresence, motion } from "motion/react";
@@ -52,7 +51,7 @@ const ORIENT_TH: Record<string, string> = {
   square: "ภาพสี่เหลี่ยมจัตุรัส",
 };
 
-export default function SchoolWrappedPage() {
+export default function SCWrappedPage() {
   const { user, loading: authLoading, loginWithGoogle } = useAuth();
   const { pushToast } = useToast();
 
@@ -169,7 +168,7 @@ export default function SchoolWrappedPage() {
           1.0
         );
       });
-      const filename = `SCHOOL-WRAPPED-${stats.year_be}.png`;
+      const filename = `NONWIT-WRAPPED-${stats.year_be}.png`;
       const file = new File([blob], filename, { type: "image/png" });
 
       if (
@@ -180,7 +179,7 @@ export default function SchoolWrappedPage() {
       ) {
         await navigator.share({
           files: [file],
-          title: `Year-End Wrapped ${stats.year_be}`,
+          title: `SC Wrapped ${stats.year_be}`,
           text: `สรุปความทรงจำคลังภาพโรงเรียนของคุณ (Your School)ของฉัน (${window.location.origin}/wrapped)`,
         });
         pushToast({ title: "เปิดเมนูแชร์เรียบร้อยแล้ว", tone: "success" });
@@ -196,7 +195,7 @@ export default function SchoolWrappedPage() {
       a.remove();
       window.setTimeout(() => URL.revokeObjectURL(url), 4000);
       pushToast({
-        title: "บันทึกการ์ด Year-End Wrapped แล้ว",
+        title: "บันทึกการ์ด SC Wrapped แล้ว",
         description: "พร้อมแชร์ลง Instagram Story (9:16)",
         tone: "success",
       });
@@ -211,20 +210,20 @@ export default function SchoolWrappedPage() {
       <div className="flex min-h-dvh flex-col items-center justify-center bg-transparent px-4 py-12">
         <div className="liquid-glass-strong w-full max-w-md rounded-3xl p-8 text-center">
           <img
-            src="/logo.svg"
+            src="/logo-96.webp"
             alt="ตราสภานักเรียน"
             width={56}
             height={56}
             className="mx-auto h-14 w-14 rounded-full object-cover ring-2 ring-[var(--accent-purple)]"
           />
           <p className="mt-4 text-xs font-bold tracking-wider text-[var(--accent-purple-text)] uppercase">
-            Year-End Wrapped
+            SC Wrapped
           </p>
           <h1 className="mt-1.5 text-xl font-bold text-[var(--text-primary)]">
             สรุปความทรงจำคลังภาพของคุณ
           </h1>
           <p className="mt-2 text-xs leading-relaxed text-[var(--text-secondary)]">
-            เข้าสู่ระบบด้วยอีเมลโรงเรียน (@school.example.edu) เพื่อดูสถิติส่วนตัว ยอดดาวน์โหลด งานที่อินที่สุด
+            เข้าสู่ระบบด้วยอีเมลโรงเรียน (@school.edu) เพื่อดูสถิติส่วนตัว ยอดดาวน์โหลด งานที่อินที่สุด
             ช่างภาพคนโปรด และสร้างการ์ดแชร์ลง IG Story ของคุณเอง
           </p>
           <div className="mt-6 flex flex-col gap-2.5">
@@ -234,7 +233,7 @@ export default function SchoolWrappedPage() {
               className="inline-flex h-11 w-full items-center justify-center gap-2 rounded-full bg-[var(--accent-purple)] px-5 text-xs font-semibold text-white hover:bg-[var(--accent-purple-hover)]"
             >
               <LogIn className="h-4 w-4" />
-              <span>เข้าสู่ระบบด้วยอีเมลโรงเรียน (@school.example.edu)</span>
+              <span>เข้าสู่ระบบด้วยอีเมลโรงเรียน (@school.edu)</span>
             </button>
             <Link
               href="/"
@@ -259,7 +258,7 @@ export default function SchoolWrappedPage() {
         </BackToGalleryLink>
         <div className="liquid-glass inline-flex items-center gap-2 rounded-full px-3.5 py-2 text-xs font-semibold text-[var(--text-primary)]">
           <Award className="h-4 w-4 text-[var(--accent-purple)]" />
-          <span>Year-End Wrapped {stats?.year_be ?? ""}</span>
+          <span>SC Wrapped {stats?.year_be ?? ""}</span>
         </div>
         <Link
           href="/favorites"
@@ -341,7 +340,7 @@ export default function SchoolWrappedPage() {
                     className="space-y-5 text-center"
                   >
                     <img
-                      src="/logo.svg"
+                      src="/logo-96.webp"
                       alt="ตราสภานักเรียน"
                       width={68}
                       height={68}
@@ -349,7 +348,7 @@ export default function SchoolWrappedPage() {
                     />
                     <div>
                       <span className="inline-flex items-center gap-1.5 rounded-full bg-[var(--accent-purple-soft)] px-3 py-1 text-[11px] font-bold tracking-wider text-[var(--accent-purple-text)] uppercase">
-                        Year-End Wrapped {stats.year_be}
+                        SC Wrapped {stats.year_be}
                       </span>
                       <h1 className="mt-3 text-2xl font-bold tracking-tight text-[var(--text-primary)] md:text-3xl">
                         {stats.display_name}
@@ -594,7 +593,7 @@ export default function SchoolWrappedPage() {
                         แชร์ให้เพื่อนดูเลย
                       </p>
                       <h2 className="mt-0.5 text-lg font-bold text-[var(--text-primary)]">
-                        การ์ด Year-End Wrapped (9:16)
+                        การ์ด SC Wrapped (9:16)
                       </h2>
                     </div>
 
@@ -603,7 +602,7 @@ export default function SchoolWrappedPage() {
                         {cardPreviewUrl ? (
                           <img
                             src={cardPreviewUrl}
-                            alt="การ์ด Year-End Wrapped"
+                            alt="การ์ด SC Wrapped"
                             className="h-full w-full object-cover"
                           />
                         ) : (

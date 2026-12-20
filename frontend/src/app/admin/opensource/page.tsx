@@ -14,7 +14,6 @@
  *   GitHub: https://github.com/Choke7850
  * ==============================================================================
  */
-
 import { OpenSourceLicenseContent } from "@/components/layout/opensource-showcase";
 
 export default function AdminOpenSourcePage() {

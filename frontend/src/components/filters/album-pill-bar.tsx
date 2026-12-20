@@ -14,9 +14,9 @@
  *   GitHub: https://github.com/Choke7850
  * ==============================================================================
  */
-
 import { useState } from "react";
-import { Calendar, ChevronDown, ChevronUp, Flame, Heart, Loader2, Shuffle } from "lucide-react";
+import { Calendar, ChevronDown, ChevronUp, Flame, Heart, Loader2, ScanFace, Shuffle, Sparkles } from "lucide-react";
+import { playTapSound } from "@/lib/sound-engine";
 import type { AlbumSummary, DateFacet, SortOrder } from "@/types/api";
 import { formatThaiDatePill } from "@/lib/date-bkk";
 import { cn } from "@/lib/utils";
@@ -33,6 +33,11 @@ interface AlbumPillBarProps {
   onChangeSort?: (sort: SortOrder) => void;
   onOpenShuffle?: () => void;
   shuffleLoading?: boolean;
+  faceFilterActive?: boolean;
+  faceFilterLabel?: string;
+  faceFilterCount?: number;
+  faceFilterLoading?: boolean;
+  onTriggerFaceFilter?: () => void;
 }
 
 const MAX_VISIBLE_ALBUMS = 3;
@@ -49,6 +54,11 @@ export function AlbumPillBar({
   onChangeSort,
   onOpenShuffle,
   shuffleLoading = false,
+  faceFilterActive = false,
+  faceFilterLabel,
+  faceFilterCount = 0,
+  faceFilterLoading = false,
+  onTriggerFaceFilter,
 }: AlbumPillBarProps) {
   const [showAllAlbums, setShowAllAlbums] = useState(false);
 
@@ -66,9 +76,26 @@ export function AlbumPillBar({
           <>
             <button
               type="button"
-              onClick={() =>
-                onChangeSort(sort === "trending" ? "newest_taken" : "trending")
-              }
+              onClick={() => {
+                playTapSound();
+                onChangeSort(sort === "for_you" ? "newest_taken" : "for_you");
+              }}
+              className={cn(
+                "inline-flex shrink-0 items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-semibold transition-all duration-200 active:scale-[0.96]",
+                sort === "for_you"
+                  ? "bg-gradient-to-r from-[var(--accent-purple)] to-pink-500 text-white shadow-sm shadow-purple-500/30"
+                  : "border border-[var(--accent-purple)]/35 bg-[var(--surface)] text-[var(--text-primary)] hover:bg-[var(--accent-purple-soft)]"
+              )}
+            >
+              <Sparkles className="h-3.5 w-3.5" />
+              <span>สำหรับคุณ</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                playTapSound();
+                onChangeSort(sort === "trending" ? "newest_taken" : "trending");
+              }}
               className={cn(
                 "inline-flex shrink-0 items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-semibold transition-all duration-200 active:scale-[0.96]",
                 sort === "trending"
@@ -107,6 +134,30 @@ export function AlbumPillBar({
                   <Shuffle className="h-3.5 w-3.5 text-[var(--accent-purple)]" />
                 )}
                 <span>สุ่มรูป</span>
+              </button>
+            )}
+            {onTriggerFaceFilter && (
+              <button
+                type="button"
+                disabled={faceFilterLoading}
+                onClick={onTriggerFaceFilter}
+                className={cn(
+                  "inline-flex shrink-0 items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-semibold transition-all duration-200 active:scale-[0.96] disabled:opacity-60",
+                  faceFilterActive
+                    ? "bg-emerald-600 text-white shadow-sm"
+                    : "border border-[var(--accent-purple)]/40 bg-[var(--accent-purple-soft)] text-[var(--accent-purple-text)] hover:bg-[var(--accent-purple)] hover:text-white"
+                )}
+              >
+                {faceFilterLoading ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <ScanFace className="h-3.5 w-3.5" />
+                )}
+                <span>
+                  {faceFilterActive
+                    ? `AI ใบหน้า: ${faceFilterLabel || "ของฉัน"} (${faceFilterCount})`
+                    : "AI กรองใบหน้า"}
+                </span>
               </button>
             )}
             {(albums.length > 0 || dates.length > 1) && (

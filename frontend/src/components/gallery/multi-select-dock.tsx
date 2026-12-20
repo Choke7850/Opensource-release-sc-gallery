@@ -14,7 +14,6 @@
  *   GitHub: https://github.com/Choke7850
  * ==============================================================================
  */
-
 import { useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { Download, Loader2, X } from "lucide-react";
@@ -61,7 +60,7 @@ export function MultiSelectDock({
     if (selectedIds.length === 0 || downloading) return;
     setDownloading(true);
     try {
-      const fallbackFilename = `SCHOOL-GALLERY-${selectedIds.length}photos-${randomZipSuffix()}.zip`;
+      const fallbackFilename = `NONWIT-GALLERY-${selectedIds.length}photos-${randomZipSuffix()}.zip`;
       const result = await smartDownloadBulkZIP({
         photoIds: selectedIds,
         fallbackFilename,

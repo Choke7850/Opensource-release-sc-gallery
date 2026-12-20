@@ -12,7 +12,6 @@
  *   GitHub: https://github.com/Choke7850
  * ==============================================================================
  */
-
 package repository
 
 import (
@@ -265,6 +264,10 @@ func (r *ActivityLogRepo) ListTrackedUsers(ctx context.Context, since time.Time,
 }
 
 func (r *ActivityLogRepo) ComputeRangeAnalytics(ctx context.Context, since time.Time) (*domain.RangeAnalytics, error) {
+	return r.ComputeRangeAnalyticsBetween(ctx, since, time.Now().UTC())
+}
+
+func (r *ActivityLogRepo) ComputeRangeAnalyticsBetween(ctx context.Context, fromUTC, toUTC time.Time) (*domain.RangeAnalytics, error) {
 	an := &domain.RangeAnalytics{
 		Endpoints:        make([]domain.EndpointMetric, 0),
 		Devices:          make([]domain.BreakdownItem, 0),
@@ -273,7 +276,8 @@ func (r *ActivityLogRepo) ComputeRangeAnalytics(ctx context.Context, since time.
 		Categories:       make([]domain.BreakdownItem, 0),
 	}
 
-	sinceUTC := since.UTC()
+	sinceUTC := fromUTC.UTC()
+	untilUTC := toUTC.UTC()
 
 	// 1. Totals & HTTP Status Breakdown
 	_ = r.pool.QueryRow(ctx, `
@@ -287,8 +291,8 @@ func (r *ActivityLogRepo) ComputeRangeAnalytics(ctx context.Context, since time.
 			COUNT(*) FILTER (WHERE status_code >= 500)::bigint,
 			COUNT(*) FILTER (WHERE status_code = 429)::bigint
 		FROM system_activity_logs
-		WHERE created_at >= $1
-	`, sinceUTC).Scan(
+		WHERE created_at >= $1 AND created_at <= $2
+	`, sinceUTC, untilUTC).Scan(
 		&an.TotalLogEvents, &an.UniqueLoggedUsers, &an.UniqueIPs,
 		&an.StatusCodes.OK2xx, &an.StatusCodes.Redir3xx, &an.StatusCodes.Client4xx,
 		&an.StatusCodes.Server5xx, &an.StatusCodes.RateLimit,
@@ -303,11 +307,11 @@ func (r *ActivityLogRepo) ComputeRangeAnalytics(ctx context.Context, since time.
 		       COUNT(*) FILTER (WHERE status_code >= 500)::bigint,
 		       COALESCE(SUM(bytes_sent), 0)::bigint
 		FROM system_activity_logs
-		WHERE created_at >= $1 AND method <> '' AND path <> ''
+		WHERE created_at >= $1 AND created_at <= $2 AND method <> '' AND path <> ''
 		GROUP BY method, path
 		ORDER BY cnt DESC
 		LIMIT 15
-	`, sinceUTC); err == nil {
+	`, sinceUTC, untilUTC); err == nil {
 		for rows.Next() {
 			var em domain.EndpointMetric
 			if err := rows.Scan(&em.Method, &em.Path, &em.Count, &em.AvgLatencyMs, &em.P95LatencyMs, &em.Error4xx, &em.Error5xx, &em.TotalBytes); err == nil {
@@ -323,11 +327,11 @@ func (r *ActivityLogRepo) ComputeRangeAnalytics(ctx context.Context, since time.
 		q := fmt.Sprintf(`
 			SELECT COALESCE(NULLIF(%s, ''), 'unknown') AS lbl, COUNT(*)::bigint AS cnt
 			FROM system_activity_logs
-			WHERE created_at >= $1
+			WHERE created_at >= $1 AND created_at <= $2
 			GROUP BY lbl
 			ORDER BY cnt DESC
 			LIMIT %d`, col, limit)
-		if rows, err := r.pool.Query(ctx, q, sinceUTC); err == nil {
+		if rows, err := r.pool.Query(ctx, q, sinceUTC, untilUTC); err == nil {
 			for rows.Next() {
 				var bi domain.BreakdownItem
 				if err := rows.Scan(&bi.Label, &bi.Count); err == nil {

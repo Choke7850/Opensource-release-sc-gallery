@@ -7,6 +7,36 @@ All notable versions, features, UX improvements, security updates, and fixes for
 
 ---
 
+## [v3.0.1] — 2026-12-20 (GPU CUDA C++ Pipeline, 300+ AI Categories, 3-Angle Face Search, Rewards Vault & IG Story, For-You Feed, 3D 7-Platform Guide & Next.js 15.5.31 Security Patch)
+### Added & Upgraded
+- **Native C++17 CUDA GPU Image Pipeline & Pure-C NVML Probe (`native/gpu-worker/`)**:
+  - Built `scphoto_gpu_proc` (CUDA 12.6 + nvJPEG + GPU orientation-aware area downscaler + `libwebp`) to run thumbnail/preview encoding directly on NVIDIA GPU hardware with strict decompression bomb limits (`20000px / 150MP`), eliminating CPU bottlenecks during burst uploads.
+  - Built `scphoto-nvml-probe` (pure C, `<1 ms`) reporting live GPU utilization, VRAM MiB, and temperature directly into container telemetry.
+- **High-Concurrency Database, Adaptive Queue & Smart SSD 30/90-Day Hot Cache (`000026_phase2_hot_cache_and_queue.up.sql`)**:
+  - Increased PostgreSQL `max_connections = 300`, isolated write-heavy telemetry/activity logging onto a dedicated `logPool`, added adaptive worker backpressure & silent-timeout stall detection, moved 90-day compressed log backups to SSD, and added `media_hot_cache` + client-side telemetry batching (`/api/v1/telemetry/events`) to promote popular HDD originals onto SSD and auto-evict cold files after 30/90 days.
+- **Per-Album Deduplication & Single-Copy Reference-Counted Storage (`000024`–`000025`)**:
+  - Shifted SHA-256 deduplication from global to per-album (`idx_photos_album_file_hash`), allowing the same photo to appear across multiple albums/events while storing only a single canonical copy on SSD/HDD with reference-counted safe deletion/quarantine.
+- **300+ Granular Multilingual Vision AI Taxonomy & Full-Gallery GPU FP16 Batch Re-Indexing (`000027`)**:
+  - Expanded Vision AI (`face-service/vision_taxonomy.py`) to **315 concepts** (185 curated categories across 15 macro-groups + 120 open-vocabulary auto-discovered categories + 10 color/mood tags) with vectorized GPU FP16 batching (`POST /vision/analyze-batch`, `POST /vision/classify-batch`).
+  - Upgraded hybrid semantic search (z-score + relative peak + lexical boost), added dynamic grouped/searchable AI category selectors, and added an automatic privacy warning banner when users search classroom/student ID queries.
+- **3-Angle AI Face Search, Circular Face Overlay & 2-Email Super Admin Dev Mode (`000028`)**:
+  - Added multi-angle face enrollment (`POST /extract-upload-multi` for front/left/right angles fused into a weighted centroid), main-page Face Filter bar, circular face highlight overlay with `confidence_pct`, and an isolated Council Developer Mode toggle strictly restricted to 2 Super Admin accounts (`GET/PATCH /api/v1/admin/face/dev-mode`).
+- **My Rewards Vault (`/rewards`), IG Story 9:16 Export & Admin Uploader Awards (`/admin/rewards`) (`000029`)**:
+  - Launched 24 tiered achievements (`Bronze` → `Mythic`) across views (`100` to `50,000+` & full-gallery completion), likes, saves, downloads, IG Story shares, and AI searches with sequential `#X` unlock rank, live rarity %, 15-day anonymous guest cookie persistence with automatic merge on login, and 1080×1920 IG Story PNG badge card generator with Web Audio celebratory fanfare.
+  - Added `/admin/rewards` dashboard with Photographer/Admin Uploader Awards (counting both `photographer_id` and `uploaded_by` without double-counting and linking paired school/admin accounts automatically), per-badge rarity breakdown, and Top 30 earners.
+- **TikTok-Style Action Buttons, Web Audio Sound Engine, `For You` Feed & Mac/Windows Shortcuts**:
+  - Added shockwave + 8-particle TikTok-style Heart button, flowing ribbon Bookmark button, zero-latency Web Audio sound synthesizer (`sound-engine.ts`) with volume/mute controls in Settings, personalized `For You` (`sort=for_you`) feed ranking, searchable multi-select Album & text/topic filters, and 100% macOS (`⌘`) / Windows (`Ctrl`) keyboard shortcut parity.
+- **Interactive 3D 7-Platform User Guide (`/guide`) & Redesigned Admin Guide (`/admin/guide`)**:
+  - Added rotatable CSS 3D device models (`Device3DShowcase`) for every step across **iPhone, Android (One UI), iPad, Android Tablet, Windows, macOS, and LINE/IG/FB In-App Browsers**, plus a role-filtered modern Admin Operations Playbook.
+- **Split Admin AI Menus, Live Sidebar Badges, Container Telemetry & Persistent Monitor Mode**:
+  - Split `/admin/ai` (context & taxonomy) and `/admin/ai-stats` (Top 20 + expandable queries), added live red/amber sidebar count badges (`/api/v1/admin/sidebar/badges`), updated `/admin` and `/admin/health` (default `1h`) to report true SC-Photo Container cgroup CPU/RAM + NVIDIA GPU NVML + RX/TX traffic, added persistent On/Off Monitor Mode (`0 DB` when active), fixed auto-like on download, set logged-in notifications to default ON, and added cumulative likes/downloads/views to `/events`.
+### Fixed & Security Hardened
+- **Next.js Security Update (`15.5.31`)**: Upgraded Next.js and `eslint-config-next` from `15.5.29` to **`15.5.31`** (December 15 security release addressing 8 CVEs).
+- **Phase 7 Security Audit Hardening**: Added dedicated anti-cheat rate limiting (`rewardsSyncRL`: 1 req/4s, burst 4) and tightened per-sync bounds on `POST /api/v1/rewards/sync`; fixed IPv6-safe `net.JoinHostPort` in SMTP `mailer.go` (passing `go vet ./...` with zero warnings); verified constant-time `X-Internal-AI-Token` across all internal FastAPI AI endpoints and strict 2-email RBAC on Dev Face Mode.
+- **Search UX Bug Fixes**: Removed duplicate native browser `×` icon in `<input type="search">` with a crisp bold custom clear button, and fixed rapid Thai typing character loss (`lastCommittedQueryRef`) in `GalleryClient`.
+
+---
+
 ## [v2.8.5] — 2026-12-15 (External Upload Links, Council Moderation Queue, Local AI NSFW Screening, AI Analytics & Notification Preferences)
 ### Added
 - **External Contributor Upload Links, Printable QR Codes & Council Moderation Queue (`000023_create_external_submissions.up.sql`)**:

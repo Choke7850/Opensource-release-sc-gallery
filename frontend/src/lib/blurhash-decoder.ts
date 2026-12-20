@@ -12,7 +12,6 @@
  *   GitHub: https://github.com/Choke7850
  * ==============================================================================
  */
-
 import { decode } from "blurhash";
 
 const blurCache = new Map<string, string>();

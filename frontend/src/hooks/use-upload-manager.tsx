@@ -14,7 +14,6 @@
  *   GitHub: https://github.com/Choke7850
  * ==============================================================================
  */
-
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import {
@@ -202,7 +201,7 @@ export function UploadManagerProvider({ children }: { children: React.ReactNode 
       } catch {
         // ignore transient poll error
       }
-    }, 3000);
+    }, 2000);
 
     return () => window.clearInterval(timer);
   }, [items, updateItem]);

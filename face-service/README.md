@@ -1,13 +1,14 @@
 # `face-service/`
 
-> **Overview:** Isolated internal Python FastAPI microservice powering AI Face Search via InsightFace (`buffalo_l`: SCRFD detection + ArcFace 512-d recognition) on ONNX Runtime with optional CUDA GPU acceleration and automatic CPU fallback. Selfie uploads are processed strictly in RAM and never written to disk.
+> **Overview:** Isolated internal Python FastAPI microservice powering 3-Angle AI Face Search (`InsightFace buffalo_l`), 300+ category Multilingual SigLIP Vision AI (`google/siglip-base-patch16-256-multilingual` FP16 batching), and local ViT NSFW moderation (`Falconsai/nsfw_image_detection`) on CUDA GPU with automatic CPU fallback and constant-time `X-Internal-AI-Token` protection. Selfie uploads are processed strictly in RAM and never written to disk.
 
 ## Files & Detailed Responsibilities
 
 | File | Detailed Description & Key Symbols |
 | :--- | :--- |
-| [`app.py`](./app.py) | Python module (537 lines). Endpoints: `/health`, `/vision/health`, `/vision/taxonomy`. Key symbols: `get_analyzer`, `ExtractPathRequest`, `FaceDetectionOut`, `ExtractPathResponse`, `ExtractUploadResponse`, `VisionTagOut`, `VisionAnalyzePathResponse`, `VisionEmbedTextRequest`, `VisionEmbedTextResponse`, `health`. |
-| [`requirements.txt`](./requirements.txt) | Project dependency/build manifest (18 lines). |
+| [`app.py`](./app.py) | FastAPI microservice endpoints: `/health`, `/vision/health`, `/vision/taxonomy`, `/vision/analyze-path`, `/vision/analyze-batch`, `/vision/classify-batch`, `/vision/embed-text`, `/vision/suggest-slug`, `/vision/moderate-submission`, `/extract-path`, `/extract-upload`, `/extract-upload-multi`. |
+| [`vision_taxonomy.py`](./vision_taxonomy.py) | Granular `v3_granular_300` taxonomy defining 315 concepts (185 curated categories across 15 macro-groups + 120 open-vocabulary dynamic auto-discovered categories + 10 color/mood tags). |
+| [`requirements.txt`](./requirements.txt) | Python dependency manifest. |
 
 ---
 

@@ -14,10 +14,9 @@
  *   GitHub: https://github.com/Choke7850
  * ==============================================================================
  */
-
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { AnimatePresence, motion } from "motion/react";
+import { AnimatePresence, motion, type PanInfo } from "motion/react";
 import {
   Search,
   SlidersHorizontal,
@@ -33,12 +32,17 @@ import {
   CheckCircle2,
   Bookmark,
   Award,
+  Trophy,
   ScanFace,
   Code2,
   BookOpen,
   Bug,
+  Menu,
+  ShieldCheck,
+  Sparkles,
 } from "lucide-react";
 import { openAiFaceModal, openUiSettingsModal } from "@/lib/ui-preferences";
+import { playTapSound } from "@/lib/sound-engine";
 import { useAuth } from "@/hooks/use-auth";
 import { ThemeToggleButton } from "@/components/ui/theme-toggle-button";
 import { NotificationBell } from "@/components/ui/notification-bell";
@@ -81,11 +85,46 @@ export function PublicHeader({
   const { user, loginWithGoogle, logout } = useAuth();
   const [eventMenuOpen, setEventMenuOpen] = useState(false);
   const [userMenuOpen, setUserMenuOpen] = useState(false);
+  const [drawerOpen, setDrawerOpen] = useState(false);
   const [aboutOpen, setAboutOpen] = useState(false);
   const [mobileSearchOpen, setMobileSearchOpen] = useState(false);
   const [hideTopBar, setHideTopBar] = useState(false);
   const lastScrollY = useRef(0);
   const headerRef = useRef<HTMLElement>(null);
+  const desktopSearchRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (!drawerOpen) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setDrawerOpen(false);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [drawerOpen]);
+
+  const handleDrawerDragEnd = (_: MouseEvent | TouchEvent | PointerEvent, info: PanInfo) => {
+    if (info.offset.x > 80 || info.velocity.x > 420) {
+      setDrawerOpen(false);
+    }
+  };
+
+  useEffect(() => {
+    const onFocusSearch = () => {
+      if (window.innerWidth >= 768 && desktopSearchRef.current) {
+        desktopSearchRef.current.focus();
+        desktopSearchRef.current.select();
+      } else {
+        setMobileSearchOpen(true);
+      }
+    };
+    window.addEventListener("scphoto:focus-search", onFocusSearch);
+    return () => window.removeEventListener("scphoto:focus-search", onFocusSearch);
+  }, []);
 
   useEffect(() => {
     if (!eventMenuOpen && !userMenuOpen) return;
@@ -111,7 +150,7 @@ export function PublicHeader({
 
   useEffect(() => {
     const onScroll = () => {
-      if (eventMenuOpen || userMenuOpen || mobileSearchOpen) {
+      if (eventMenuOpen || userMenuOpen || mobileSearchOpen || drawerOpen) {
         setHideTopBar(false);
         return;
       }
@@ -125,7 +164,7 @@ export function PublicHeader({
     };
     window.addEventListener("scroll", onScroll, { passive: true });
     return () => window.removeEventListener("scroll", onScroll);
-  }, [eventMenuOpen, userMenuOpen, mobileSearchOpen]);
+  }, [eventMenuOpen, userMenuOpen, mobileSearchOpen, drawerOpen]);
 
   const currentEvent = events.find((e) => e.slug === activeEventSlug);
 
@@ -144,7 +183,7 @@ export function PublicHeader({
             <div className="relative flex min-w-0 items-center gap-1.5 md:gap-2.5">
               <Link href="/" className="flex shrink-0 items-center gap-2">
                 <img
-                  src="/logo.svg"
+                  src="/logo-96.webp"
                   alt="สภานักเรียนโรงเรียนของคุณ (Your School)"
                   width={36}
                   height={36}
@@ -152,7 +191,7 @@ export function PublicHeader({
                   className="h-8 w-8 rounded-full object-cover ring-1 ring-[var(--hairline)] md:h-9 md:w-9"
                 />
                 <span className="hidden text-sm font-semibold tracking-tight text-[var(--text-primary)] lg:inline">
-                  School Gallery
+                  SC Gallery
                 </span>
               </Link>
 
@@ -245,10 +284,12 @@ export function PublicHeader({
               <div className="relative w-full">
                 <Search className="pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 text-[var(--text-muted)]" />
                 <input
+                  ref={desktopSearchRef}
+                  data-gallery-search="true"
                   type="search"
                   value={searchQuery}
                   onChange={(e) => onSearchChange(e.target.value)}
-                  placeholder="ค้นหาด้วย AI เช่น วิ่งแข่ง, เวที, เสื้อสีแดง, ช่างภาพ หรือรหัส #IMG..."
+                  placeholder="ค้นหาด้วย AI เช่น วิ่งแข่ง, เวที, เสื้อสีแดง, ช่างภาพ หรือกด / หรือ ⌘K"
                   className="h-10 w-full rounded-full border border-[var(--hairline)] bg-[var(--surface-subtle)]/80 pr-9 pl-10 text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--accent-purple)] focus:outline-none"
                 />
                 {searchQuery && (
@@ -256,9 +297,9 @@ export function PublicHeader({
                     type="button"
                     onClick={() => onSearchChange("")}
                     aria-label="ล้างคำค้นหา"
-                    className="absolute top-1/2 right-2.5 -translate-y-1/2 rounded-full p-1 text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                    className="absolute top-1/2 right-2.5 -translate-y-1/2 inline-flex h-6 w-6 items-center justify-center rounded-full text-[var(--text-primary)] opacity-90 transition-all hover:bg-[var(--surface-hover)] hover:opacity-100 active:scale-90"
                   >
-                    <X className="h-3.5 w-3.5" />
+                    <X className="h-4 w-4" strokeWidth={2.8} />
                   </button>
                 )}
               </div>
@@ -314,12 +355,23 @@ export function PublicHeader({
                 <span className="hidden lg:inline">{selectMode ? "กำลังเลือกรูป" : "เลือกโหลด ZIP"}</span>
               </button>
 
+              <Link
+                href="/rewards"
+                onClick={() => playTapSound()}
+                title="คลังรางวัล & ความสำเร็จของฉัน (รองรับทั้งล็อกอินและผู้เยี่ยมชม 15 วัน)"
+                className="hidden h-10 items-center gap-1.5 rounded-full bg-gradient-to-r from-amber-500/18 via-purple-500/15 to-rose-500/18 px-3 text-xs font-semibold text-amber-300 ring-1 ring-amber-400/30 transition-all hover:from-amber-500/28 hover:to-rose-500/28 active:scale-95 md:inline-flex"
+              >
+                <Trophy className="h-4 w-4 text-amber-400" />
+                <span className="hidden xl:inline">รางวัลของฉัน</span>
+              </Link>
+
               <NotificationBell mode="public" align="right" />
 
               <ThemeToggleButton className="h-9 w-9 bg-[var(--surface-subtle)] text-[var(--text-primary)] hover:bg-[var(--surface-hover)] md:h-10 md:w-10" />
 
+              {/* Desktop Account Dropdown (logged-in) or Login + Drawer Menu (guest) */}
               {user ? (
-                <div className="relative">
+                <div className="relative hidden md:block">
                   <button
                     type="button"
                     onClick={() => {
@@ -422,13 +474,29 @@ export function PublicHeader({
                           </span>
                         </button>
                         <Link
+                          href="/rewards"
+                          onClick={() => {
+                            playTapSound();
+                            setUserMenuOpen(false);
+                          }}
+                          className="flex items-center justify-between rounded-xl px-3 py-2 text-xs font-semibold text-amber-400 transition-colors hover:bg-amber-500/15"
+                        >
+                          <span className="flex items-center gap-2">
+                            <Trophy className="h-4 w-4 text-amber-400" />
+                            <span>รางวัลของฉัน & ป้ายความสำเร็จ</span>
+                          </span>
+                          <span className="rounded-full bg-gradient-to-r from-amber-500 to-rose-500 px-1.5 py-0.5 text-[9px] font-bold text-white">
+                            24+
+                          </span>
+                        </Link>
+                        <Link
                           href="/wrapped"
                           onClick={() => setUserMenuOpen(false)}
                           className="flex items-center justify-between rounded-xl px-3 py-2 text-xs font-semibold text-[var(--accent-purple-text)] transition-colors hover:bg-[var(--accent-purple-soft)]"
                         >
                           <span className="flex items-center gap-2">
                             <Award className="h-4 w-4 text-[var(--accent-purple)]" />
-                            <span>Year-End Wrapped ของฉัน</span>
+                            <span>SC Wrapped ของฉัน</span>
                           </span>
                           <span className="rounded-full bg-[var(--accent-purple)] px-1.5 py-0.5 text-[9px] font-bold text-white">
                             ใหม่
@@ -525,15 +593,52 @@ export function PublicHeader({
                   </AnimatePresence>
                 </div>
               ) : (
-                <button
-                  type="button"
-                  onClick={() => loginWithGoogle()}
-                  className="inline-flex h-9 items-center gap-1 rounded-full bg-[var(--accent-purple)] px-3 text-[11px] font-medium text-white transition-colors hover:bg-[var(--accent-purple-hover)] md:h-10 md:gap-1.5 md:px-3.5 md:text-xs"
-                >
-                  <LogIn className="h-3.5 w-3.5 md:h-4 md:w-4" />
-                  <span>เข้าสู่ระบบ</span>
-                </button>
+                <div className="hidden items-center gap-1.5 md:flex">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      playTapSound();
+                      loginWithGoogle();
+                    }}
+                    className="inline-flex h-10 items-center gap-1.5 rounded-full bg-[var(--accent-purple)] px-3.5 text-xs font-medium text-white transition-colors hover:bg-[var(--accent-purple-hover)]"
+                  >
+                    <LogIn className="h-4 w-4" />
+                    <span>เข้าสู่ระบบ</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      playTapSound();
+                      setEventMenuOpen(false);
+                      setUserMenuOpen(false);
+                      setDrawerOpen(true);
+                    }}
+                    aria-label="เปิดเมนูทั้งหมด"
+                    title="เมนูทั้งหมด (คู่มือ, รางวัล, AI, ตั้งค่า)"
+                    className="inline-flex h-10 w-10 items-center justify-center rounded-full bg-[var(--surface-subtle)] text-[var(--text-primary)] transition-all hover:bg-[var(--surface-hover)] active:scale-95"
+                  >
+                    <Menu className="h-4 w-4" />
+                  </button>
+                </div>
               )}
+
+              {/* Mobile Unified 3-Line Slide-Out Drawer Trigger (keeps top bar clean: only Bell + Theme + Menu!) */}
+              <button
+                type="button"
+                onClick={() => {
+                  playTapSound();
+                  setEventMenuOpen(false);
+                  setUserMenuOpen(false);
+                  setDrawerOpen(true);
+                }}
+                aria-label="เปิดเมนูทั้งหมด"
+                className="relative inline-flex h-9 w-9 items-center justify-center rounded-full bg-[var(--surface-subtle)] text-[var(--text-primary)] transition-all hover:bg-[var(--surface-hover)] active:scale-95 md:hidden"
+              >
+                <Menu className="h-4.5 w-4.5" />
+                {user && (
+                  <span className="absolute right-1.5 bottom-1.5 h-2 w-2 rounded-full bg-emerald-400 ring-2 ring-[var(--surface)]" />
+                )}
+              </button>
             </div>
           </div>
 
@@ -565,9 +670,9 @@ export function PublicHeader({
                       setMobileSearchOpen(false);
                     }}
                     aria-label="ปิดช่องค้นหา"
-                    className="inline-flex h-8 w-8 items-center justify-center rounded-full text-[var(--text-muted)]"
+                    className="inline-flex h-8 w-8 items-center justify-center rounded-full text-[var(--text-primary)] hover:bg-[var(--surface-hover)] active:scale-90"
                   >
-                    <X className="h-4 w-4" />
+                    <X className="h-4 w-4" strokeWidth={2.8} />
                   </button>
                 </div>
               </motion.div>
@@ -645,6 +750,402 @@ export function PublicHeader({
         )}
       </AnimatePresence>
       <SoftwareInfoSheet open={aboutOpen} onClose={() => setAboutOpen(false)} />
+
+      {/* Ultra-Smooth Slide-Out Side Drawer (Mobile All Users + Desktop Guests) */}
+      <AnimatePresence>
+        {drawerOpen && (
+          <div className="fixed inset-0 z-[80] flex justify-end">
+            {/* Soft Frosted Backdrop */}
+            <motion.div
+              key="drawer-backdrop"
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
+              onClick={() => setDrawerOpen(false)}
+              className="fixed inset-0 bg-black/60 backdrop-blur-sm"
+            />
+
+            {/* Spring Slide-Out Panel (supports smooth swipe-right to close) */}
+            <motion.aside
+              key="drawer-panel"
+              initial={{ x: "100%" }}
+              animate={{ x: 0 }}
+              exit={{ x: "100%" }}
+              transition={{ type: "spring", stiffness: 360, damping: 36, mass: 0.86 }}
+              drag="x"
+              dragConstraints={{ left: 0, right: 360 }}
+              dragElastic={{ left: 0, right: 0.18 }}
+              onDragEnd={handleDrawerDragEnd}
+              aria-label="เมนูนำทางหลัก"
+              className="liquid-glass-strong relative z-10 flex h-full w-[min(88vw,340px)] flex-col overflow-hidden border-l border-[var(--glass-border)] shadow-2xl"
+            >
+              {/* Drawer Header */}
+              <div className="flex items-center justify-between border-b border-[var(--hairline)] px-4 py-3.5 pt-[calc(0.875rem+env(safe-area-inset-top))]">
+                <div className="flex items-center gap-2.5">
+                  <img
+                    src="/logo-96.webp"
+                    alt="SC Gallery"
+                    className="h-8 w-8 rounded-full object-cover ring-1 ring-[var(--hairline)]"
+                  />
+                  <div>
+                    <p className="text-sm font-bold text-[var(--text-primary)]">SC Gallery</p>
+                    <p className="tabular-nums text-[10px] font-medium text-[var(--text-muted)]">
+                      {APP_META.version} • เมนู &amp; การควบคุมทั้งหมด
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setDrawerOpen(false)}
+                  aria-label="ปิดเมนู"
+                  className="inline-flex h-9 w-9 items-center justify-center rounded-full bg-[var(--surface-subtle)] text-[var(--text-primary)] transition-transform hover:bg-[var(--surface-hover)] active:scale-90"
+                >
+                  <X className="h-4.5 w-4.5" />
+                </button>
+              </div>
+
+              {/* Scrollable Drawer Body */}
+              <div className="flex-1 space-y-4 overflow-y-auto px-4 py-4 pb-[calc(1.5rem+env(safe-area-inset-bottom))]">
+                {/* 1. Account / Prominent Login Hero Card */}
+                {user ? (
+                  <div className="flex items-start gap-3 rounded-2xl border border-[var(--hairline)] bg-[var(--surface)]/85 p-3.5">
+                    {user.avatar_url ? (
+                      <img
+                        src={user.avatar_url}
+                        alt={user.display_name}
+                        className="h-11 w-11 shrink-0 rounded-full object-cover ring-2 ring-[var(--accent-purple)]/40"
+                      />
+                    ) : (
+                      <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-[var(--accent-purple)] text-sm font-bold text-white">
+                        {user.display_name.slice(0, 1).toUpperCase()}
+                      </span>
+                    )}
+                    <div className="min-w-0 flex-1">
+                      <p className="truncate text-sm font-bold text-[var(--text-primary)]">
+                        {user.display_name}
+                      </p>
+                      <p className="truncate text-[11px] text-[var(--text-secondary)]">
+                        {user.email}
+                      </p>
+                      {(user.class_room || user.student_id) && (
+                        <p className="tabular-nums mt-0.5 truncate text-[11px] text-[var(--text-muted)]">
+                          {[user.class_room, user.study_plan, user.student_id ? `รหัส ${user.student_id}` : ""]
+                            .filter(Boolean)
+                            .join(" • ")}
+                        </p>
+                      )}
+                      <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+                        <span className="rounded-full bg-[var(--accent-purple-soft)] px-2 py-0.5 text-[10px] font-semibold text-[var(--accent-purple-text)]">
+                          {ROLE_LABELS_TH[user.role]}
+                        </span>
+                        <span className="inline-flex items-center gap-1 text-[10px] text-[var(--status-ok)]">
+                          <CheckCircle2 className="h-3 w-3" />
+                          ยืนยันแล้ว
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="rounded-2xl border border-[var(--accent-purple)]/40 bg-gradient-to-br from-[var(--accent-purple)]/18 via-[var(--surface)] to-indigo-500/12 p-4">
+                    <div className="flex items-center gap-2 text-xs font-bold text-[var(--text-primary)]">
+                      <Sparkles className="h-4 w-4 text-[var(--accent-purple)]" />
+                      <span>เข้าสู่ระบบเพื่อปลดล็อกฟีเจอร์เต็มรูปแบบ</span>
+                    </div>
+                    <p className="mt-1 text-[11px] leading-relaxed text-[var(--text-secondary)]">
+                      ใช้ AI หารูปตัวเอง 3 มุม, บันทึกรายการโปรด, รับป้ายรางวัลถาวร และดู SC Wrapped ด้วยอีเมลโรงเรียน (@school.edu)
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        playTapSound();
+                        setDrawerOpen(false);
+                        loginWithGoogle();
+                      }}
+                      className="mt-3 flex h-11 w-full items-center justify-center gap-2 rounded-full bg-[var(--accent-purple)] text-xs font-bold text-white shadow-lg shadow-purple-500/25 transition-transform hover:bg-[var(--accent-purple-hover)] active:scale-[0.98]"
+                    >
+                      <LogIn className="h-4 w-4" />
+                      <span>เข้าสู่ระบบด้วยอีเมลโรงเรียน (@school.edu)</span>
+                    </button>
+                  </div>
+                )}
+
+                {/* 2. PC-Class Quick Gallery Controls (accessible on Mobile!) */}
+                <div className="space-y-1.5">
+                  <p className="px-1 text-[10px] font-bold uppercase tracking-wider text-[var(--text-muted)]">
+                    เครื่องมือควบคุมแกลเลอรี่
+                  </p>
+                  <div className="grid grid-cols-3 gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        playTapSound();
+                        setDrawerOpen(false);
+                        onOpenFilters();
+                      }}
+                      className={cn(
+                        "flex flex-col items-center justify-center gap-1 rounded-2xl border p-2.5 text-[11px] font-semibold transition-transform active:scale-95",
+                        activeFilterCount > 0
+                          ? "border-[var(--accent-purple)] bg-[var(--accent-purple)] text-white"
+                          : "border-[var(--hairline)] bg-[var(--surface)]/80 text-[var(--text-primary)]"
+                      )}
+                    >
+                      <SlidersHorizontal className="h-4 w-4" />
+                      <span>ตัวกรอง{activeFilterCount > 0 ? ` (${activeFilterCount})` : ""}</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        playTapSound();
+                        setDrawerOpen(false);
+                        onToggleSelectMode();
+                      }}
+                      className={cn(
+                        "flex flex-col items-center justify-center gap-1 rounded-2xl border p-2.5 text-[11px] font-semibold transition-transform active:scale-95",
+                        selectMode
+                          ? "border-[var(--accent-purple)] bg-[var(--accent-purple)] text-white"
+                          : "border-[var(--hairline)] bg-[var(--surface)]/80 text-[var(--text-primary)]"
+                      )}
+                    >
+                      <CheckSquare className="h-4 w-4" />
+                      <span>{selectMode ? "กำลังเลือก" : "โหลด ZIP"}</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        playTapSound();
+                        setDrawerOpen(false);
+                        onOpenDisplaySettings();
+                      }}
+                      className="flex flex-col items-center justify-center gap-1 rounded-2xl border border-[var(--hairline)] bg-[var(--surface)]/80 p-2.5 text-[11px] font-semibold text-[var(--text-primary)] transition-transform active:scale-95"
+                    >
+                      <LayoutGrid className="h-4 w-4 text-[var(--accent-purple)]" />
+                      <span className="tabular-nums">ขนาด {gridScale}%</span>
+                    </button>
+                  </div>
+                </div>
+
+                {/* 3. Open Features (Available Instantly — No Login Required!) */}
+                <div className="space-y-1">
+                  <p className="px-1 text-[10px] font-bold uppercase tracking-wider text-[var(--text-muted)]">
+                    เมนูหลัก (ใช้งานได้ทันทีไม่ต้องล็อกอิน)
+                  </p>
+                  <div className="space-y-1 rounded-2xl border border-[var(--hairline)] bg-[var(--surface)]/75 p-1.5">
+                    <Link
+                      href="/rewards"
+                      onClick={() => {
+                        playTapSound();
+                        setDrawerOpen(false);
+                      }}
+                      className="flex items-center justify-between rounded-xl px-3 py-2.5 text-xs font-semibold text-amber-400 transition-colors hover:bg-amber-500/15"
+                    >
+                      <span className="flex items-center gap-2.5">
+                        <Trophy className="h-4 w-4 text-amber-400" />
+                        <span>รางวัลของฉัน &amp; ป้ายความสำเร็จ</span>
+                      </span>
+                      <span className="rounded-full bg-gradient-to-r from-amber-500 to-rose-500 px-2 py-0.5 text-[9px] font-bold text-white">
+                        {user ? "24+" : "คุกกี้ 15 วัน"}
+                      </span>
+                    </Link>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        playTapSound();
+                        setDrawerOpen(false);
+                        openAiFaceModal();
+                      }}
+                      className="flex w-full items-center justify-between rounded-xl px-3 py-2.5 text-xs font-semibold text-[var(--accent-purple-text)] transition-colors hover:bg-[var(--accent-purple-soft)]"
+                    >
+                      <span className="flex items-center gap-2.5">
+                        <ScanFace className="h-4 w-4 text-[var(--accent-purple)]" />
+                        <span>ค้นหารูปตัวเองด้วย AI (3 มุม)</span>
+                      </span>
+                      <span className="rounded-full bg-gradient-to-r from-[var(--accent-purple)] to-indigo-500 px-2 py-0.5 text-[9px] font-bold text-white">
+                        AI
+                      </span>
+                    </button>
+
+                    <Link
+                      href="/events"
+                      onClick={() => {
+                        playTapSound();
+                        setDrawerOpen(false);
+                      }}
+                      className="flex items-center gap-2.5 rounded-xl px-3 py-2.5 text-xs font-medium text-[var(--text-primary)] transition-colors hover:bg-[var(--surface-subtle)]"
+                    >
+                      <Calendar className="h-4 w-4 text-sky-400" />
+                      <span>รวมกิจกรรมทั้งหมด</span>
+                    </Link>
+
+                    <Link
+                      href="/guide"
+                      onClick={() => {
+                        playTapSound();
+                        setDrawerOpen(false);
+                      }}
+                      className="flex items-center justify-between rounded-xl px-3 py-2.5 text-xs font-medium text-[var(--text-primary)] transition-colors hover:bg-[var(--surface-subtle)]"
+                    >
+                      <span className="flex items-center gap-2.5">
+                        <BookOpen className="h-4 w-4 text-[var(--accent-purple)]" />
+                        <span>คู่มือการใช้งาน 3D &amp; คีย์ลัด</span>
+                      </span>
+                      <span className="rounded-full bg-[var(--accent-purple-soft)] px-1.5 py-0.5 text-[9px] font-bold text-[var(--accent-purple-text)]">
+                        7 อุปกรณ์
+                      </span>
+                    </Link>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        playTapSound();
+                        setDrawerOpen(false);
+                        openUiSettingsModal();
+                      }}
+                      className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2.5 text-xs font-medium text-[var(--text-primary)] transition-colors hover:bg-[var(--surface-subtle)]"
+                    >
+                      <SlidersHorizontal className="h-4 w-4 text-[var(--text-secondary)]" />
+                      <span>การตั้งค่า (เสียงเอฟเฟกต์ &amp; การแจ้งเตือน)</span>
+                    </button>
+
+                    <Link
+                      href="/report"
+                      onClick={() => {
+                        playTapSound();
+                        setDrawerOpen(false);
+                      }}
+                      className="flex items-center gap-2.5 rounded-xl px-3 py-2.5 text-xs font-medium text-[var(--text-primary)] transition-colors hover:bg-[var(--surface-subtle)]"
+                    >
+                      <Bug className="h-4 w-4 text-[var(--accent-rose)]" />
+                      <span>รายงานปัญหาระบบ / แจ้งด่วน</span>
+                    </Link>
+                  </div>
+                </div>
+
+                {/* 4. Member Personal Collection (when logged in) */}
+                {user && (
+                  <div className="space-y-1">
+                    <p className="px-1 text-[10px] font-bold uppercase tracking-wider text-[var(--text-muted)]">
+                      พื้นที่ส่วนตัวของฉัน
+                    </p>
+                    <div className="space-y-1 rounded-2xl border border-[var(--hairline)] bg-[var(--surface)]/75 p-1.5">
+                      <Link
+                        href="/wrapped"
+                        onClick={() => {
+                          playTapSound();
+                          setDrawerOpen(false);
+                        }}
+                        className="flex items-center justify-between rounded-xl px-3 py-2.5 text-xs font-semibold text-[var(--accent-purple-text)] transition-colors hover:bg-[var(--accent-purple-soft)]"
+                      >
+                        <span className="flex items-center gap-2.5">
+                          <Award className="h-4 w-4 text-[var(--accent-purple)]" />
+                          <span>SC Wrapped ของฉัน</span>
+                        </span>
+                        <span className="rounded-full bg-[var(--accent-purple)] px-1.5 py-0.5 text-[9px] font-bold text-white">
+                          ใหม่
+                        </span>
+                      </Link>
+                      <Link
+                        href="/favorites"
+                        onClick={() => {
+                          playTapSound();
+                          setDrawerOpen(false);
+                        }}
+                        className="flex items-center gap-2.5 rounded-xl px-3 py-2.5 text-xs font-medium text-[var(--text-primary)] transition-colors hover:bg-[var(--surface-subtle)]"
+                      >
+                        <Bookmark className="h-4 w-4 text-amber-500" />
+                        <span>รายการโปรด &amp; ประวัติของฉัน</span>
+                      </Link>
+                      <Link
+                        href="/my-reports"
+                        onClick={() => {
+                          playTapSound();
+                          setDrawerOpen(false);
+                        }}
+                        className="flex items-center gap-2.5 rounded-xl px-3 py-2.5 text-xs font-medium text-[var(--text-primary)] transition-colors hover:bg-[var(--surface-subtle)]"
+                      >
+                        <Flag className="h-4 w-4 text-[var(--text-secondary)]" />
+                        <span>คำร้องขอลบรูปของฉัน (PDPA)</span>
+                      </Link>
+                    </div>
+                  </div>
+                )}
+
+                {/* 5. Privacy, Open-Source & System Info */}
+                <div className="space-y-1">
+                  <p className="px-1 text-[10px] font-bold uppercase tracking-wider text-[var(--text-muted)]">
+                    ข้อมูลระบบ &amp; ความเป็นส่วนตัว
+                  </p>
+                  <div className="space-y-1 rounded-2xl border border-[var(--hairline)] bg-[var(--surface)]/75 p-1.5">
+                    <Link
+                      href="/privacy"
+                      onClick={() => {
+                        playTapSound();
+                        setDrawerOpen(false);
+                      }}
+                      className="flex items-center gap-2.5 rounded-xl px-3 py-2.5 text-xs font-medium text-[var(--text-primary)] transition-colors hover:bg-[var(--surface-subtle)]"
+                    >
+                      <ShieldCheck className="h-4 w-4 text-emerald-400" />
+                      <span>นโยบายความเป็นส่วนตัว (PDPA)</span>
+                    </Link>
+                    <Link
+                      href="/license"
+                      onClick={() => {
+                        playTapSound();
+                        setDrawerOpen(false);
+                      }}
+                      className="flex items-center justify-between rounded-xl px-3 py-2.5 text-xs font-medium text-[var(--text-primary)] transition-colors hover:bg-[var(--surface-subtle)]"
+                    >
+                      <span className="flex items-center gap-2.5">
+                        <Code2 className="h-4 w-4 text-[var(--accent-purple)]" />
+                        <span>Open-Source &amp; สัญญาอนุญาต</span>
+                      </span>
+                      <span className="rounded-full bg-[var(--surface-subtle)] px-1.5 py-0.5 text-[9px] font-semibold text-[var(--text-secondary)]">
+                        GitHub
+                      </span>
+                    </Link>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        playTapSound();
+                        setDrawerOpen(false);
+                        setAboutOpen(true);
+                      }}
+                      className="flex w-full items-center justify-between rounded-xl px-3 py-2.5 text-xs font-medium text-[var(--text-primary)] transition-colors hover:bg-[var(--surface-subtle)]"
+                    >
+                      <span className="flex items-center gap-2.5">
+                        <Info className="h-4 w-4 text-[var(--accent-purple)]" />
+                        <span>ข้อมูลซอฟต์แวร์ &amp; ติดต่อสภา</span>
+                      </span>
+                      <span className="tabular-nums text-[10px] text-[var(--text-muted)]">
+                        {APP_META.version}
+                      </span>
+                    </button>
+                  </div>
+                </div>
+
+                {/* 6. Logout Button (Logged-in users) */}
+                {user && (
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      playTapSound();
+                      setDrawerOpen(false);
+                      await logout();
+                    }}
+                    className="flex h-11 w-full items-center justify-center gap-2 rounded-2xl border border-[var(--accent-rose)]/35 bg-[var(--accent-rose-soft)] text-xs font-bold text-[var(--accent-rose)] transition-transform active:scale-[0.98]"
+                  >
+                    <LogOut className="h-4 w-4" />
+                    <span>ออกจากระบบ</span>
+                  </button>
+                )}
+              </div>
+            </motion.aside>
+          </div>
+        )}
+      </AnimatePresence>
     </>
   );
 }

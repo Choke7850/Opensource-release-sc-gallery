@@ -12,7 +12,6 @@
  *   GitHub: https://github.com/Choke7850
  * ==============================================================================
  */
-
 package handler
 
 import (
@@ -130,6 +129,26 @@ func (h *VisionHandler) AdminRescanMissing(w http.ResponseWriter, r *http.Reques
 	httpserver.WriteJSON(w, r, http.StatusOK, map[string]any{
 		"triggered":    true,
 		"reset_failed": reset,
+	})
+}
+
+// AdminReindexAll handles POST /api/v1/admin/vision/reindex-all
+// Queues every ready photo in the entire gallery for fresh AI categorization (mode: "smart" | "full_reembed").
+func (h *VisionHandler) AdminReindexAll(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Mode string `json:"mode"`
+	}
+	_ = json.NewDecoder(io.LimitReader(r.Body, 4<<10)).Decode(&body)
+	fullReembed := strings.EqualFold(strings.TrimSpace(body.Mode), "full_reembed")
+	affected, err := h.visionSvc.TriggerReindexAll(r.Context(), fullReembed)
+	if err != nil {
+		httpserver.WriteError(w, r, err)
+		return
+	}
+	httpserver.WriteJSON(w, r, http.StatusOK, map[string]any{
+		"triggered":    true,
+		"mode":         map[bool]string{true: "full_reembed", false: "smart"}[fullReembed],
+		"queued_count": affected,
 	})
 }
 

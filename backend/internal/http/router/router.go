@@ -12,7 +12,6 @@
  *   GitHub: https://github.com/Choke7850
  * ==============================================================================
  */
-
 package router
 
 import (
@@ -39,26 +38,29 @@ func New(
 	reportH *handler.IssueReportHandler,
 	visionH *handler.VisionHandler,
 	extSubH *handler.ExternalSubmissionHandler,
+	rewardsH *handler.RewardsHandler,
 ) http.Handler {
 	r := chi.NewRouter()
 
 	r.Use(middleware.RequestID)
 	r.Use(middleware.RealIP)
 	r.Use(middleware.Recover(log))
-	r.Use(middleware.Telemetry(teleSvc))
-	r.Use(middleware.AccessLog(log))
 	r.Use(middleware.CORS(cfg))
 	r.Use(middleware.Authenticate(cfg, authSvc))
+	r.Use(middleware.Telemetry(teleSvc))
+	r.Use(middleware.AccessLog(log))
 	r.Use(middleware.ActivityLog(teleSvc))
 
 	// Distinct rate limit buckets per risk profile
 	galleryRL := middleware.NewIPRateLimiter(rate.Limit(30), 60)
 	authRL := middleware.NewIPRateLimiter(rate.Limit(0.5), 10)
 	zipRL := middleware.NewIPRateLimiter(rate.Limit(4.0/300.0), 4)            // 4 req / 5 min
-	takedownRL := middleware.NewUserOrIPRateLimiter(rate.Limit(5.0/3600.0), 5) // 5 req / hour
+	takedownRL := middleware.NewUserOrIPRateLimiter(rate.Limit(5.0/3600.0), 5)    // 5 req / hour
+	faceSearchRL := middleware.NewUserOrIPRateLimiter(rate.Limit(20.0/3600.0), 10) // 20 req / hour, burst 10 (DB quota enforces per-user limits)
 	errorReportRL := middleware.NewIPRateLimiter(rate.Limit(5.0/300.0), 5)     // 5 req / 5 min
 	videoChunkRL := middleware.NewUserOrIPRateLimiter(rate.Limit(1.0), 24)     // 1 chunk/sec, burst 24
 	meRL := middleware.NewUserOrIPRateLimiter(rate.Limit(10.0), 25)            // 10 req/sec, burst 25
+	rewardsSyncRL := middleware.NewUserOrIPRateLimiter(rate.Limit(0.25), 4)    // anti-cheat: 1 sync / 4s, burst 4
 	uploadRL := middleware.NewUserOrIPRateLimiter(rate.Limit(15.0), 100)
 	extSubmitRL := middleware.NewUserOrIPRateLimiter(rate.Limit(6.0), 25)      // 6 uploads/sec, burst 25 for external links
 
@@ -92,6 +94,7 @@ func New(
 			pub.Get("/photos/{idOrCode}/download", pubH.DownloadSinglePhoto)
 			pub.Get("/engagement/mine", pubH.GetEngagementMine)
 			pub.Post("/engagement/counts", pubH.GetEngagementCounts)
+			pub.Get("/rewards/catalog", rewardsH.PublicCatalog)
 		})
 
 		// External Contributor Upload Links (Public metadata + Same-Origin/Rate-Limited upload into isolated moderation queue)
@@ -115,18 +118,22 @@ func New(
 			rv.With(takedownRL.Middleware).Post("/reports/video/{sessionId}/complete", reportH.CompleteVideoUpload)
 		})
 
-		// Client UI Movement Beacon (page views, lightbox opens, story exports, zoom, shuffle — Same-Origin)
+		// Client UI Movement Beacon (single + batched — Same-Origin)
 		v1.With(galleryRL.Middleware, middleware.RequireSameOrigin(cfg)).Post("/telemetry/event", pubH.RecordClientTelemetryEvent)
+		v1.With(galleryRL.Middleware, middleware.RequireSameOrigin(cfg)).Post("/telemetry/events", pubH.RecordClientTelemetryBatch)
 
-		// AI Face Search (GPU Accelerator (Optional) InsightFace — Strict PDPA & @school.example.edu Opt-in)
+		// AI Face Search (NVIDIA CUDA GPU InsightFace — Strict PDPA & @school.edu Opt-in)
 		v1.With(galleryRL.Middleware).Get("/face/status", faceH.Status)
 		// Multilingual Semantic Vision AI Public Category Discovery (no internal model/GPU specs)
 		v1.With(galleryRL.Middleware).Get("/vision/status", visionH.PublicStatus)
 		v1.Group(func(face chi.Router) {
 			face.Use(middleware.RequireRole(domain.RoleStudent))
 			face.With(meRL.Middleware).Get("/face/my-photos", faceH.MyPhotos)
+			face.With(meRL.Middleware).Get("/face/profiles", faceH.ListNamedProfiles)
+			face.With(meRL.Middleware, middleware.RequireCSRF(authSvc)).Patch("/face/profiles/{id}", faceH.RenameNamedProfile)
+			face.With(meRL.Middleware, middleware.RequireCSRF(authSvc)).Delete("/face/profiles/{id}", faceH.DeleteNamedProfile)
 			face.With(meRL.Middleware, middleware.RequireCSRF(authSvc)).Post("/face/consent", faceH.AcceptConsent)
-			face.With(takedownRL.Middleware, middleware.RequireCSRF(authSvc)).Post("/face/search", faceH.SearchBySelfie)
+			face.With(faceSearchRL.Middleware, middleware.RequireCSRF(authSvc)).Post("/face/search", faceH.SearchBySelfie)
 			face.With(meRL.Middleware, middleware.RequireCSRF(authSvc)).Delete("/face/profile", faceH.DeleteProfile)
 		})
 
@@ -143,6 +150,8 @@ func New(
 			me.Get("/me/event-alerts", pubH.ListMyEventAlerts)
 			me.Get("/me/notification-preferences", pubH.GetMyNotificationPreferences)
 			me.With(middleware.RequireCSRF(authSvc)).Patch("/me/notification-preferences", pubH.UpdateMyNotificationPreferences)
+			me.Get("/rewards/me", rewardsH.MyRewards)
+			me.With(rewardsSyncRL.Middleware, middleware.RequireCSRF(authSvc)).Post("/rewards/sync", rewardsH.SyncActivity)
 		})
 
 		// Bulk ZIP Streaming (strict rate limit + Same-Origin + CSRF when logged in + HDD concurrency semaphore)
@@ -189,6 +198,10 @@ func New(
 			adm.Group(func(staff chi.Router) {
 				staff.Use(middleware.RequireRole(domain.RolePhotographer))
 				staff.Get("/dashboard/stats", admH.DashboardStats)
+				staff.Get("/sidebar/badges", admH.SidebarBadges)
+				staff.Get("/telemetry/live-visitors", admH.LiveVisitorMonitor)
+				staff.Get("/telemetry/monitor-mode", admH.GetMonitorMode)
+				staff.With(middleware.RequireCSRF(authSvc)).Patch("/telemetry/monitor-mode", admH.SetMonitorMode)
 				staff.Get("/notifications", admH.ListAdminNotifications)
 				staff.With(middleware.RequireCSRF(authSvc)).Post("/notifications/{id}/read", admH.MarkAdminNotificationRead)
 				staff.With(middleware.RequireCSRF(authSvc)).Post("/notifications/read-all", admH.MarkAllAdminNotificationsRead)
@@ -226,11 +239,13 @@ func New(
 				onlyAdmin.Get("/reports/{id}/attachments/{attId}", reportH.ServeAttachment)
 
 				onlyAdmin.Get("/ai/analytics", visionH.AdminAIAnalytics)
+				onlyAdmin.Get("/rewards/overview", rewardsH.AdminOverview)
 				onlyAdmin.Get("/vision/overview", visionH.AdminOverview)
 				onlyAdmin.Get("/vision/photos", visionH.AdminListPhotos)
 				onlyAdmin.Patch("/vision/photos/{id}", visionH.AdminUpdatePhotoContext)
 				onlyAdmin.Post("/vision/photos/{id}/rescan", visionH.AdminRescanPhoto)
 				onlyAdmin.Post("/vision/rescan-missing", visionH.AdminRescanMissing)
+				onlyAdmin.Post("/vision/reindex-all", visionH.AdminReindexAll)
 
 				onlyAdmin.Get("/users", admH.ListUsers)
 				onlyAdmin.Post("/users", admH.InviteUser)
@@ -273,6 +288,8 @@ func New(
 				superAdmin.Post("/telemetry/backups/run", admH.RunTelemetryBackupNow)
 				superAdmin.Get("/telemetry/backups/{id}/download", admH.DownloadTelemetryBackup)
 				superAdmin.Post("/face/{userId}/unban", faceH.AdminUnban)
+				superAdmin.Get("/face/dev-mode", faceH.AdminGetDevMode)
+				superAdmin.Patch("/face/dev-mode", faceH.AdminSetDevMode)
 			})
 		})
 	})

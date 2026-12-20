@@ -12,7 +12,6 @@
  *   GitHub: https://github.com/Choke7850
  * ==============================================================================
  */
-
 package database
 
 import (
@@ -27,7 +26,7 @@ import (
 	"github.com/Choke7850/sc-gallery-oss/migrations"
 )
 
-const migrationLockID int64 = 78508085
+const migrationLockID int64 = 785016105
 
 func RunMigrations(ctx context.Context, pool *pgxpool.Pool, log *slog.Logger) error {
 	conn, err := pool.Acquire(ctx)

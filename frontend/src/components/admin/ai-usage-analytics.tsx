@@ -14,7 +14,6 @@
  *   GitHub: https://github.com/Choke7850
  * ==============================================================================
  */
-
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   BarChart3,
@@ -426,6 +425,9 @@ export function AIUsageAnalyticsPanel() {
   const [data, setData] = useState<AIUsageAnalytics | null>(null);
   const [loading, setLoading] = useState(true);
   const [gradeMetric, setGradeMetric] = useState<"users" | "uses">("users");
+  const [expandQueries, setExpandQueries] = useState(false);
+  const [querySearch, setQuerySearch] = useState("");
+  const [expandCategories, setExpandCategories] = useState(false);
 
   const loadAnalytics = useCallback(
     async (r: AIAnalyticsRange, silent = false) => {
@@ -746,93 +748,206 @@ export function AIUsageAnalyticsPanel() {
         </div>
       </section>
 
-      {/* Bottom 3 Cards: Top Search Queries, Top AI Categories, Device Breakdown */}
-      <section className="grid gap-4 lg:grid-cols-3">
-        {/* Top Queries */}
+      {/* Bottom Deep Analytics: Top 20+ Search Queries (Expandable), Top 20+ AI Categories (Expandable), Device Breakdown */}
+      <section className="grid gap-4 lg:grid-cols-2">
+        {/* Top Queries: Top 20 + Expand All + Search */}
         <div className="rounded-3xl border border-[var(--hairline)] bg-[var(--surface)] p-5">
-          <h3 className="mb-3 flex items-center gap-2 text-sm font-bold text-[var(--text-primary)]">
-            <Search className="h-4 w-4 text-sky-500" />
-            <span>คำค้นหา AI ยอดนิยม</span>
-          </h3>
-          {(data?.top_queries ?? []).length === 0 ? (
-            <p className="text-xs text-[var(--text-muted)]">ยังไม่มีคำค้นหาในช่วงเวลานี้</p>
-          ) : (
-            <div className="space-y-2">
-              {(data?.top_queries ?? []).slice(0, 10).map((q) => (
-                <div
-                  key={q.query}
-                  className="flex items-center justify-between gap-2 rounded-xl bg-[var(--surface-subtle)]/60 px-3 py-1.5 text-xs"
-                >
-                  <span className="truncate font-medium text-[var(--text-primary)]">{q.query}</span>
-                  <span className="tabular-nums shrink-0 text-[11px] text-[var(--text-secondary)]">
-                    {q.count} ครั้ง ({q.unique_users} คน)
-                  </span>
-                </div>
-              ))}
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 className="flex items-center gap-2 text-sm font-bold text-[var(--text-primary)]">
+                <Search className="h-4 w-4 text-sky-500" />
+                <span>คำค้นหา AI ยอดนิยม ({expandQueries ? "ทั้งหมด" : "Top 20"})</span>
+              </h3>
+              <p className="mt-0.5 text-[11px] text-[var(--text-secondary)]">
+                รวมทั้งหมด {(data?.top_queries ?? []).length.toLocaleString("th-TH")} คำค้นหาในช่วงเวลาที่เลือก
+              </p>
+            </div>
+            {(data?.top_queries ?? []).length > 20 && (
+              <button
+                type="button"
+                onClick={() => setExpandQueries((v) => !v)}
+                className="rounded-full bg-[var(--accent-purple-soft)] px-3 py-1 text-[11px] font-semibold text-[var(--accent-purple-text)] hover:bg-[var(--accent-purple)] hover:text-white"
+              >
+                {expandQueries
+                  ? "ย่อเหลือ 20 อันดับ"
+                  : `ขยายดูทั้งหมด (${(data?.top_queries ?? []).length})`}
+              </button>
+            )}
+          </div>
+
+          {(data?.top_queries ?? []).length > 8 && (
+            <div className="relative mb-3">
+              <Search className="pointer-events-none absolute top-1/2 left-3 h-3.5 w-3.5 -translate-y-1/2 text-[var(--text-muted)]" />
+              <input
+                type="text"
+                value={querySearch}
+                onChange={(e) => {
+                  setQuerySearch(e.target.value);
+                  if (e.target.value.trim()) setExpandQueries(true);
+                }}
+                placeholder="กรองคำค้นหา..."
+                className="h-9 w-full rounded-xl border border-[var(--hairline)] bg-[var(--surface-subtle)] pr-3 pl-8 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--accent-purple)] focus:outline-none"
+              />
             </div>
           )}
+
+          {(() => {
+            const allQ = data?.top_queries ?? [];
+            const qFilter = querySearch.trim().toLowerCase();
+            const filteredQ = qFilter
+              ? allQ.filter((x) => x.query.toLowerCase().includes(qFilter))
+              : allQ;
+            const visibleQ = expandQueries || qFilter ? filteredQ : filteredQ.slice(0, 20);
+            const maxQ = Math.max(1, allQ[0]?.count ?? 1);
+
+            if (visibleQ.length === 0) {
+              return <p className="py-6 text-center text-xs text-[var(--text-muted)]">ยังไม่มีคำค้นหาในช่วงเวลานี้</p>;
+            }
+            return (
+              <div className="max-h-[440px] space-y-1.5 overflow-y-auto pr-1">
+                {visibleQ.map((q, idx) => {
+                  const pct = Math.max(4, Math.round((q.count / maxQ) * 100));
+                  return (
+                    <div
+                      key={q.query}
+                      className="rounded-xl bg-[var(--surface-subtle)]/65 px-3 py-2 text-xs"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex min-w-0 items-center gap-2">
+                          <span className="tabular-nums w-6 shrink-0 text-[10px] font-bold text-[var(--text-muted)]">
+                            #{idx + 1}
+                          </span>
+                          <span className="truncate font-semibold text-[var(--text-primary)]">
+                            {q.query}
+                          </span>
+                        </div>
+                        <span className="tabular-nums shrink-0 text-[11px] font-semibold text-sky-400">
+                          {q.count.toLocaleString("th-TH")} ครั้ง{" "}
+                          <span className="font-normal text-[var(--text-muted)]">
+                            ({q.unique_users} คน)
+                          </span>
+                        </span>
+                      </div>
+                      <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-[var(--surface)]">
+                        <div
+                          className="h-full rounded-full bg-sky-500/80"
+                          style={{ width: `${pct}%` }}
+                        />
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            );
+          })()}
         </div>
 
-        {/* Top AI Categories */}
+        {/* Top AI Categories (Top 20 + Expand All) */}
         <div className="rounded-3xl border border-[var(--hairline)] bg-[var(--surface)] p-5">
-          <h3 className="mb-3 flex items-center gap-2 text-sm font-bold text-[var(--text-primary)]">
-            <Tag className="h-4 w-4 text-emerald-500" />
-            <span>หมวดบริบท AI ที่ถูกกรองบ่อยที่สุด</span>
-          </h3>
-          {(data?.top_categories ?? []).length === 0 ? (
-            <p className="text-xs text-[var(--text-muted)]">ยังไม่มีการกรองหมวด AI ในช่วงเวลานี้</p>
-          ) : (
-            <div className="space-y-2">
-              {(data?.top_categories ?? []).map((cat) => (
-                <div
-                  key={cat.category}
-                  className="flex items-center justify-between gap-2 rounded-xl bg-[var(--surface-subtle)]/60 px-3 py-1.5 text-xs"
-                >
-                  <span className="truncate font-medium text-[var(--text-primary)]">
-                    {cat.category}
-                  </span>
-                  <span className="tabular-nums shrink-0 text-[11px] text-[var(--text-secondary)]">
-                    {cat.count} ครั้ง ({cat.unique_users} คน)
-                  </span>
-                </div>
-              ))}
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 className="flex items-center gap-2 text-sm font-bold text-[var(--text-primary)]">
+                <Tag className="h-4 w-4 text-emerald-500" />
+                <span>หมวดบริบท AI ที่ถูกกรองบ่อยที่สุด ({expandCategories ? "ทั้งหมด" : "Top 20"})</span>
+              </h3>
+              <p className="mt-0.5 text-[11px] text-[var(--text-secondary)]">
+                พบการกรอง {(data?.top_categories ?? []).length.toLocaleString("th-TH")} หมวดหมู่ในช่วงเวลาที่เลือก
+              </p>
             </div>
-          )}
+            {(data?.top_categories ?? []).length > 20 && (
+              <button
+                type="button"
+                onClick={() => setExpandCategories((v) => !v)}
+                className="rounded-full bg-emerald-500/15 px-3 py-1 text-[11px] font-semibold text-emerald-400 hover:bg-emerald-500 hover:text-white"
+              >
+                {expandCategories
+                  ? "ย่อเหลือ 20 อันดับ"
+                  : `ขยายดูทั้งหมด (${(data?.top_categories ?? []).length})`}
+              </button>
+            )}
+          </div>
+          {(() => {
+            const allC = data?.top_categories ?? [];
+            const visibleC = expandCategories ? allC : allC.slice(0, 20);
+            const maxC = Math.max(1, allC[0]?.count ?? 1);
+            if (visibleC.length === 0) {
+              return <p className="py-6 text-center text-xs text-[var(--text-muted)]">ยังไม่มีการกรองหมวด AI ในช่วงเวลานี้</p>;
+            }
+            return (
+              <div className="max-h-[440px] space-y-1.5 overflow-y-auto pr-1">
+                {visibleC.map((cat, idx) => {
+                  const pct = Math.max(4, Math.round((cat.count / maxC) * 100));
+                  return (
+                    <div
+                      key={cat.category}
+                      className="rounded-xl bg-[var(--surface-subtle)]/65 px-3 py-2 text-xs"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex min-w-0 items-center gap-2">
+                          <span className="tabular-nums w-6 shrink-0 text-[10px] font-bold text-[var(--text-muted)]">
+                            #{idx + 1}
+                          </span>
+                          <span className="truncate font-semibold text-[var(--text-primary)]">
+                            {cat.category}
+                          </span>
+                        </div>
+                        <span className="tabular-nums shrink-0 text-[11px] font-semibold text-emerald-400">
+                          {cat.count.toLocaleString("th-TH")} ครั้ง{" "}
+                          <span className="font-normal text-[var(--text-muted)]">
+                            ({cat.unique_users} คน)
+                          </span>
+                        </span>
+                      </div>
+                      <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-[var(--surface)]">
+                        <div
+                          className="h-full rounded-full bg-emerald-500/80"
+                          style={{ width: `${pct}%` }}
+                        />
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            );
+          })()}
         </div>
+      </section>
 
-        {/* Device Breakdown */}
-        <div className="rounded-3xl border border-[var(--hairline)] bg-[var(--surface)] p-5">
-          <h3 className="mb-3 flex items-center gap-2 text-sm font-bold text-[var(--text-primary)]">
-            <Smartphone className="h-4 w-4 text-[var(--accent-purple)]" />
-            <span>สัดส่วนอุปกรณ์ที่ใช้งาน AI</span>
-          </h3>
-          {(data?.by_device ?? []).length === 0 ? (
-            <p className="text-xs text-[var(--text-muted)]">ยังไม่มีข้อมูลอุปกรณ์ในช่วงเวลานี้</p>
-          ) : (
-            <div className="space-y-3">
-              {(data?.by_device ?? []).map((d) => {
-                const pct =
-                  totalDeviceUses > 0 ? Math.round((d.count / totalDeviceUses) * 100) : 0;
-                return (
-                  <div key={d.device} className="space-y-1">
-                    <div className="flex items-center justify-between text-xs">
-                      <span className="font-medium text-[var(--text-primary)]">{d.device}</span>
-                      <span className="tabular-nums text-[11px] text-[var(--text-secondary)]">
-                        {d.count.toLocaleString("th-TH")} ครั้ง ({pct}%) • {d.unique_users} คน
-                      </span>
-                    </div>
-                    <div className="h-2 w-full overflow-hidden rounded-full bg-[var(--surface-subtle)]">
-                      <div
-                        className="h-full rounded-full bg-[var(--accent-purple)]"
-                        style={{ width: `${Math.max(pct, 3)}%` }}
-                      />
-                    </div>
+      {/* Device Breakdown (Full Width Clear Card) */}
+      <section className="rounded-3xl border border-[var(--hairline)] bg-[var(--surface)] p-5">
+        <h3 className="mb-3 flex items-center gap-2 text-sm font-bold text-[var(--text-primary)]">
+          <Smartphone className="h-4 w-4 text-[var(--accent-purple)]" />
+          <span>สัดส่วนอุปกรณ์ที่ใช้งาน AI (Face &amp; Vision)</span>
+        </h3>
+        {(data?.by_device ?? []).length === 0 ? (
+          <p className="text-xs text-[var(--text-muted)]">ยังไม่มีข้อมูลอุปกรณ์ในช่วงเวลานี้</p>
+        ) : (
+          <div className="grid gap-3 sm:grid-cols-3">
+            {(data?.by_device ?? []).map((d) => {
+              const pct =
+                totalDeviceUses > 0 ? Math.round((d.count / totalDeviceUses) * 100) : 0;
+              return (
+                <div key={d.device} className="rounded-2xl bg-[var(--surface-subtle)]/65 p-3.5 space-y-1.5">
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="font-semibold text-[var(--text-primary)]">{d.device}</span>
+                    <span className="tabular-nums font-bold text-[var(--accent-purple-text)]">
+                      {pct}%
+                    </span>
                   </div>
-                );
-              })}
-            </div>
-          )}
-        </div>
+                  <p className="tabular-nums text-[11px] text-[var(--text-secondary)]">
+                    {d.count.toLocaleString("th-TH")} ครั้ง • {d.unique_users.toLocaleString("th-TH")} คน
+                  </p>
+                  <div className="h-2 w-full overflow-hidden rounded-full bg-[var(--surface)]">
+                    <div
+                      className="h-full rounded-full bg-[var(--accent-purple)]"
+                      style={{ width: `${Math.max(pct, 3)}%` }}
+                    />
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
       </section>
     </div>
   );

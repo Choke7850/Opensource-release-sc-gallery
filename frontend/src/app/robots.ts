@@ -12,7 +12,6 @@
  *   GitHub: https://github.com/Choke7850
  * ==============================================================================
  */
-
 import type { MetadataRoute } from "next";
 
 const BLOCKED_AI_AND_SCRAPER_AGENTS = [

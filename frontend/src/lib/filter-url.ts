@@ -12,8 +12,8 @@
  *   GitHub: https://github.com/Choke7850
  * ==============================================================================
  */
-
 import type { GalleryFilterState, OrientationFilter, SortOrder } from "@/types/api";
+import { getGuestTopAffinityEvents } from "@/lib/rewards-tracker";
 
 export const ALL_EVENTS_SENTINEL = "all";
 
@@ -81,6 +81,7 @@ export function parseFiltersFromParams(sp: URLSearchParams): GalleryFilterState 
       "most_downloaded",
       "most_liked",
       "trending",
+      "for_you",
     ].includes(sortRaw)
       ? sortRaw
       : "newest_taken",
@@ -132,6 +133,10 @@ export function buildAPIPhotoQuery(f: GalleryFilterState, cursor?: string, limit
   if (f.q.trim()) sp.set("q", f.q.trim());
   if (f.aiCategory) sp.set("ai_category", f.aiCategory);
   if (f.sort) sp.set("sort", f.sort);
+  if (f.sort === "for_you" && typeof window !== "undefined") {
+    const aff = getGuestTopAffinityEvents();
+    if (aff.length > 0) sp.set("aff_events", aff.join(","));
+  }
   if (f.uploadedBy) sp.set("uploaded_by", f.uploadedBy);
   if (f.uploadedFrom) sp.set("uploaded_from", f.uploadedFrom);
   if (f.uploadedTo) sp.set("uploaded_to", f.uploadedTo);

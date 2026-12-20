@@ -12,7 +12,6 @@
  *   GitHub: https://github.com/Choke7850
  * ==============================================================================
  */
-
 package repository
 
 import (
@@ -111,7 +110,7 @@ func (r *TelemetryRepo) InsertHealthSample(ctx context.Context, m domain.SystemL
 		ON CONFLICT (sampled_at) DO NOTHING
 	`,
 		m.SampledAt.UTC().Truncate(time.Second),
-		m.HostCPUPct, int64(m.HostRAMUsedBytes), int64(m.HostRAMTotalBytes), int64(m.GoHeapAllocBytes),
+		m.HostCPUPct, int64(m.HostRAMUsedBytes), int64(m.HostRAMTotalBytes), int64(m.ContainerRAMBytes),
 		int64(m.NetRxBps), int64(m.NetTxBps), m.DBPingMs, m.WorkerPingMs, m.WANPingMs,
 		m.APIAvgMs, m.APIP95Ms, m.ActiveVisitors, int(m.InFlightRequests),
 		int(m.ActiveZIPStreams), string(m.CongestionLevel),
@@ -259,43 +258,48 @@ func (r *TelemetryRepo) ListRecentHealthSamples(ctx context.Context, limit int) 
 }
 
 // ListBucketedHealthSamples aggregates persisted 90-day system_health_samples into any arbitrary
-// resolution (e.g., 60s, 300s, 900s, 3600s, 10800s, 21600s, 86400s).
+// resolution down to 1 second while preserving MAX peaks for spike-sensitive metrics.
 func (r *TelemetryRepo) ListBucketedHealthSamples(ctx context.Context, since time.Time, bucketSeconds int64) (map[int64]domain.HealthSamplePoint, error) {
-	if bucketSeconds < 60 {
-		bucketSeconds = 60
+	return r.ListBucketedHealthSamplesRange(ctx, since, time.Now().UTC(), bucketSeconds)
+}
+
+func (r *TelemetryRepo) ListBucketedHealthSamplesRange(ctx context.Context, fromUTC, toUTC time.Time, bucketSeconds int64) (map[int64]domain.HealthSamplePoint, error) {
+	if bucketSeconds < 1 {
+		bucketSeconds = 1
 	}
 	rows, err := r.pool.Query(ctx, `
 		SELECT
-			(FLOOR(EXTRACT(EPOCH FROM sampled_at) / $2)::bigint * $2) AS b_epoch,
-			COALESCE(AVG(cpu_pct), 0),
-			COALESCE(AVG(api_cpu_pct), 0),
-			COALESCE(AVG(load_avg_1m), 0),
+			(FLOOR(EXTRACT(EPOCH FROM sampled_at) / $3)::bigint * $3) AS b_epoch,
+			COALESCE(MAX(cpu_pct), 0),
+			COALESCE(MAX(api_cpu_pct), 0),
+			COALESCE(MAX(api_mem_bytes), 0)::bigint,
+			COALESCE(MAX(load_avg_1m), 0),
 			COALESCE(AVG(CASE WHEN ram_total_bytes > 0 THEN (ram_used_bytes::double precision / ram_total_bytes::double precision) * 100.0 ELSE 0 END), 0),
 			COALESCE(MAX(go_goroutines), 0)::int,
 			COALESCE(MAX(db_pool_acquired), 0)::int,
 			COALESCE(AVG(db_pool_idle), 0)::int,
-			COALESCE(AVG(net_rx_bps), 0)::bigint,
-			COALESCE(AVG(net_tx_bps), 0)::bigint,
-			COALESCE(AVG(db_ping_ms), 0),
-			COALESCE(AVG(worker_ping_ms), 0),
-			COALESCE(AVG(wan_ping_ms), 0),
+			COALESCE(MAX(net_rx_bps), 0)::bigint,
+			COALESCE(MAX(net_tx_bps), 0)::bigint,
+			COALESCE(MAX(db_ping_ms), 0),
+			COALESCE(MAX(worker_ping_ms), 0),
+			COALESCE(MAX(wan_ping_ms), 0),
 			COALESCE(AVG(api_avg_ms), 0),
 			COALESCE(MAX(api_p95_ms), 0),
 			COALESCE(MAX(active_visitors), 0)::int,
 			COALESCE(MAX(in_flight_requests), 0)::int,
 			COALESCE(MAX(active_zip_streams), 0)::int,
-			COALESCE(AVG(worker_cpu_pct), 0),
-			COALESCE(AVG(worker_mem_bytes), 0)::bigint,
-			COALESCE(AVG(gpu_util_pct), 0),
+			COALESCE(MAX(worker_cpu_pct), 0),
+			COALESCE(MAX(worker_mem_bytes), 0)::bigint,
+			COALESCE(MAX(gpu_util_pct), 0),
 			COALESCE(MAX(gpu_mem_used_mb), 0)::int,
 			COALESCE(MAX(gpu_temp_c), 0)::int,
 			COALESCE(SUM(errors_4xx), 0)::int,
 			COALESCE(SUM(errors_5xx), 0)::int
 		FROM system_health_samples
-		WHERE sampled_at >= $1
+		WHERE sampled_at >= $1 AND sampled_at <= $2
 		GROUP BY b_epoch
 		ORDER BY b_epoch ASC
-	`, since.UTC(), bucketSeconds)
+	`, fromUTC.UTC(), toUTC.UTC(), bucketSeconds)
 	if err != nil {
 		return nil, err
 	}
@@ -307,7 +311,7 @@ func (r *TelemetryRepo) ListBucketedHealthSamples(ctx context.Context, since tim
 		var pt domain.HealthSamplePoint
 		if err := rows.Scan(
 			&epoch,
-			&pt.CPUPct, &pt.APICPUPct, &pt.LoadAvg1, &pt.RAMPct,
+			&pt.CPUPct, &pt.APICPUPct, &pt.APIMemBytes, &pt.LoadAvg1, &pt.RAMPct,
 			&pt.GoGoroutines, &pt.DBPoolAcquired, &pt.DBPoolIdle,
 			&pt.NetRxBps, &pt.NetTxBps,
 			&pt.DBPingMs, &pt.WorkerPingMs, &pt.WANPingMs,
@@ -327,14 +331,18 @@ func (r *TelemetryRepo) ListBucketedHealthSamples(ctx context.Context, since tim
 }
 
 // ListBucketedTrafficFromLogs aggregates sub-hour or arbitrary-window traffic & downloads directly
-// from system_activity_logs for high-resolution 1h / 4h / 12h views.
+// from system_activity_logs down to 1-second resolution.
 func (r *TelemetryRepo) ListBucketedTrafficFromLogs(ctx context.Context, since time.Time, bucketSeconds int64) (map[int64]domain.TrafficBucket, error) {
-	if bucketSeconds < 60 {
-		bucketSeconds = 60
+	return r.ListBucketedTrafficFromLogsRange(ctx, since, time.Now().UTC(), bucketSeconds)
+}
+
+func (r *TelemetryRepo) ListBucketedTrafficFromLogsRange(ctx context.Context, fromUTC, toUTC time.Time, bucketSeconds int64) (map[int64]domain.TrafficBucket, error) {
+	if bucketSeconds < 1 {
+		bucketSeconds = 1
 	}
 	rows, err := r.pool.Query(ctx, `
 		SELECT
-			(FLOOR(EXTRACT(EPOCH FROM created_at) / $2)::bigint * $2) AS b_epoch,
+			(FLOOR(EXTRACT(EPOCH FROM created_at) / $3)::bigint * $3) AS b_epoch,
 			COUNT(*) FILTER (WHERE method <> 'EVENT')::bigint AS req_total,
 			COUNT(*) FILTER (WHERE action IN ('page_view', 'gallery_browse', 'events_browse', 'wrapped_view'))::bigint AS page_views,
 			COUNT(DISTINCT COALESCE(NULLIF(actor_email, ''), NULLIF(visitor_key, ''), NULLIF(ip_address, '')))::int AS uniq_vis,
@@ -346,10 +354,10 @@ func (r *TelemetryRepo) ListBucketedTrafficFromLogs(ctx context.Context, since t
 			COUNT(*) FILTER (WHERE status_code BETWEEN 400 AND 499)::bigint AS err_4xx,
 			COUNT(*) FILTER (WHERE status_code >= 500)::bigint AS err_5xx
 		FROM system_activity_logs
-		WHERE created_at >= $1
+		WHERE created_at >= $1 AND created_at <= $2
 		GROUP BY b_epoch
 		ORDER BY b_epoch ASC
-	`, since.UTC(), bucketSeconds)
+	`, fromUTC.UTC(), toUTC.UTC(), bucketSeconds)
 	if err != nil {
 		return nil, err
 	}
@@ -374,14 +382,18 @@ func (r *TelemetryRepo) ListBucketedTrafficFromLogs(ctx context.Context, since t
 	return out, rows.Err()
 }
 
-// ListBucketedHourlyStats aggregates traffic_hourly_stats into multi-hour buckets (e.g. 3h, 6h) for 3d/7d views.
+// ListBucketedHourlyStats aggregates traffic_hourly_stats into multi-hour buckets (e.g. 1h, 2h, 4h) for multi-day views.
 func (r *TelemetryRepo) ListBucketedHourlyStats(ctx context.Context, since time.Time, bucketSeconds int64) (map[int64]domain.TrafficBucket, error) {
+	return r.ListBucketedHourlyStatsRange(ctx, since, time.Now().UTC(), bucketSeconds)
+}
+
+func (r *TelemetryRepo) ListBucketedHourlyStatsRange(ctx context.Context, fromUTC, toUTC time.Time, bucketSeconds int64) (map[int64]domain.TrafficBucket, error) {
 	if bucketSeconds < 3600 {
 		bucketSeconds = 3600
 	}
 	rows, err := r.pool.Query(ctx, `
 		SELECT
-			(FLOOR(EXTRACT(EPOCH FROM bucket_hour) / $2)::bigint * $2) AS b_epoch,
+			(FLOOR(EXTRACT(EPOCH FROM bucket_hour) / $3)::bigint * $3) AS b_epoch,
 			COALESCE(SUM(requests_total), 0)::bigint,
 			COALESCE(SUM(page_views), 0)::bigint,
 			COALESCE(SUM(unique_visitors), 0)::int,
@@ -397,10 +409,10 @@ func (r *TelemetryRepo) ListBucketedHourlyStats(ctx context.Context, since time.
 			COALESCE(MAX(p95_latency_ms), 0),
 			COALESCE(SUM(errors_5xx), 0)::bigint
 		FROM traffic_hourly_stats
-		WHERE bucket_hour >= $1
+		WHERE bucket_hour >= $1 AND bucket_hour <= $2
 		GROUP BY b_epoch
 		ORDER BY b_epoch ASC
-	`, since.UTC(), bucketSeconds)
+	`, fromUTC.UTC().Truncate(time.Hour), toUTC.UTC(), bucketSeconds)
 	if err != nil {
 		return nil, err
 	}
@@ -477,6 +489,43 @@ func (r *TelemetryRepo) LoadCongestionSettings(ctx context.Context) (domain.Cong
 	return def, nil
 }
 
+const monitorModeSettingKey = "council_monitor_mode"
+
+func (r *TelemetryRepo) LoadMonitorMode(ctx context.Context) (bool, error) {
+	var raw []byte
+	err := r.pool.QueryRow(ctx, `
+		SELECT setting_val FROM system_runtime_settings WHERE setting_key = $1
+	`, monitorModeSettingKey).Scan(&raw)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return false, nil
+		}
+		return false, err
+	}
+	var payload struct {
+		Enabled bool `json:"enabled"`
+	}
+	if err := json.Unmarshal(raw, &payload); err != nil {
+		return false, nil
+	}
+	return payload.Enabled, nil
+}
+
+func (r *TelemetryRepo) SaveMonitorMode(ctx context.Context, enabled bool) error {
+	raw, err := json.Marshal(map[string]any{"enabled": enabled})
+	if err != nil {
+		return err
+	}
+	_, err = r.pool.Exec(ctx, `
+		INSERT INTO system_runtime_settings (setting_key, setting_val, updated_at)
+		VALUES ($1, $2::jsonb, NOW())
+		ON CONFLICT (setting_key) DO UPDATE SET
+			setting_val = EXCLUDED.setting_val,
+			updated_at  = NOW()
+	`, monitorModeSettingKey, string(raw))
+	return err
+}
+
 func (r *TelemetryRepo) SaveCongestionSettings(ctx context.Context, s domain.CongestionSettings) error {
 	raw, err := json.Marshal(s)
 	if err != nil {
@@ -490,4 +539,32 @@ func (r *TelemetryRepo) SaveCongestionSettings(ctx context.Context, s domain.Con
 			updated_at  = NOW()
 	`, congestionSettingKey, string(raw))
 	return err
+}
+
+// GetAdminSidebarBadges computes live pending/updated counts across admin queues in one lightweight SQL roundtrip.
+func (r *TelemetryRepo) GetAdminSidebarBadges(ctx context.Context) (*domain.AdminSidebarBadges, error) {
+	var b domain.AdminSidebarBadges
+	err := r.pool.QueryRow(ctx, `
+		SELECT
+			(SELECT COUNT(*) FROM external_submissions WHERE status = 'pending')::bigint,
+			(SELECT COUNT(*) FROM takedown_reports WHERE status = 'open')::bigint,
+			(SELECT COUNT(*) FROM issue_reports WHERE status IN ('open', 'investigating'))::bigint,
+			(SELECT COUNT(*) FROM image_jobs WHERE status = 'failed')::bigint,
+			(SELECT COUNT(*) FROM image_jobs WHERE status IN ('queued', 'processing'))::bigint,
+			(SELECT COUNT(*) FROM photos p LEFT JOIN photo_vision_index v ON v.photo_id = p.id
+			 WHERE p.processing_status = 'ready' AND p.visibility = 'public'
+			   AND (v.photo_id IS NULL OR v.status = 'failed'))::bigint
+	`).Scan(
+		&b.PendingSubmissions,
+		&b.OpenTakedowns,
+		&b.OpenReports,
+		&b.FailedJobs,
+		&b.QueuedJobs,
+		&b.AIPending,
+	)
+	if err != nil {
+		return nil, err
+	}
+	b.TotalAlerts = b.PendingSubmissions + b.OpenTakedowns + b.OpenReports + b.FailedJobs + b.AIPending
+	return &b, nil
 }

@@ -23,8 +23,8 @@ export interface ReleaseNote {
 export const APP_META = {
   name: "SC Photo Gallery",
   thaiName: "ระบบคลังภาพกิจกรรม สภานักเรียนโรงเรียนของคุณ (Your School)",
-  version: "v2.8.5",
-  buildDate: "15 ธ.ค. 2569",
+  version: "v3.0.1",
+  buildDate: "20 ธ.ค. 2569",
   developer: "สภาฝ่าย IT",
   organization: "คณะกรรมการสภานักเรียน โรงเรียนของคุณ (Your School)",
   officialInstagramUrl: "https://www.instagram.com/your_organization_ig",
@@ -34,7 +34,7 @@ export const APP_META = {
   contactEmail: "contact@example.org",
   opensource: {
     repoUrl: "https://github.com/Choke7850/Opensource-release-sc-gallery",
-    releaseTag: "v2.8.5",
+    releaseTag: "v3.0.1",
     licenseName: "PolyForm Noncommercial License 1.0.0",
     licenseShort: "PolyForm Noncommercial 1.0.0",
     licenseUrl: "https://github.com/Choke7850/Opensource-release-sc-gallery/blob/main/LICENSE",

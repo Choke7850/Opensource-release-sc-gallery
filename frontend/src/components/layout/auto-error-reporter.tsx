@@ -14,7 +14,6 @@
  *   GitHub: https://github.com/Choke7850
  * ==============================================================================
  */
-
 import { useEffect, useRef } from "react";
 import { useToast } from "@/components/ui/toast-provider";
 import { readCSRFCookie } from "@/lib/api-client";

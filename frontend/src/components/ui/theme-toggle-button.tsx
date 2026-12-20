@@ -14,7 +14,6 @@
  *   GitHub: https://github.com/Choke7850
  * ==============================================================================
  */
-
 import { useTheme } from "next-themes";
 import { AnimatedThemeToggler } from "./animated-theme-toggler";
 

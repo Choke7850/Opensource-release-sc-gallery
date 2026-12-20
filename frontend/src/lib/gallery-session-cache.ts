@@ -12,7 +12,6 @@
  *   GitHub: https://github.com/Choke7850
  * ==============================================================================
  */
-
 import type { PhotoCard, PhotoFacets } from "@/types/api";
 
 export interface GallerySessionSnapshot {

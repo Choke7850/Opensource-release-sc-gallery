@@ -12,7 +12,6 @@
  *   GitHub: https://github.com/Choke7850
  * ==============================================================================
  */
-
 package repository
 
 import (
@@ -183,11 +182,11 @@ func (r *NotificationRepo) GetUserPreferences(ctx context.Context, userID uuid.U
 	if errors.Is(err, pgx.ErrNoRows) {
 		return &UserNotificationPreferences{
 			UserID:             userID,
-			EmailEnabled:       false,
+			EmailEnabled:       true,
 			EmailUploads:       true,
 			EmailAnnouncements: true,
 			EmailAccount:       true,
-			BrowserEnabled:     false,
+			BrowserEnabled:     true,
 		}, nil
 	}
 	if err != nil {
@@ -235,10 +234,10 @@ func (r *NotificationRepo) ListOptedInEmails(ctx context.Context, topic string) 
 	}
 	q := `
 		SELECT DISTINCT LOWER(TRIM(u.email))
-		FROM user_notification_preferences p
-		JOIN users u ON u.id = p.user_id
-		WHERE p.email_enabled = TRUE
-		  AND ` + col + ` = TRUE
+		FROM users u
+		LEFT JOIN user_notification_preferences p ON p.user_id = u.id
+		WHERE COALESCE(p.email_enabled, TRUE) = TRUE
+		  AND COALESCE(` + col + `, TRUE) = TRUE
 		  AND u.is_active = TRUE
 		  AND TRIM(u.email) <> ''`
 	rows, err := r.pool.Query(ctx, q)

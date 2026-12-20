@@ -14,12 +14,12 @@
  *   GitHub: https://github.com/Choke7850
  * ==============================================================================
  */
-
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useWindowVirtualizer } from "@tanstack/react-virtual";
 import { Bell, BellRing, CheckSquare, ImageOff, Loader2, RotateCcw, Clock } from "lucide-react";
 import { buildVirtualJustifiedRows } from "@/lib/justified-layout";
 import { useDragSelect } from "@/hooks/use-drag-select";
+import type { FaceMatchBox } from "@/lib/face-filter-bus";
 import type { EventSummary, GalleryFilterState, PhotoCard as PhotoCardType } from "@/types/api";
 import { PhotoCard } from "./photo-card";
 
@@ -56,6 +56,8 @@ interface VirtualJustifiedGridProps {
   dropAlertSubscribed?: boolean;
   dropAlertBusy?: boolean;
   onToggleDropAlert?: () => void;
+  faceMatchMap?: Map<string, FaceMatchBox>;
+  showFaceCircles?: boolean;
 }
 
 export function VirtualJustifiedGrid({
@@ -88,6 +90,8 @@ export function VirtualJustifiedGrid({
   dropAlertSubscribed = false,
   dropAlertBusy = false,
   onToggleDropAlert,
+  faceMatchMap,
+  showFaceCircles = true,
 }: VirtualJustifiedGridProps) {
   const outerRef = useRef<HTMLDivElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
@@ -384,6 +388,8 @@ export function VirtualJustifiedGrid({
                       onToggleFavorite ? () => onToggleFavorite(box.photo) : undefined
                     }
                     shouldSuppressClick={shouldSuppressClick}
+                    faceMatch={faceMatchMap?.get(box.photo.id)}
+                    showFaceCircle={showFaceCircles}
                   />
                 ))}
               </div>

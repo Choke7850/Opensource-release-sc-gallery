@@ -12,7 +12,6 @@
  *   GitHub: https://github.com/Choke7850
  * ==============================================================================
  */
-
 package storage
 
 import (
@@ -139,8 +138,8 @@ func (fs *TieredFS) ResolveOriginalCache(relPath string) (string, error) {
 	return security.SafeJoin(fs.OriginalsCacheDir(), relPath)
 }
 
-// ResolveOriginalReadable checks the Primary SSD write-back cache first for hot newly-uploaded photos,
-// falling back to the Archive HDD archive.
+// ResolveOriginalReadable checks the PM883 SSD write-back cache first for hot newly-uploaded photos,
+// falling back to the Seagate Exos HDD archive.
 func (fs *TieredFS) ResolveOriginalReadable(relPath string) (absPath string, inCache bool, err error) {
 	cachePath, err := fs.ResolveOriginalCache(relPath)
 	if err != nil {

@@ -1,6 +1,6 @@
 # `frontend/`
 
-> **Overview:** Next.js 15 App Router frontend written in TypeScript and Tailwind CSS, delivering both the public photo gallery and the role-based Admin Suite.
+> **Overview:** Next.js `15.5.31` App Router frontend written in TypeScript and Tailwind CSS, delivering both the public photo gallery (Virtualized Grid, TikTok Animations, Web Audio Sound Engine, Rewards Vault `/rewards`, 3D 7-Platform Guide `/guide`, 3-Angle Face Search) and the role-based Admin Suite (`/admin`, `/admin/health`, `/admin/ai`, `/admin/ai-stats`, `/admin/rewards`, `/admin/submissions`, `/admin/guide`).
 
 ## Subdirectories
 

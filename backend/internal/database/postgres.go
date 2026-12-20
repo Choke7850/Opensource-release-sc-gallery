@@ -12,7 +12,6 @@
  *   GitHub: https://github.com/Choke7850
  * ==============================================================================
  */
-
 package database
 
 import (
@@ -32,10 +31,18 @@ func NewPool(ctx context.Context, connString string, maxConns int32) (*pgxpool.P
 		maxConns = 20
 	}
 	cfg.MaxConns = maxConns
-	cfg.MinConns = 2
+	minConns := maxConns / 6
+	if minConns < 2 {
+		minConns = 2
+	}
+	if minConns > 10 {
+		minConns = 10
+	}
+	cfg.MinConns = minConns
 	cfg.MaxConnLifetime = 30 * time.Minute
+	cfg.MaxConnLifetimeJitter = 5 * time.Minute
 	cfg.MaxConnIdleTime = 5 * time.Minute
-	cfg.HealthCheckPeriod = 30 * time.Second
+	cfg.HealthCheckPeriod = 20 * time.Second
 
 	pool, err := pgxpool.NewWithConfig(ctx, cfg)
 	if err != nil {

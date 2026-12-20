@@ -14,7 +14,6 @@
  *   GitHub: https://github.com/Choke7850
  * ==============================================================================
  */
-
 import Link from "next/link";
 import {
   ArrowLeft,
@@ -108,12 +107,12 @@ export default function PrivacyPolicyPage() {
               </p>
             </div>
             <div>
-              <h3 className="font-semibold text-[var(--text-primary)]">2.2 ผู้ใช้งานที่เข้าสู่ระบบด้วยอีเมลโรงเรียน (@school.example.edu)</h3>
+              <h3 className="font-semibold text-[var(--text-primary)]">2.2 ผู้ใช้งานที่เข้าสู่ระบบด้วยอีเมลโรงเรียน (@school.edu)</h3>
               <p className="mt-1">
-                เมื่อท่านเข้าสู่ระบบด้วยบัญชี Google ของโรงเรียน (<code className="text-[var(--text-primary)]">@school.example.edu</code>) ระบบจะจัดเก็บเฉพาะข้อมูลที่จำเป็น ได้แก่ ชื่อ-นามสกุล อีเมลโรงเรียน รูปโปรไฟล์บัญชี และสถานะบทบาทในระบบ เพื่อใช้สำหรับ:
+                เมื่อท่านเข้าสู่ระบบด้วยบัญชี Google ของโรงเรียน (<code className="text-[var(--text-primary)]">@school.edu</code>) ระบบจะจัดเก็บเฉพาะข้อมูลที่จำเป็น ได้แก่ ชื่อ-นามสกุล อีเมลโรงเรียน รูปโปรไฟล์บัญชี และสถานะบทบาทในระบบ เพื่อใช้สำหรับ:
               </p>
               <ul className="mt-1.5 list-disc space-y-1 pl-5">
-                <li>บันทึกรายการโปรด (Favorites), ประวัติการกดถูกใจ, ประวัติการดาวน์โหลด และสรุปความทรงจำส่วนตัว (Year-End Wrapped)</li>
+                <li>บันทึกรายการโปรด (Favorites), ประวัติการกดถูกใจ, ประวัติการดาวน์โหลด และสรุปความทรงจำส่วนตัว (SC Wrapped)</li>
                 <li>การตั้งค่าแจ้งเตือนเมื่อมีภาพใหม่เข้ากิจกรรม (Event Drop Alert) ผ่านระบบกระดิ่งและอีเมล</li>
                 <li>การยื่นและติดตามคำร้องขอระงับการเผยแพร่หรือลบภาพ (PDPA Takedown)</li>
                 <li>การใช้งานระบบค้นหารูปตัวเองด้วย AI (เฉพาะเมื่อท่านกดให้ความยินยอมโดยชัดแจ้งแล้วเท่านั้น)</li>
@@ -140,7 +139,7 @@ export default function PrivacyPolicyPage() {
             </p>
             <ul className="list-disc space-y-2 pl-5">
               <li>
-                <strong>จำกัดสิทธิ์เฉพาะคนในโรงเรียน (@school.example.edu):</strong> ไม่อนุญาตให้บุคคลภายนอกที่ไม่ได้เข้าสู่ระบบด้วยอีเมลโรงเรียนใช้งานระบบค้นหาด้วยใบหน้า
+                <strong>จำกัดสิทธิ์เฉพาะคนในโรงเรียน (@school.edu):</strong> ไม่อนุญาตให้บุคคลภายนอกที่ไม่ได้เข้าสู่ระบบด้วยอีเมลโรงเรียนใช้งานระบบค้นหาด้วยใบหน้า
               </li>
               <li>
                 <strong>การยืนยันอายุและการคุ้มครองผู้เยาว์ (มาตรา 20 PDPA):</strong> ผู้ใช้งานต้องยืนยันว่ามีอายุตั้งแต่ <strong>13 ปีบริบูรณ์ขึ้นไป</strong> และในกรณีที่อายุต่ำกว่า 20 ปีบริบูรณ์ ต้องแจ้งและได้รับอนุญาตจากผู้ปกครองก่อนกดให้ความยินยอม
@@ -212,7 +211,7 @@ export default function PrivacyPolicyPage() {
             </p>
             <ol className="list-decimal space-y-1.5 pl-5">
               <li>
-                เปิดภาพที่ต้องการในหน้าแกลเลอรี่ กดปุ่ม <strong>แจ้งขอลบรูปภาพนี้ (PDPA)</strong> แล้วยืนยันตัวตนด้วยอีเมลโรงเรียน (<code className="text-[var(--text-primary)]">@school.example.edu</code>) จากนั้นระบุเหตุผลและส่งคำร้อง พร้อมติดตามสถานะได้ตลอดเวลาที่หน้า{" "}
+                เปิดภาพที่ต้องการในหน้าแกลเลอรี่ กดปุ่ม <strong>แจ้งขอลบรูปภาพนี้ (PDPA)</strong> แล้วยืนยันตัวตนด้วยอีเมลโรงเรียน (<code className="text-[var(--text-primary)]">@school.edu</code>) จากนั้นระบุเหตุผลและส่งคำร้อง พร้อมติดตามสถานะได้ตลอดเวลาที่หน้า{" "}
                 <Link href="/my-reports" className="font-medium text-[var(--accent-purple)] underline">
                   คำร้องขอลบรูปของฉัน
                 </Link>

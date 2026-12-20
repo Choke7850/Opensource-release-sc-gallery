@@ -12,7 +12,6 @@
  *   GitHub: https://github.com/Choke7850
  * ==============================================================================
  */
-
 import { NextResponse } from "next/server";
 
 export async function GET() {

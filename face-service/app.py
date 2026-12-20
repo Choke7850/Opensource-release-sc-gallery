@@ -10,8 +10,8 @@
 #   Instagram: https://www.instagram.com/choke7850 | https://www.instagram.com/toolscenter.site
 #   GitHub: https://github.com/Choke7850
 # ==============================================================================
-
 import base64
+from concurrent.futures import ThreadPoolExecutor
 import hmac
 import io
 import logging
@@ -28,6 +28,15 @@ from insightface.app import FaceAnalysis
 from PIL import Image, ImageOps, UnidentifiedImageError
 from pydantic import BaseModel
 from starlette.concurrency import run_in_threadpool
+
+from vision_taxonomy import (
+    COLOR_MOOD_TAGS,
+    CURATED_TAXONOMY,
+    DYNAMIC_CONCEPT_BANK,
+    FALLBACK_DYNAMIC_CATEGORY,
+    FALLBACK_DYNAMIC_GROUP,
+    TAXONOMY_VERSION,
+)
 
 # Hard cap on decoded pixels to stop decompression bombs before full allocation
 MAX_IMAGE_PIXELS = 30_000_000
@@ -67,9 +76,12 @@ _vision_ready: bool = False
 _vision_error: str = ""
 _vision_dim: int = 768
 _vision_lock = threading.Lock()
-_vision_proto_matrix: Optional[np.ndarray] = None  # shape (N_tags, 768), L2-normalized
+_vision_proto_matrix: Optional[np.ndarray] = None  # shape (N_curated, 768), L2-normalized
+_dynamic_proto_matrix: Optional[np.ndarray] = None  # shape (N_dynamic, 768), L2-normalized
+_color_proto_matrix: Optional[np.ndarray] = None  # shape (N_color, 768), L2-normalized
 _slug_concept_matrix: Optional[np.ndarray] = None  # shape (N_concepts, 768), L2-normalized
 _safety_prompt_matrix: Optional[np.ndarray] = None  # shape (N_safety, 768), L2-normalized
+_image_io_pool = ThreadPoolExecutor(max_workers=8, thread_name_prefix="vision-io")
 
 # --- Dedicated Local ViT NSFW Classifier state (Falconsai/nsfw_image_detection) ---
 _nsfw_model = None
@@ -146,72 +158,21 @@ SLUG_CONCEPTS: List[Tuple[str, str]] = [
     ("activity", "general school student activity กิจกรรมโรงเรียน กิจกรรมนักเรียน"),
 ]
 
-# Curated School-Life Thai + English Zero-Shot Taxonomy (44 tags across 10 primary categories)
-# Each entry: (thai_tag, primary_category, bilingual_prompt_for_siglip)
-VISION_TAXONOMY: List[Tuple[str, str, str]] = [
-    # 1. กีฬาและกีฬาสี
-    ("กีฬาสี", "กีฬาและกีฬาสี", "a photo of school sports day competition กีฬาสีโรงเรียน"),
-    ("วิ่งแข่ง / กรีฑา", "กีฬาและกีฬาสี", "students running track race athletics วิ่งแข่งกรีฑาในสนาม"),
-    ("ฟุตบอล / ฟุตซอล", "กีฬาและกีฬาสี", "students playing football soccer on a field เล่นฟุตบอล"),
-    ("บาสเกตบอล", "กีฬาและกีฬาสี", "students playing basketball on a court เล่นบาสเกตบอล"),
-    ("วอลเลย์บอล", "กีฬาและกีฬาสี", "students playing volleyball match เล่นวอลเลย์บอล"),
-    ("กีฬาพื้นบ้าน / แข่งขันสนุกสนาน", "กีฬาและกีฬาสี", "fun outdoor tug of war relay game กีฬาพื้นบ้านชักเย่อ"),
-    ("สนามกีฬา / ลู่วิ่ง", "กีฬาและกีฬาสี", "school stadium running track outdoor sports field สนามกีฬา"),
 
-    # 2. ขบวนพาเหรดและกองเชียร์
-    ("ขบวนพาเหรด", "ขบวนพาเหรดและกองเชียร์", "school parade march holding banners and flags ขบวนพาเหรดกีฬาสี"),
-    ("เชียร์ลีดเดอร์ / สแตนด์เชียร์", "ขบวนพาเหรดและกองเชียร์", "cheerleaders and cheering stand crowd สแตนด์เชียร์และเชียร์ลีดเดอร์"),
-    ("ถือป้าย / ถือธง / ดรัมเมเยอร์", "ขบวนพาเหรดและกองเชียร์", "students holding school sign flag baton drum major ถือป้ายถือธงดรัมเมเยอร์"),
-    ("ชุดแฟนซี / ชุดไทย / คอสเพลย์", "ขบวนพาเหรดและกองเชียร์", "traditional Thai dress or colorful parade costume ชุดไทยชุดแฟนซี"),
+def _encode_text_prompts_batched(model, processor, device: str, prompts: List[str], batch_size: int = 64) -> np.ndarray:
+    """Encodes text prompts in VRAM-safe chunks and returns L2-normalized float32 matrix (N, D)."""
+    import torch
 
-    # 3. การแสดงและดนตรี
-    ("การแสดงบนเวที", "การแสดงและดนตรี", "stage performance show with stage lights การแสดงบนเวที"),
-    ("วงดนตรี / เล่นดนตรี", "การแสดงและดนตรี", "school band playing guitar drums keyboard instruments เล่นดนตรีวงโยธวาทิต"),
-    ("ร้องเพลง / ถือไมโครโฟน", "การแสดงและดนตรี", "student singing or speaking with microphone on stage ร้องเพลงถือไมค์"),
-    ("เต้น / รำไทย / นาฏศิลป์", "การแสดงและดนตรี", "students dancing choreography or Thai traditional dance เต้นรำไทย"),
-
-    # 4. พิธีการและมอบรางวัล
-    ("มอบรางวัล / เกียรติบัตร / ถ้วยรางวัล", "พิธีการและมอบรางวัล", "award ceremony receiving trophy medal certificate มอบรางวัลเกียรติบัตร"),
-    ("พิธีเปิด / พิธีการหน้าเสาธง", "พิธีการและมอบรางวัล", "formal school opening ceremony assembly พิธีเปิดหน้าเสาธง"),
-    ("คุณครู / ผู้บริหารกล่าวเปิดงาน", "พิธีการและมอบรางวัล", "teacher or principal speaking on podium at ceremony ผู้บริหารและคุณครู"),
-    ("ไหว้ครู / พิธีมงคล", "พิธีการและมอบรางวัล", "Thai traditional respect ceremony flowers tray พิธีไหว้ครูทำบุญ"),
-
-    # 5. ภาพกลุ่มและเพื่อน
-    ("ถ่ายรูปกลุ่มเพื่อน", "ภาพกลุ่มและเพื่อน", "group photo of smiling high school friends posing together ถ่ายรูปกลุ่มเพื่อน"),
-    ("ถ่ายรูปหมู่ขนาดใหญ่", "ภาพกลุ่มและเพื่อน", "large group photo of entire class or team ถ่ายรูปหมู่หลายคน"),
-    ("เพื่อนคู่ / ถ่ายสองคน", "ภาพกลุ่มและเพื่อน", "two students smiling and posing together เพื่อนถ่ายรูปคู่"),
-    ("รอยยิ้มและเสียงหัวเราะ", "ภาพกลุ่มและเพื่อน", "happy smiling laughing students candid moment ยิ้มหัวเราะสนุกสนาน"),
-
-    # 6. ภาพบุคคล (Portrait)
-    ("ภาพบุคคลระยะใกล้ (Portrait)", "ภาพบุคคล", "close-up portrait photo of a single student ภาพพอร์ตเทรตบุคคลเดี่ยว"),
-    ("ภาพทีเผลอ (Candid)", "ภาพบุคคล", "natural candid documentary photo of a student ภาพแคนดิดทีเผลอ"),
-    ("ชุดนักเรียนไทย", "ภาพบุคคล", "Thai high school students wearing white shirt school uniform ชุดนักเรียน"),
-    ("ชุดพละ / เสื้อสี / เสื้อทีม", "ภาพบุคคล", "students wearing colorful sports team jersey t-shirt เสื้อสีชุดพละ"),
-
-    # 7. กิจกรรมสภาและจิตอาสา
-    ("สภานักเรียน / ทีมงานจัดงาน", "กิจกรรมสภาและทีมงาน", "student council staff organizing event with lanyard or walkie talkie สภานักเรียนทีมงาน"),
-    ("ช่างภาพ / ถือกล้องถ่ายรูป", "กิจกรรมสภาและทีมงาน", "photographer holding DSLR camera taking photos ช่างภาพถือกล้อง"),
-    ("บูธกิจกรรม / ซุ้มอาหาร / เกม", "กิจกรรมสภาและทีมงาน", "school festival booth tent food stall or game activity ซุ้มกิจกรรมและบูธ"),
-
-    # 8. วิชาการและห้องเรียน
-    ("การบรรยาย / อบรม / สัมมนา", "วิชาการและห้องเรียน", "lecture seminar presentation with projector screen in auditorium อบรมสัมมนา"),
-    ("ห้องเรียน / ทำงานกลุ่ม / ทดลอง", "วิชาการและห้องเรียน", "students studying working together in classroom or lab ห้องเรียนและวิชาการ"),
-    ("นิทรรศการ / บอร์ดผลงาน", "วิชาการและห้องเรียน", "science fair art exhibition display boards นิทรรศการและผลงาน"),
-
-    # 9. บรรยากาศและสถานที่
-    ("กลางแจ้ง / แดดจ้า / ท้องฟ้า", "บรรยากาศและสถานที่", "outdoor daylight sunny blue sky school campus กลางแจ้งแดดจ้า"),
-    ("หอประชุม / ในอาคาร", "บรรยากาศและสถานที่", "indoor school auditorium gymnasium hall ในอาคารหอประชุม"),
-    ("แสงเย็น / ช่วงค่ำ / ไฟเวที", "บรรยากาศและสถานที่", "evening golden hour or night event lights แสงเย็นและไฟกลางคืน"),
-    ("ภาพมุมกว้าง / บรรยากาศรวม", "บรรยากาศและสถานที่", "wide angle overview shot of crowded school event ภาพมุมกว้างบรรยากาศงาน"),
-
-    # 10. สีและอารมณ์ภาพ (ช่วยให้ค้นหาตามสีเสื้อ/สีคณะสีได้)
-    ("โทนสีแดง / คณะสีแดง", "สีและบรรยากาศ", "red color shirts red flags red theme สีแดง"),
-    ("โทนสีน้ำเงิน / ฟ้า / คณะสีฟ้า", "สีและบรรยากาศ", "blue color shirts blue flags blue theme สีน้ำเงินสีฟ้า"),
-    ("โทนสีเหลือง / ทอง / คณะสีเหลือง", "สีและบรรยากาศ", "yellow gold color shirts flags yellow theme สีเหลืองสีทอง"),
-    ("โทนสีเขียว / คณะสีเขียว", "สีและบรรยากาศ", "green color shirts flags green theme สีเขียว"),
-    ("โทนสีม่วง / ชมพู / คณะสีม่วง", "สีและบรรยากาศ", "purple violet pink color shirts flags theme สีม่วงสีชมพู"),
-    ("โทนสีส้ม / คณะสีส้ม", "สีและบรรยากาศ", "orange color shirts flags orange theme สีส้ม"),
-]
+    chunks: List[np.ndarray] = []
+    with torch.no_grad():
+        for start in range(0, len(prompts), batch_size):
+            batch = prompts[start : start + batch_size]
+            inputs = processor(text=batch, padding="max_length", truncation=True, return_tensors="pt")
+            inputs = {k: v.to(device) for k, v in inputs.items()}
+            feats = model.get_text_features(**inputs)
+            feats = feats / feats.norm(p=2, dim=-1, keepdim=True).clamp(min=1e-8)
+            chunks.append(feats.float().cpu().numpy().astype(np.float32))
+    return np.concatenate(chunks, axis=0) if chunks else np.zeros((0, 768), dtype=np.float32)
 
 
 def get_analyzer() -> FaceAnalysis:
@@ -268,8 +229,9 @@ def _load_nsfw_model() -> None:
 
 
 def _load_vision_model() -> None:
-    """Loads Multilingual SigLIP in fp16 on GPU (or fp32 on CPU fallback) and pre-encodes taxonomy prompts."""
-    global _vision_model, _vision_processor, _vision_device, _vision_ready, _vision_error, _vision_dim, _vision_proto_matrix, _slug_concept_matrix, _safety_prompt_matrix
+    """Loads Multilingual SigLIP in fp16 on GPU (or fp32 on CPU fallback) and pre-encodes 300+ fine-grained taxonomy & open-vocabulary prompts."""
+    global _vision_model, _vision_processor, _vision_device, _vision_ready, _vision_error, _vision_dim
+    global _vision_proto_matrix, _dynamic_proto_matrix, _color_proto_matrix, _slug_concept_matrix, _safety_prompt_matrix
     try:
         import torch
         from transformers import AutoModel, AutoProcessor
@@ -284,28 +246,21 @@ def _load_vision_model() -> None:
         model.to(device)
         model.eval()
 
-        # Pre-encode all school-life taxonomy text prompts once into a normalized (N, D) matrix
-        prompts = [item[2] for item in VISION_TAXONOMY]
+        # Pre-encode all 315+ fine-grained curated + dynamic open-vocabulary + color + slug + safety prompts in VRAM-safe chunks
+        curated_prompts = [item[3] for item in CURATED_TAXONOMY]
+        dynamic_prompts = [item[2] for item in DYNAMIC_CONCEPT_BANK]
+        color_prompts = [item[2] for item in COLOR_MOOD_TAGS]
         slug_prompts = [item[1] for item in SLUG_CONCEPTS]
         safety_prompts = [item[2] for item in SAFETY_PROMPTS]
-        with torch.no_grad():
-            inputs = processor(text=prompts, padding="max_length", truncation=True, return_tensors="pt")
-            inputs = {k: v.to(device) for k, v in inputs.items()}
-            text_feats = model.get_text_features(**inputs)
-            text_feats = text_feats / text_feats.norm(p=2, dim=-1, keepdim=True).clamp(min=1e-8)
-            proto_np = text_feats.float().cpu().numpy().astype(np.float32)
 
-            slug_inputs = processor(text=slug_prompts, padding="max_length", truncation=True, return_tensors="pt")
-            slug_inputs = {k: v.to(device) for k, v in slug_inputs.items()}
-            slug_feats = model.get_text_features(**slug_inputs)
-            slug_feats = slug_feats / slug_feats.norm(p=2, dim=-1, keepdim=True).clamp(min=1e-8)
-            slug_np = slug_feats.float().cpu().numpy().astype(np.float32)
+        proto_np = _encode_text_prompts_batched(model, processor, device, curated_prompts, batch_size=64)
+        dyn_np = _encode_text_prompts_batched(model, processor, device, dynamic_prompts, batch_size=64)
+        color_np = _encode_text_prompts_batched(model, processor, device, color_prompts, batch_size=32)
+        slug_np = _encode_text_prompts_batched(model, processor, device, slug_prompts, batch_size=64)
+        safety_np = _encode_text_prompts_batched(model, processor, device, safety_prompts, batch_size=32)
 
-            safety_inputs = processor(text=safety_prompts, padding="max_length", truncation=True, return_tensors="pt")
-            safety_inputs = {k: v.to(device) for k, v in safety_inputs.items()}
-            safety_feats = model.get_text_features(**safety_inputs)
-            safety_feats = safety_feats / safety_feats.norm(p=2, dim=-1, keepdim=True).clamp(min=1e-8)
-            safety_np = safety_feats.float().cpu().numpy().astype(np.float32)
+        if use_cuda:
+            torch.cuda.empty_cache()
 
         with _vision_lock:
             _vision_processor = processor
@@ -313,17 +268,22 @@ def _load_vision_model() -> None:
             _vision_device = f"CUDA ({torch.cuda.get_device_name(0)})" if use_cuda else "CPU"
             _vision_dim = int(proto_np.shape[1])
             _vision_proto_matrix = proto_np
+            _dynamic_proto_matrix = dyn_np
+            _color_proto_matrix = color_np
             _slug_concept_matrix = slug_np
             _safety_prompt_matrix = safety_np
             _vision_ready = True
             _vision_error = ""
 
         logger.info(
-            "Multilingual Vision AI ready: model=%s device=%s dim=%d taxonomy=%d",
+            "Multilingual Vision AI ready: model=%s device=%s dim=%d version=%s curated=%d dynamic=%d color=%d",
             VISION_MODEL_NAME,
             _vision_device,
             _vision_dim,
-            len(VISION_TAXONOMY),
+            TAXONOMY_VERSION,
+            len(CURATED_TAXONOMY),
+            len(DYNAMIC_CONCEPT_BANK),
+            len(COLOR_MOOD_TAGS),
         )
         # Load dedicated NSFW ViT model right after SigLIP so VRAM allocation is sequential and stable
         _load_nsfw_model()
@@ -371,6 +331,21 @@ class ExtractUploadResponse(BaseModel):
     embedding: List[float]
 
 
+class AngleEmbeddingOut(BaseModel):
+    angle: str
+    faces_found: int
+    det_score: float
+    embedding: List[float]
+
+
+class ExtractUploadMultiResponse(BaseModel):
+    angles_count: int
+    best_det_score: float
+    intra_consistency_min: float
+    fused_embedding: List[float]
+    angles: List[AngleEmbeddingOut]
+
+
 class VisionTagOut(BaseModel):
     tag: str
     category: str
@@ -379,10 +354,23 @@ class VisionTagOut(BaseModel):
 
 class VisionAnalyzePathResponse(BaseModel):
     primary_category: str
+    category_group: str = ""
+    is_auto_discovered: bool = False
+    primary_confidence: float = 0.0
+    taxonomy_version: str = TAXONOMY_VERSION
     tags: List[VisionTagOut]
     scene_summary: str
     dominant_tone: str
     embedding: List[float]
+
+
+class VisionAnalyzeBatchItem(BaseModel):
+    photo_id: str
+    rel_path: str
+
+
+class VisionAnalyzeBatchRequest(BaseModel):
+    items: List[VisionAnalyzeBatchItem]
 
 
 class VisionEmbedTextRequest(BaseModel):
@@ -520,19 +508,161 @@ def vision_health():
         "device": _vision_device,
         "model": VISION_MODEL_NAME,
         "embedding_dim": _vision_dim,
-        "taxonomy_size": len(VISION_TAXONOMY),
+        "taxonomy_version": TAXONOMY_VERSION,
+        "taxonomy_size": len(CURATED_TAXONOMY) + len(DYNAMIC_CONCEPT_BANK),
+        "curated_count": len(CURATED_TAXONOMY),
+        "dynamic_count": len(DYNAMIC_CONCEPT_BANK),
         "error": "Vision AI initialization failed" if _vision_error else "",
     }
 
 
 @app.get("/vision/taxonomy", dependencies=[Depends(_verify_internal_token)])
 def vision_taxonomy():
-    grouped: Dict[str, List[str]] = {}
-    for tag, cat, _ in VISION_TAXONOMY:
-        grouped.setdefault(cat, []).append(tag)
+    categories = []
+    for tag, cat, grp, _ in CURATED_TAXONOMY:
+        categories.append({"category": cat, "group": grp, "tag": tag, "is_auto_discovered": False})
+    for tag, cat, _ in DYNAMIC_CONCEPT_BANK:
+        categories.append({"category": cat, "group": FALLBACK_DYNAMIC_GROUP, "tag": tag, "is_auto_discovered": True})
     return {
-        "categories": [{"category": cat, "tags": tags} for cat, tags in grouped.items()],
-        "total_tags": len(VISION_TAXONOMY),
+        "taxonomy_version": TAXONOMY_VERSION,
+        "categories": categories,
+        "curated_count": len(CURATED_TAXONOMY),
+        "dynamic_count": len(DYNAMIC_CONCEPT_BANK),
+        "total_tags": len(CURATED_TAXONOMY) + len(DYNAMIC_CONCEPT_BANK) + len(COLOR_MOOD_TAGS),
+    }
+
+
+def _get_calib_params() -> Tuple[float, float, bool]:
+    try:
+        scale = float(_vision_model.logit_scale.exp().float().item())
+        bias = float(_vision_model.logit_bias.float().item())
+        return scale, bias, True
+    except Exception:
+        return 1.0, 0.0, False
+
+
+def _sims_to_probs(sims: np.ndarray, scale: float, bias: float, has_calib: bool) -> np.ndarray:
+    if has_calib:
+        logits = sims * scale + bias
+        return 1.0 / (1.0 + np.exp(-np.clip(logits, -20.0, 20.0)))
+    shifted = (sims - float(sims.max())) * 18.0
+    exps = np.exp(shifted)
+    return exps / np.maximum(exps.sum(), 1e-8)
+
+
+def _score_to_conf(prob: float, sim: float) -> float:
+    return round(max(min(prob, 0.99), min(max((sim + 0.05) * 2.6, 0.10), 0.96)), 4)
+
+
+def _classify_from_sims(
+    curated_sims: np.ndarray,
+    dyn_sims: np.ndarray,
+    color_sims: np.ndarray,
+    scale: float,
+    bias: float,
+    has_calib: bool,
+) -> Dict:
+    """
+    Fine-grained classification across 195 curated school categories + 120 dynamic open-vocabulary concepts.
+    Prevents unrelated images from being forced into wrong categories by promoting a specific dynamic
+    concept or isolating truly low-confidence scenes into an auto-discovered bucket.
+    """
+    cur_probs = _sims_to_probs(curated_sims, scale, bias, has_calib)
+    dyn_probs = _sims_to_probs(dyn_sims, scale, bias, has_calib) if len(dyn_sims) > 0 else np.zeros((0,), dtype=np.float32)
+    col_probs = _sims_to_probs(color_sims, scale, bias, has_calib) if len(color_sims) > 0 else np.zeros((0,), dtype=np.float32)
+
+    cur_order = np.argsort(-curated_sims)
+    dyn_order = np.argsort(-dyn_sims) if len(dyn_sims) > 0 else np.array([], dtype=np.int64)
+    col_order = np.argsort(-color_sims) if len(color_sims) > 0 else np.array([], dtype=np.int64)
+
+    best_cur_idx = int(cur_order[0])
+    best_cur_sim = float(curated_sims[best_cur_idx])
+    best_cur_prob = float(cur_probs[best_cur_idx])
+
+    best_dyn_idx = int(dyn_order[0]) if len(dyn_order) > 0 else -1
+    best_dyn_sim = float(dyn_sims[best_dyn_idx]) if best_dyn_idx >= 0 else -1.0
+    best_dyn_prob = float(dyn_probs[best_dyn_idx]) if best_dyn_idx >= 0 else 0.0
+
+    # Dynamic Open-Vocabulary Auto-Category Decision
+    is_auto_discovered = False
+    if max(best_cur_sim, best_dyn_sim) < 0.052:
+        # Very weak match across all 315+ concepts -> isolate cleanly instead of misclassifying
+        primary_category = FALLBACK_DYNAMIC_CATEGORY
+        category_group = FALLBACK_DYNAMIC_GROUP
+        primary_conf = _score_to_conf(max(best_cur_prob, best_dyn_prob), max(best_cur_sim, best_dyn_sim))
+        is_auto_discovered = True
+    elif best_dyn_idx >= 0 and (
+        best_dyn_sim >= best_cur_sim + 0.010
+        or (best_cur_sim < 0.082 and best_dyn_sim > best_cur_sim)
+    ):
+        # Dynamic concept clearly matches this photo better than any curated school category
+        _, dyn_cat, _ = DYNAMIC_CONCEPT_BANK[best_dyn_idx]
+        primary_category = dyn_cat
+        category_group = FALLBACK_DYNAMIC_GROUP
+        primary_conf = _score_to_conf(best_dyn_prob, best_dyn_sim)
+        is_auto_discovered = True
+    else:
+        _, cur_cat, cur_grp, _ = CURATED_TAXONOMY[best_cur_idx]
+        primary_category = cur_cat
+        category_group = cur_grp
+        primary_conf = _score_to_conf(best_cur_prob, best_cur_sim)
+        is_auto_discovered = False
+
+    # Build top 7 rich tags by merging top curated + top dynamic candidates + top color/tone tag
+    candidates = []
+    for idx_val in cur_order[:8]:
+        i = int(idx_val)
+        tag_label, cat_label, _, _ = CURATED_TAXONOMY[i]
+        candidates.append((float(curated_sims[i]), float(cur_probs[i]), tag_label, cat_label))
+    for idx_val in dyn_order[:5]:
+        i = int(idx_val)
+        tag_label, cat_label, _ = DYNAMIC_CONCEPT_BANK[i]
+        candidates.append((float(dyn_sims[i]), float(dyn_probs[i]), tag_label, cat_label))
+    candidates.sort(key=lambda x: x[0], reverse=True)
+
+    top_tags = []
+    seen_tags = set()
+    top_sim = candidates[0][0] if candidates else 0.0
+    for sim, prob, tag_label, cat_label in candidates:
+        if tag_label in seen_tags:
+            continue
+        if len(top_tags) >= 6:
+            break
+        if len(top_tags) < 3 or (sim >= max(0.085, top_sim * 0.78)) or prob >= 0.08:
+            seen_tags.add(tag_label)
+            top_tags.append({
+                "tag": tag_label,
+                "category": cat_label,
+                "score": _score_to_conf(prob, sim),
+            })
+
+    # Append 1 strong color/mood helper tag for color-based search (never changes primary_category)
+    if len(col_order) > 0:
+        ci = int(col_order[0])
+        csim = float(color_sims[ci])
+        cprob = float(col_probs[ci])
+        if csim >= 0.075 or cprob >= 0.06:
+            ctag, ccat, _ = COLOR_MOOD_TAGS[ci]
+            if ctag not in seen_tags:
+                top_tags.append({
+                    "tag": ctag,
+                    "category": ccat,
+                    "score": _score_to_conf(cprob, csim),
+                })
+
+    summary_tags = [t["tag"] for t in top_tags[:4]]
+    scene_summary = f"{primary_category} • {', '.join(summary_tags)}" if summary_tags else primary_category
+    tags_text = " ".join([primary_category, category_group] + [t["tag"] for t in top_tags])
+
+    return {
+        "primary_category": primary_category,
+        "category_group": category_group,
+        "is_auto_discovered": is_auto_discovered,
+        "primary_confidence": primary_conf,
+        "taxonomy_version": TAXONOMY_VERSION,
+        "tags": top_tags,
+        "tags_text": tags_text,
+        "scene_summary": scene_summary,
     }
 
 
@@ -562,51 +692,148 @@ def vision_analyze_path(req: ExtractPathRequest):
             img_feats = img_feats / img_feats.norm(p=2, dim=-1, keepdim=True).clamp(min=1e-8)
             emb_np = img_feats.float().cpu().numpy()[0].astype(np.float32)
 
-        # Compute SigLIP similarity against all 44 school-life prototypes
-        # Use model's learned logit_scale & logit_bias when available for calibrated sigmoid probabilities
-        sims = _vision_proto_matrix @ emb_np  # shape (N_tags,)
-        try:
-            scale = float(_vision_model.logit_scale.exp().float().item())
-            bias = float(_vision_model.logit_bias.float().item())
-            logits = sims * scale + bias
-            probs = 1.0 / (1.0 + np.exp(-np.clip(logits, -20.0, 20.0)))
-        except Exception:
-            # Fallback relative softmax scaling
-            shifted = (sims - float(sims.max())) * 18.0
-            exps = np.exp(shifted)
-            probs = exps / np.maximum(exps.sum(), 1e-8)
+        scale, bias, has_calib = _get_calib_params()
+        cur_sims = _vision_proto_matrix @ emb_np
+        dyn_sims = _dynamic_proto_matrix @ emb_np if _dynamic_proto_matrix is not None else np.zeros((0,), dtype=np.float32)
+        col_sims = _color_proto_matrix @ emb_np if _color_proto_matrix is not None else np.zeros((0,), dtype=np.float32)
 
-    order = np.argsort(-sims)
-    top_tags: List[VisionTagOut] = []
-    # Prefer non-color tags for primary category unless color dominates overwhelmingly
-    primary_category = ""
-    for idx_val in order[:12]:
-        i = int(idx_val)
-        tag_label, cat_label, _ = VISION_TAXONOMY[i]
-        score = float(probs[i])
-        sim = float(sims[i])
-        if primary_category == "" and cat_label != "สีและบรรยากาศ":
-            primary_category = cat_label
-        if len(top_tags) < 6:
-            # Keep top 3 unconditionally + up to 6 if meaningful similarity
-            if len(top_tags) < 3 or score >= 0.08 or sim >= 0.09:
-                # Present user-friendly confidence percentage (0..1)
-                conf = round(max(min(score, 0.99), min(max((sim + 0.05) * 2.5, 0.12), 0.95)), 4)
-                top_tags.append(VisionTagOut(tag=tag_label, category=cat_label, score=conf))
-
-    if not primary_category:
-        primary_category = VISION_TAXONOMY[int(order[0])][1]
-
-    summary_tags = [t.tag for t in top_tags[:4]]
-    scene_summary = f"{primary_category} • {', '.join(summary_tags)}" if summary_tags else primary_category
-
+    cls = _classify_from_sims(cur_sims, dyn_sims, col_sims, scale, bias, has_calib)
     return VisionAnalyzePathResponse(
-        primary_category=primary_category,
-        tags=top_tags,
-        scene_summary=scene_summary,
+        primary_category=cls["primary_category"],
+        category_group=cls["category_group"],
+        is_auto_discovered=cls["is_auto_discovered"],
+        primary_confidence=cls["primary_confidence"],
+        taxonomy_version=TAXONOMY_VERSION,
+        tags=[VisionTagOut(**t) for t in cls["tags"]],
+        scene_summary=cls["scene_summary"],
         dominant_tone=tone,
         embedding=_normalize_embedding(emb_np),
     )
+
+
+def _load_preview_for_batch(item: VisionAnalyzeBatchItem):
+    try:
+        full_path = _resolve_preview_path(item.rel_path)
+        with Image.open(full_path) as img:
+            pil_img = ImageOps.exif_transpose(img).convert("RGB")
+            tone = _compute_dominant_tone(pil_img)
+            # Resize gently to max 512px before processor to cut CPU preprocessing time dramatically
+            pil_img.thumbnail((512, 512), Image.Resampling.BILINEAR)
+            return item.photo_id, pil_img, tone, None
+    except Exception as exc:
+        return item.photo_id, None, "", str(exc)
+
+
+@app.post("/vision/analyze-batch", dependencies=[Depends(_verify_internal_token)])
+def vision_analyze_batch(req: VisionAnalyzeBatchRequest):
+    """High-throughput GPU FP16 batched SigLIP image analyzer (up to 32 photos per request, micro-batched at 16 to stay safely inside NVIDIA CUDA GPU 6GB VRAM)."""
+    if not _vision_ready or _vision_model is None or _vision_processor is None or _vision_proto_matrix is None:
+        raise HTTPException(status_code=503, detail="Vision AI model is still initializing")
+    if not req.items:
+        return {"results": [], "errors": [], "taxonomy_version": TAXONOMY_VERSION}
+    if len(req.items) > 32:
+        raise HTTPException(status_code=400, detail="Maximum 32 items per analyze-batch request")
+
+    loaded = list(_image_io_pool.map(_load_preview_for_batch, req.items))
+    valid_items = []
+    errors = []
+    for photo_id, pil_img, tone, err_msg in loaded:
+        if pil_img is None:
+            errors.append({"photo_id": photo_id, "error": err_msg or "failed to decode"})
+        else:
+            valid_items.append((photo_id, pil_img, tone))
+
+    if not valid_items:
+        return {"results": [], "errors": errors, "taxonomy_version": TAXONOMY_VERSION}
+
+    import torch
+
+    all_embs = []
+    micro_bs = 16
+    with _vision_lock:
+        device = next(_vision_model.parameters()).device
+        dtype = next(_vision_model.parameters()).dtype
+        scale, bias, has_calib = _get_calib_params()
+        cur_proto = _vision_proto_matrix
+        dyn_proto = _dynamic_proto_matrix
+        col_proto = _color_proto_matrix
+
+        for start in range(0, len(valid_items), micro_bs):
+            chunk_imgs = [x[1] for x in valid_items[start : start + micro_bs]]
+            inputs = _vision_processor(images=chunk_imgs, return_tensors="pt")
+            inputs = {k: (v.to(device=device, dtype=dtype) if v.is_floating_point() else v.to(device)) for k, v in inputs.items()}
+            with torch.no_grad():
+                img_feats = _vision_model.get_image_features(**inputs)
+                img_feats = img_feats / img_feats.norm(p=2, dim=-1, keepdim=True).clamp(min=1e-8)
+                all_embs.append(img_feats.float().cpu().numpy().astype(np.float32))
+
+    emb_matrix = np.concatenate(all_embs, axis=0)  # (N, 768)
+    cur_sims_mat = emb_matrix @ cur_proto.T
+    dyn_sims_mat = emb_matrix @ dyn_proto.T if dyn_proto is not None else np.zeros((len(valid_items), 0), dtype=np.float32)
+    col_sims_mat = emb_matrix @ col_proto.T if col_proto is not None else np.zeros((len(valid_items), 0), dtype=np.float32)
+
+    results = []
+    for idx, (photo_id, _, tone) in enumerate(valid_items):
+        cls = _classify_from_sims(cur_sims_mat[idx], dyn_sims_mat[idx], col_sims_mat[idx], scale, bias, has_calib)
+        cls["photo_id"] = photo_id
+        cls["dominant_tone"] = tone
+        cls["embedding"] = _normalize_embedding(emb_matrix[idx])
+        cls["tags_text"] = (cls["tags_text"] + " " + tone).strip()
+        results.append(cls)
+
+    return {"results": results, "errors": errors, "taxonomy_version": TAXONOMY_VERSION}
+
+
+class VisionClassifyBatchItem(BaseModel):
+    photo_id: str
+    embedding: List[float]
+
+
+class VisionClassifyBatchRequest(BaseModel):
+    items: List[VisionClassifyBatchItem]
+
+
+@app.post("/vision/classify-batch", dependencies=[Depends(_verify_internal_token)])
+def vision_classify_batch(req: VisionClassifyBatchRequest):
+    """Vectorized BLAS batch re-classifier: classifies up to 500 pre-computed embeddings in milliseconds."""
+    if not _vision_ready or _vision_model is None or _vision_proto_matrix is None:
+        raise HTTPException(status_code=503, detail="Vision AI model is still initializing")
+    if not req.items:
+        return {"results": [], "taxonomy_version": TAXONOMY_VERSION}
+
+    with _vision_lock:
+        cur_proto = _vision_proto_matrix
+        dyn_proto = _dynamic_proto_matrix
+        col_proto = _color_proto_matrix
+        scale, bias, has_calib = _get_calib_params()
+
+    dim = cur_proto.shape[1]
+    valid_ids = []
+    valid_vecs = []
+    for item in req.items:
+        if len(item.embedding) != dim:
+            continue
+        valid_ids.append(item.photo_id)
+        valid_vecs.append(item.embedding)
+
+    if not valid_vecs:
+        return {"results": [], "taxonomy_version": TAXONOMY_VERSION}
+
+    emb_mat = np.asarray(valid_vecs, dtype=np.float32)
+    norms = np.linalg.norm(emb_mat, axis=1, keepdims=True)
+    emb_mat = emb_mat / np.maximum(norms, 1e-8)
+
+    cur_sims_mat = emb_mat @ cur_proto.T
+    dyn_sims_mat = emb_mat @ dyn_proto.T if dyn_proto is not None else np.zeros((len(valid_ids), 0), dtype=np.float32)
+    col_sims_mat = emb_mat @ col_proto.T if col_proto is not None else np.zeros((len(valid_ids), 0), dtype=np.float32)
+
+    results = []
+    for idx, pid in enumerate(valid_ids):
+        cls = _classify_from_sims(cur_sims_mat[idx], dyn_sims_mat[idx], col_sims_mat[idx], scale, bias, has_calib)
+        cls["photo_id"] = pid
+        results.append(cls)
+
+    return {"results": results, "taxonomy_version": TAXONOMY_VERSION}
 
 
 @app.post("/vision/embed-text", response_model=VisionEmbedTextResponse, dependencies=[Depends(_verify_internal_token)])
@@ -759,35 +986,16 @@ def vision_moderate_submission(req: ExtractPathRequest):
                 img_feats = img_feats / img_feats.norm(p=2, dim=-1, keepdim=True).clamp(min=1e-8)
                 emb_np = img_feats.float().cpu().numpy()[0].astype(np.float32)
 
-            sims = _vision_proto_matrix @ emb_np
-            try:
-                scale = float(_vision_model.logit_scale.exp().float().item())
-                bias = float(_vision_model.logit_bias.float().item())
-                probs = 1.0 / (1.0 + np.exp(-np.clip(sims * scale + bias, -20.0, 20.0)))
-            except Exception:
-                shifted = (sims - float(sims.max())) * 18.0
-                exps = np.exp(shifted)
-                probs = exps / np.maximum(exps.sum(), 1e-8)
-
+            scale, bias, has_calib = _get_calib_params()
+            cur_sims = _vision_proto_matrix @ emb_np
+            dyn_sims = _dynamic_proto_matrix @ emb_np if _dynamic_proto_matrix is not None else np.zeros((0,), dtype=np.float32)
+            col_sims = _color_proto_matrix @ emb_np if _color_proto_matrix is not None else np.zeros((0,), dtype=np.float32)
             safety_sims = _safety_prompt_matrix @ emb_np if _safety_prompt_matrix is not None else None
 
-        order = np.argsort(-sims)
-        primary_category = ""
-        for idx_val in order[:10]:
-            i = int(idx_val)
-            tag_label, cat_label, _ = VISION_TAXONOMY[i]
-            score = float(probs[i])
-            sim = float(sims[i])
-            if primary_category == "" and cat_label != "สีและบรรยากาศ":
-                primary_category = cat_label
-            if len(top_tags) < 5 and (len(top_tags) < 3 or score >= 0.08 or sim >= 0.09):
-                conf = round(max(min(score, 0.99), min(max((sim + 0.05) * 2.5, 0.12), 0.95)), 4)
-                top_tags.append(VisionTagOut(tag=tag_label, category=cat_label, score=conf))
-
-        if not primary_category:
-            primary_category = VISION_TAXONOMY[int(order[0])][1]
-        summary_tags = [t.tag for t in top_tags[:4]]
-        scene_summary = f"{primary_category} • {', '.join(summary_tags)}" if summary_tags else primary_category
+        cls = _classify_from_sims(cur_sims, dyn_sims, col_sims, scale, bias, has_calib)
+        primary_category = cls["primary_category"]
+        top_tags = [VisionTagOut(**t) for t in cls["tags"][:5]]
+        scene_summary = cls["scene_summary"]
 
         if safety_sims is not None and len(safety_sims) == len(SAFETY_PROMPTS):
             safe_baseline = max(float(safety_sims[4]), float(safety_sims[5]))
@@ -935,4 +1143,93 @@ async def extract_upload(file: UploadFile = File(...)):
         faces_found=len(valid),
         det_score=round(best_score, 4),
         embedding=_normalize_embedding(best_emb),
+    )
+
+
+@app.post("/extract-upload-multi", response_model=ExtractUploadMultiResponse, dependencies=[Depends(_verify_internal_token)])
+async def extract_upload_multi(files: List[UploadFile] = File(...)):
+    """Extracts 1 to 3 face angles (front, left, right), computes pairwise consistency, and returns per-angle + fused centroid embeddings."""
+    if not files:
+        raise HTTPException(status_code=400, detail="กรุณาอัปโหลดอย่างน้อย 1 ภาพใบหน้า")
+    if len(files) > 3:
+        raise HTTPException(status_code=400, detail="อัปโหลดได้สูงสุด 3 มุม (หน้าตรง, หันซ้าย, หันขวา)")
+
+    angle_names = ["front", "left", "right"]
+    angles_out: List[AngleEmbeddingOut] = []
+    norm_vecs: List[np.ndarray] = []
+    best_det = 0.0
+
+    for idx, f in enumerate(files):
+        raw = await f.read(MAX_UPLOAD_BYTES + 1)
+        if len(raw) == 0:
+            raise HTTPException(status_code=400, detail=f"ไฟล์ภาพมุมที่ {idx + 1} ว่างเปล่า")
+        if len(raw) > MAX_UPLOAD_BYTES:
+            raise HTTPException(status_code=413, detail=f"ขนาดภาพมุมที่ {idx + 1} เกิน 15 MB")
+
+        detected = await run_in_threadpool(_extract_upload_sync, raw)
+        del raw
+
+        valid = []
+        for face in detected:
+            score = float(getattr(face, "det_score", 0.0))
+            if score < 0.42:
+                continue
+            emb = getattr(face, "normed_embedding", None)
+            if emb is None:
+                emb = getattr(face, "embedding", None)
+            if emb is None or len(emb) != 512:
+                continue
+            x1, y1, x2, y2 = [float(v) for v in face.bbox]
+            area = max(0.0, x2 - x1) * max(0.0, y2 - y1)
+            valid.append((area * score, score, emb))
+
+        if not valid:
+            angle_th = ["หน้าตรง", "ด้านซ้าย", "ด้านขวา"][idx] if idx < 3 else f"รูปที่ {idx + 1}"
+            raise HTTPException(
+                status_code=422,
+                detail=f"ไม่พบใบหน้าที่ชัดเจนในภาพมุม{angle_th} กรุณาใช้ภาพที่มีแสงเพียงพอและเห็นใบหน้าชัดเจน",
+            )
+
+        valid.sort(key=lambda item: item[0], reverse=True)
+        _, det_s, emb_raw = valid[0]
+        arr = np.asarray(emb_raw, dtype=np.float32)
+        nrm = float(np.linalg.norm(arr))
+        if nrm > 1e-8:
+            arr = arr / nrm
+        norm_vecs.append(arr)
+        if det_s > best_det:
+            best_det = det_s
+
+        # Give front angle slightly higher weight in fused centroid
+        angles_out.append(
+            AngleEmbeddingOut(
+                angle=angle_names[idx] if idx < len(angle_names) else f"angle_{idx + 1}",
+                faces_found=len(valid),
+                det_score=round(det_s, 4),
+                embedding=arr.tolist(),
+            )
+        )
+
+    # Check pairwise cosine consistency across angles
+    min_consistency = 1.0
+    if len(norm_vecs) >= 2:
+        for i in range(len(norm_vecs)):
+            for j in range(i + 1, len(norm_vecs)):
+                sim = float(np.dot(norm_vecs[i], norm_vecs[j]))
+                if sim < min_consistency:
+                    min_consistency = sim
+
+    # Weighted centroid: front=1.2, side angles=0.9 each -> L2-normalized
+    weights = [1.2] + [0.9] * (len(norm_vecs) - 1)
+    fused = np.zeros_like(norm_vecs[0], dtype=np.float32)
+    for w, v in zip(weights, norm_vecs):
+        fused += w * v
+    fused_list = _normalize_embedding(fused)
+
+    return ExtractUploadMultiResponse(
+        angles_count=len(angles_out),
+        best_det_score=round(best_det, 4),
+        intra_consistency_min=round(min_consistency, 4),
+        fused_embedding=fused_list,
+        angles=angles_out,
     )

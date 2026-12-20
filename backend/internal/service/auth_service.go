@@ -12,7 +12,6 @@
  *   GitHub: https://github.com/Choke7850
  * ==============================================================================
  */
-
 package service
 
 import (
@@ -20,11 +19,13 @@ import (
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -35,6 +36,12 @@ import (
 	"github.com/Choke7850/sc-gallery-oss/internal/security"
 )
 
+type cachedAuthSession struct {
+	sess      domain.Session
+	user      domain.User
+	expiresAt time.Time
+}
+
 type AuthService struct {
 	cfg      *config.Config
 	users    *repository.UserRepo
@@ -42,16 +49,20 @@ type AuthService struct {
 	audits   *repository.AuditRepo
 	google   *integrations.GoogleOAuthClient
 	notifs   *NotificationService
+
+	cacheMu      sync.RWMutex
+	sessionCache map[string]cachedAuthSession
 }
 
 func NewAuthService(cfg *config.Config, users *repository.UserRepo, sessions *repository.SessionRepo, audits *repository.AuditRepo, google *integrations.GoogleOAuthClient, notifs *NotificationService) *AuthService {
 	return &AuthService{
-		cfg:      cfg,
-		users:    users,
-		sessions: sessions,
-		audits:   audits,
-		google:   google,
-		notifs:   notifs,
+		cfg:          cfg,
+		users:        users,
+		sessions:     sessions,
+		audits:       audits,
+		google:       google,
+		notifs:       notifs,
+		sessionCache: make(map[string]cachedAuthSession),
 	}
 }
 
@@ -203,7 +214,7 @@ func (s *AuthService) CompleteGoogleCallback(ctx context.Context, signedCookie, 
 		return nil, err
 	}
 
-	// Look up student roster & linked council record when logging in with <student_id>@school.example.edu
+	// Look up student roster & linked council record when logging in with <student_id>@school.edu
 	var normStudentID string
 	var rosterStudent *domain.SchoolStudent
 	var councilByID *domain.User
@@ -221,12 +232,12 @@ func (s *AuthService) CompleteGoogleCallback(ctx context.Context, signedCookie, 
 
 	if !isAdminPortal {
 		// STRICT PUBLIC PORTAL POLICY (gallery.example.org):
-		// ONLY @school.example.edu school accounts are allowed on the public gallery.
+		// ONLY @school.edu school accounts are allowed on the public gallery.
 		if !isSchoolAccount {
 			_ = s.audits.Insert(ctx, nil, info.Email, "auth.login_denied_public_non_school", "user", info.Email,
 				map[string]any{"hd": info.HostedDomain}, ip, reqID)
 			return nil, domain.NewError(http.StatusForbidden, "PUBLIC_SCHOOL_EMAIL_ONLY",
-				"หน้าแกลเลอรี่หลักอนุญาตให้เข้าสู่ระบบด้วยอีเมลโรงเรียน (@school.example.edu) เท่านั้น", nil)
+				"หน้าแกลเลอรี่หลักอนุญาตให้เข้าสู่ระบบด้วยอีเมลโรงเรียน (@school.edu) เท่านั้น", nil)
 		}
 
 		allowed = true
@@ -321,6 +332,7 @@ func (s *AuthService) CompleteGoogleCallback(ctx context.Context, signedCookie, 
 	if err != nil {
 		return nil, err
 	}
+	user.IsMonitorAccount = s.cfg.IsMonitorEmail(user.Email)
 
 	rawSession, err := security.RandomToken(32)
 	if err != nil {
@@ -339,11 +351,13 @@ func (s *AuthService) CompleteGoogleCallback(ctx context.Context, signedCookie, 
 		return nil, err
 	}
 
-	_ = s.audits.Insert(ctx, &user.ID, user.Email, "auth.login_success", "user", user.ID.String(),
-		map[string]any{"role": user.Role, "admin_portal": isAdminPortal, "student_id": user.StudentID}, ip, reqID)
+	if ! user.IsMonitorAccount {
+		_ = s.audits.Insert(ctx, &user.ID, user.Email, "auth.login_success", "user", user.ID.String(),
+			map[string]any{"role": user.Role, "admin_portal": isAdminPortal, "student_id": user.StudentID}, ip, reqID)
 
-	if s.notifs != nil {
-		s.notifs.NotifyLogin(user, isAdminPortal, ip, ua)
+		if s.notifs != nil {
+			s.notifs.NotifyLogin(user, isAdminPortal, ip, ua)
+		}
 	}
 
 	return &LoginOutcome{
@@ -360,6 +374,18 @@ func (s *AuthService) AuthenticateSession(ctx context.Context, rawSessionToken s
 		return nil, nil, nil
 	}
 	expectedHash := security.HashToken(s.cfg.SessionHMACKey, rawSessionToken)
+	cacheKey := hex.EncodeToString(expectedHash)
+	now := time.Now()
+
+	s.cacheMu.RLock()
+	if ent, ok := s.sessionCache[cacheKey]; ok && now.Before(ent.expiresAt) && now.Before(ent.sess.ExpiresAt) {
+		sessCopy := ent.sess
+		userCopy := ent.user
+		s.cacheMu.RUnlock()
+		return &sessCopy, &userCopy, nil
+	}
+	s.cacheMu.RUnlock()
+
 	sess, user, err := s.sessions.FindActiveWithUser(ctx, expectedHash)
 	if err != nil || sess == nil || user == nil {
 		return nil, nil, err
@@ -368,6 +394,31 @@ func (s *AuthService) AuthenticateSession(ctx context.Context, rawSessionToken s
 	if !security.SecureEqualBytes(sess.TokenHash, expectedHash) {
 		return nil, nil, nil
 	}
+	user.IsMonitorAccount = s.cfg.IsMonitorEmail(user.Email)
+
+	ttl := 5 * time.Second
+	if user.IsMonitorAccount {
+		// Long-lived wall monitors verify session against PostgreSQL at most once per minute
+		ttl = 60 * time.Second
+	}
+	s.cacheMu.Lock()
+	if len(s.sessionCache) >= 2048 {
+		for k, v := range s.sessionCache {
+			if now.After(v.expiresAt) {
+				delete(s.sessionCache, k)
+			}
+		}
+		if len(s.sessionCache) >= 2048 {
+			s.sessionCache = make(map[string]cachedAuthSession)
+		}
+	}
+	s.sessionCache[cacheKey] = cachedAuthSession{
+		sess:      *sess,
+		user:      *user,
+		expiresAt: now.Add(ttl),
+	}
+	s.cacheMu.Unlock()
+
 	return sess, user, nil
 }
 
@@ -380,10 +431,18 @@ func (s *AuthService) VerifyCSRF(sess *domain.Session, headerToken string) bool 
 }
 
 func (s *AuthService) Logout(ctx context.Context, sessionID uuid.UUID, actor *domain.User, ip, reqID string) error {
+	s.cacheMu.Lock()
+	for k, v := range s.sessionCache {
+		if v.sess.ID == sessionID {
+			delete(s.sessionCache, k)
+		}
+	}
+	s.cacheMu.Unlock()
+
 	if err := s.sessions.Revoke(ctx, sessionID); err != nil {
 		return err
 	}
-	if actor != nil {
+	if actor != nil && !actor.IsMonitorAccount {
 		_ = s.audits.Insert(ctx, &actor.ID, actor.Email, "auth.logout", "session", sessionID.String(), nil, ip, reqID)
 	}
 	return nil

@@ -14,7 +14,6 @@
  *   GitHub: https://github.com/Choke7850
  * ==============================================================================
  */
-
 import { useState } from "react";
 import Link from "next/link";
 import { ShieldAlert, Copy, LogIn, CheckCircle2, Send } from "lucide-react";
@@ -141,7 +140,7 @@ export function TakedownModal({ photo, onClose }: TakedownModalProps) {
               <ShieldAlert className="mt-0.5 h-5 w-5 shrink-0 text-[var(--accent-purple)]" />
               <div className="text-xs leading-relaxed text-[var(--text-secondary)]">
                 <p className="font-semibold text-[var(--text-primary)]">
-                  ยืนยันตัวตนด้วยอีเมลโรงเรียน (@school.example.edu)
+                  ยืนยันตัวตนด้วยอีเมลโรงเรียน (@school.edu)
                 </p>
                 <p className="mt-1">
                   เพื่อป้องกันการส่งคำร้องกลั่นแกล้ง กรุณาเข้าสู่ระบบด้วยอีเมลโรงเรียน หลังเข้าสู่ระบบจะพากลับมาที่รูปนี้ทันที
@@ -154,7 +153,7 @@ export function TakedownModal({ photo, onClose }: TakedownModalProps) {
               className="mt-4 flex h-11 w-full items-center justify-center gap-2 rounded-full bg-[var(--accent-purple)] text-xs font-semibold text-white hover:bg-[var(--accent-purple-hover)]"
             >
               <LogIn className="h-4 w-4" />
-              เข้าสู่ระบบด้วย Google (@school.example.edu)
+              เข้าสู่ระบบด้วย Google (@school.edu)
             </button>
           </div>
 

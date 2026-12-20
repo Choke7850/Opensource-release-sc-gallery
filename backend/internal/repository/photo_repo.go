@@ -12,7 +12,6 @@
  *   GitHub: https://github.com/Choke7850
  * ==============================================================================
  */
-
 package repository
 
 import (
@@ -106,6 +105,20 @@ type ProcessedPhotoUpdate struct {
 	TakenAt      time.Time
 }
 
+type CanonicalMediaRef struct {
+	FileHash     []byte
+	MimeType     string
+	OriginalPath string
+	PreviewPath  string
+	ThumbPath    string
+	BlurHash     string
+	Width        int
+	Height       int
+	CameraModel  string
+	LensModel    string
+	TakenAt      time.Time
+}
+
 func (r *PhotoRepo) ExistsByFileHash(ctx context.Context, fileHash []byte, excludePhotoID uuid.UUID) (bool, error) {
 	var exists bool
 	err := r.pool.QueryRow(ctx,
@@ -113,6 +126,114 @@ func (r *PhotoRepo) ExistsByFileHash(ctx context.Context, fileHash []byte, exclu
 		fileHash, excludePhotoID,
 	).Scan(&exists)
 	return exists, err
+}
+
+// GetAlbumIDByPhotoID fetches the target album_id for a photo (used for per-album deduplication).
+func (r *PhotoRepo) GetAlbumIDByPhotoID(ctx context.Context, photoID uuid.UUID) (uuid.UUID, error) {
+	var albumID uuid.UUID
+	err := r.pool.QueryRow(ctx, `SELECT album_id FROM photos WHERE id = $1`, photoID).Scan(&albumID)
+	return albumID, err
+}
+
+// ExistsByFileHashInAlbum checks whether an identical file already exists within the SAME album.
+func (r *PhotoRepo) ExistsByFileHashInAlbum(ctx context.Context, albumID uuid.UUID, fileHash []byte, excludePhotoID uuid.UUID) (bool, error) {
+	var exists bool
+	err := r.pool.QueryRow(ctx,
+		`SELECT EXISTS(
+			SELECT 1 FROM photos
+			WHERE album_id = $1 AND file_hash = $2 AND id <> $3 AND visibility <> 'deleted'
+		)`,
+		albumID, fileHash, excludePhotoID,
+	).Scan(&exists)
+	return exists, err
+}
+
+// FindCanonicalByFileHash locates an existing processed ready photo sharing the same SHA-256
+// so cross-album uploads reuse the single canonical physical files on SSD/HDD with zero storage duplication.
+func (r *PhotoRepo) FindCanonicalByFileHash(ctx context.Context, fileHash []byte, excludePhotoID uuid.UUID) (*CanonicalMediaRef, error) {
+	var ref CanonicalMediaRef
+	err := r.pool.QueryRow(ctx, `
+		SELECT file_hash, mime_type, original_path, preview_path, thumb_path, blurhash,
+		       COALESCE(width, 0), COALESCE(height, 0), camera_model, lens_model, taken_at
+		FROM photos
+		WHERE file_hash = $1
+		  AND id <> $2
+		  AND processing_status = 'ready'
+		  AND visibility <> 'deleted'
+		  AND original_path <> ''
+		  AND preview_path <> ''
+		  AND thumb_path <> ''
+		ORDER BY uploaded_at ASC, id ASC
+		LIMIT 1
+	`, fileHash, excludePhotoID).Scan(
+		&ref.FileHash, &ref.MimeType, &ref.OriginalPath, &ref.PreviewPath, &ref.ThumbPath,
+		&ref.BlurHash, &ref.Width, &ref.Height, &ref.CameraModel, &ref.LensModel, &ref.TakenAt,
+	)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &ref, nil
+}
+
+// IncrementViewCount atomically increments view_count for a photo (matched by UUID or short_code).
+func (r *PhotoRepo) IncrementViewCount(ctx context.Context, idOrCode string) {
+	clean := strings.TrimSpace(idOrCode)
+	if clean == "" {
+		return
+	}
+	if uid, err := uuid.Parse(clean); err == nil {
+		_, _ = r.pool.Exec(ctx, `UPDATE photos SET view_count = view_count + 1 WHERE id = $1`, uid)
+		return
+	}
+	_, _ = r.pool.Exec(ctx, `UPDATE photos SET view_count = view_count + 1 WHERE short_code = $1`, clean)
+}
+
+// HasOtherMediaRef checks if any remaining photo row still references a physical storage path.
+func (r *PhotoRepo) HasOtherMediaRef(ctx context.Context, col, relPath string) bool {
+	if strings.TrimSpace(relPath) == "" {
+		return false
+	}
+	var q string
+	switch col {
+	case "original_path":
+		q = `SELECT EXISTS(SELECT 1 FROM photos WHERE original_path = $1)`
+	case "preview_path":
+		q = `SELECT EXISTS(SELECT 1 FROM photos WHERE preview_path = $1)`
+	case "thumb_path":
+		q = `SELECT EXISTS(SELECT 1 FROM photos WHERE thumb_path = $1)`
+	default:
+		return true
+	}
+	var exists bool
+	if err := r.pool.QueryRow(ctx, q, relPath).Scan(&exists); err != nil {
+		// Fail-safe: assume referenced on DB error so we never delete live files
+		return true
+	}
+	return exists
+}
+
+// HasOtherPublicMediaRef checks if any OTHER public ready photo still references this physical media path.
+func (r *PhotoRepo) HasOtherPublicMediaRef(ctx context.Context, col, relPath string, excludeID uuid.UUID) bool {
+	if strings.TrimSpace(relPath) == "" {
+		return false
+	}
+	var q string
+	switch col {
+	case "preview_path":
+		q = `SELECT EXISTS(SELECT 1 FROM photos WHERE preview_path = $1 AND id <> $2 AND visibility = 'public' AND processing_status = 'ready')`
+	case "thumb_path":
+		q = `SELECT EXISTS(SELECT 1 FROM photos WHERE thumb_path = $1 AND id <> $2 AND visibility = 'public' AND processing_status = 'ready')`
+	default:
+		return true
+	}
+	var exists bool
+	if err := r.pool.QueryRow(ctx, q, relPath, excludeID).Scan(&exists); err != nil {
+		return true
+	}
+	return exists
 }
 
 func (r *PhotoRepo) MarkReadyWithJobDone(ctx context.Context, u ProcessedPhotoUpdate) error {
@@ -242,20 +363,28 @@ func buildPhotoWhere(f domain.PhotoFilter, skipDate, skipTime, skipAlbum, skipPh
 		}
 	}
 	if f.AICategory != "" {
-		conds = append(conds, "EXISTS (SELECT 1 FROM photo_vision_index pvi WHERE pvi.photo_id = p.id AND pvi.status = 'indexed' AND pvi.primary_category = "+addArg(f.AICategory)+")")
+		if strings.HasPrefix(f.AICategory, "group:") {
+			grp := strings.TrimSpace(strings.TrimPrefix(f.AICategory, "group:"))
+			if grp != "" {
+				conds = append(conds, "EXISTS (SELECT 1 FROM photo_vision_index pvi WHERE pvi.photo_id = p.id AND pvi.status = 'indexed' AND pvi.category_group = "+addArg(grp)+")")
+			}
+		} else {
+			conds = append(conds, "EXISTS (SELECT 1 FROM photo_vision_index pvi WHERE pvi.photo_id = p.id AND pvi.status = 'indexed' AND pvi.primary_category = "+addArg(f.AICategory)+")")
+		}
 	}
 	if f.Query != "" {
 		like := escapeLikePattern(f.Query)
 		p := addArg(like)
+		baseMatch := fmt.Sprintf("(p.short_code ILIKE %s ESCAPE '\\' OR a.title ILIKE %s ESCAPE '\\' OR e.title ILIKE %s ESCAPE '\\' OR u.display_name ILIKE %s ESCAPE '\\' OR u.nickname ILIKE %s ESCAPE '\\' OR p.camera_model ILIKE %s ESCAPE '\\' OR EXISTS (SELECT 1 FROM photo_vision_index pvi WHERE pvi.photo_id = p.id AND pvi.status = 'indexed' AND (pvi.primary_category ILIKE %s ESCAPE '\\' OR pvi.category_group ILIKE %s ESCAPE '\\' OR pvi.tags_text ILIKE %s ESCAPE '\\' OR pvi.scene_summary ILIKE %s ESCAPE '\\'))", p, p, p, p, p, p, p, p, p, p)
 		if len(f.SemanticPhotoIDs) > 0 {
 			semIDs := make([]string, len(f.SemanticPhotoIDs))
 			for i, id := range f.SemanticPhotoIDs {
 				semIDs[i] = id.String()
 			}
 			sArg := addArg(semIDs)
-			conds = append(conds, fmt.Sprintf("(p.short_code ILIKE %s ESCAPE '\\' OR a.title ILIKE %s ESCAPE '\\' OR e.title ILIKE %s ESCAPE '\\' OR u.display_name ILIKE %s ESCAPE '\\' OR p.camera_model ILIKE %s ESCAPE '\\' OR EXISTS (SELECT 1 FROM photo_vision_index pvi WHERE pvi.photo_id = p.id AND pvi.status = 'indexed' AND pvi.tags_text ILIKE %s ESCAPE '\\') OR p.id = ANY(%s::uuid[]))", p, p, p, p, p, p, sArg))
+			conds = append(conds, baseMatch+fmt.Sprintf(" OR p.id = ANY(%s::uuid[]))", sArg))
 		} else {
-			conds = append(conds, fmt.Sprintf("(p.short_code ILIKE %s ESCAPE '\\' OR a.title ILIKE %s ESCAPE '\\' OR e.title ILIKE %s ESCAPE '\\' OR u.display_name ILIKE %s ESCAPE '\\' OR p.camera_model ILIKE %s ESCAPE '\\' OR EXISTS (SELECT 1 FROM photo_vision_index pvi WHERE pvi.photo_id = p.id AND pvi.status = 'indexed' AND pvi.tags_text ILIKE %s ESCAPE '\\'))", p, p, p, p, p, p))
+			conds = append(conds, baseMatch+")")
 		}
 	}
 
@@ -315,6 +444,42 @@ func (r *PhotoRepo) ListByFilter(ctx context.Context, f domain.PhotoFilter) ([]d
 			cArg := addArg(*f.Cursor.Count)
 			idArg := addArg(f.Cursor.ID)
 			whereSQL += fmt.Sprintf(" AND (((p.like_count * 3) + (p.favorite_count * 4) + (p.download_count * 2)), p.id) < (%s, %s)", cArg, idArg)
+		}
+	case domain.SortForYou:
+		// Personalized "For You" Feed Ranking Algorithm:
+		// Combines user's learned category/event/photographer/orientation affinity + engagement quality +
+		// deterministic hourly freshness rotation so every feed session stays personalized, varied, and engaging!
+		var scoreExpr string
+		if f.ViewerUserID != nil && *f.ViewerUserID != uuid.Nil {
+			uArg := addArg(*f.ViewerUserID)
+			scoreExpr = fmt.Sprintf(`(
+				COALESCE((SELECT ufa.score * 6.0 FROM user_feed_affinity ufa WHERE ufa.user_id = %s AND ufa.dimension = 'event' AND ufa.key = e.slug LIMIT 1), 0)
+				+ COALESCE((SELECT ufa.score * 5.0 FROM user_feed_affinity ufa WHERE ufa.user_id = %s AND ufa.dimension = 'photographer' AND ufa.key = p.photographer_id::text LIMIT 1), 0)
+				+ COALESCE((SELECT ufa.score * 4.0 FROM user_feed_affinity ufa WHERE ufa.user_id = %s AND ufa.dimension = 'orientation' AND ufa.key = p.orientation LIMIT 1), 0)
+				+ COALESCE((SELECT ufa.score * 7.0 FROM photo_vision_index pvi JOIN user_feed_affinity ufa ON ufa.user_id = %s AND ufa.dimension = 'category' AND ufa.key = pvi.primary_category WHERE pvi.photo_id = p.id LIMIT 1), 0)
+				+ ((p.like_count * 3.0) + (p.favorite_count * 4.0) + (p.download_count * 2.0) + LEAST(p.view_count, 500) * 0.25)
+				+ ((abs(hashtext(p.id::text || to_char(NOW(), 'YYYY-MM-DD-HH24'))) %% 1000)::double precision * 0.08)
+			)`, uArg, uArg, uArg, uArg)
+		} else if len(f.AffinityEvents) > 0 {
+			evArg := addArg(f.AffinityEvents)
+			scoreExpr = fmt.Sprintf(`(
+				(CASE WHEN e.slug = ANY(%s::text[]) THEN 35.0 ELSE 0.0 END)
+				+ ((p.like_count * 3.0) + (p.favorite_count * 4.0) + (p.download_count * 2.0) + LEAST(p.view_count, 500) * 0.25)
+				+ ((abs(hashtext(p.id::text || to_char(NOW(), 'YYYY-MM-DD-HH24'))) %% 1000)::double precision * 0.12)
+			)`, evArg)
+		} else {
+			scoreExpr = `(
+				((p.like_count * 3.0) + (p.favorite_count * 4.0) + (p.download_count * 2.0) + LEAST(p.view_count, 500) * 0.25)
+				+ ((abs(hashtext(p.id::text || to_char(NOW(), 'YYYY-MM-DD-HH24'))) % 1000)::double precision * 0.18)
+			)`
+		}
+		orderBy = fmt.Sprintf("%s DESC, p.id DESC", scoreExpr)
+		offsetVal := int64(0)
+		if f.Cursor != nil && f.Cursor.Count != nil && *f.Cursor.Count > 0 {
+			offsetVal = *f.Cursor.Count
+		}
+		if offsetVal > 0 {
+			orderBy = fmt.Sprintf("%s DESC, p.id DESC OFFSET %d", scoreExpr, offsetVal)
 		}
 	default:
 		orderBy = "p.taken_at DESC, p.id DESC"
@@ -908,6 +1073,27 @@ func (r *PhotoRepo) PermanentDeleteByID(ctx context.Context, id uuid.UUID) (*Del
 	if _, err := tx.Exec(ctx, `DELETE FROM photos WHERE id = $1`, id); err != nil {
 		return nil, err
 	}
+
+	// Reference-counted physical file safety: NEVER delete a physical file still referenced by another album copy
+	if p.OriginalPath != "" {
+		var stillUsed bool
+		if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM photos WHERE original_path = $1)`, p.OriginalPath).Scan(&stillUsed); err != nil || stillUsed {
+			p.OriginalPath = ""
+		}
+	}
+	if p.PreviewPath != "" {
+		var stillUsed bool
+		if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM photos WHERE preview_path = $1)`, p.PreviewPath).Scan(&stillUsed); err != nil || stillUsed {
+			p.PreviewPath = ""
+		}
+	}
+	if p.ThumbPath != "" {
+		var stillUsed bool
+		if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM photos WHERE thumb_path = $1)`, p.ThumbPath).Scan(&stillUsed); err != nil || stillUsed {
+			p.ThumbPath = ""
+		}
+	}
+
 	if err := tx.Commit(ctx); err != nil {
 		return nil, err
 	}

@@ -12,7 +12,6 @@
  *   GitHub: https://github.com/Choke7850
  * ==============================================================================
  */
-
 package domain
 
 import "time"
@@ -168,6 +167,7 @@ type HealthSamplePoint struct {
 	Label            string          `json:"label,omitempty"`
 	CPUPct           float64         `json:"cpu_pct"`
 	APICPUPct        float64         `json:"api_cpu_pct"`
+	APIMemBytes      int64           `json:"api_mem_bytes"`
 	LoadAvg1         float64         `json:"load_avg_1m"`
 	RAMPct           float64         `json:"ram_pct"`
 	GoGoroutines     int             `json:"go_goroutines"`
@@ -204,6 +204,11 @@ type TopDownloadedPhoto struct {
 
 type AdminTelemetryOverview struct {
 	Range         string               `json:"range"`
+	FromAt        time.Time            `json:"from_at"`
+	ToAt          time.Time            `json:"to_at"`
+	BucketSeconds int64                `json:"bucket_seconds"`
+	SamplePoints  int                  `json:"sample_points"`
+	IsCustomRange bool                 `json:"is_custom_range,omitempty"`
 	Live          SystemLiveMetrics    `json:"live"`
 	PublicStatus  PublicTrafficStatus  `json:"public_status"`
 	Settings      CongestionSettings   `json:"settings"`
@@ -213,4 +218,15 @@ type AdminTelemetryOverview struct {
 	TopDownloaded []TopDownloadedPhoto `json:"top_downloaded"`
 	Analytics     *RangeAnalytics      `json:"analytics,omitempty"`
 	Retention     *LogRetentionSummary `json:"retention,omitempty"`
+}
+
+// AdminSidebarBadges powers the real-time red dot / numeric update badges behind Admin Sidebar items.
+type AdminSidebarBadges struct {
+	PendingSubmissions int64 `json:"pending_submissions"`
+	OpenTakedowns      int64 `json:"open_takedowns"`
+	OpenReports        int64 `json:"open_reports"`
+	FailedJobs         int64 `json:"failed_jobs"`
+	QueuedJobs         int64 `json:"queued_jobs"`
+	AIPending          int64 `json:"ai_pending"`
+	TotalAlerts        int64 `json:"total_alerts"`
 }

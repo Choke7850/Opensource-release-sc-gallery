@@ -14,22 +14,25 @@
  *   GitHub: https://github.com/Choke7850
  * ==============================================================================
  */
-
 import { useEffect, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { AlertTriangle, X } from "lucide-react";
 import { apiFetch } from "@/lib/api-client";
-import type { PublicTrafficStatus } from "@/types/api";
+import { useAuth } from "@/hooks/use-auth";
+import { isMonitorAccount, type PublicTrafficStatus } from "@/types/api";
 
 export function TrafficAlertBanner({
   initialStatus,
 }: {
   initialStatus?: PublicTrafficStatus | null;
 } = {}) {
+  const { user } = useAuth();
+  const monitorOnly = isMonitorAccount(user);
   const [status, setStatus] = useState<PublicTrafficStatus | null>(initialStatus ?? null);
   const [dismissedAt, setDismissedAt] = useState<string>("");
 
   useEffect(() => {
+    if (monitorOnly) return;
     let active = true;
 
     const poll = () => {
@@ -59,7 +62,7 @@ export function TrafficAlertBanner({
       window.clearInterval(timer);
       document.removeEventListener("visibilitychange", onVisible);
     };
-  }, [initialStatus]);
+  }, [initialStatus, monitorOnly]);
 
   const showRedAlert = Boolean(status?.show_alert && status.level === "congested");
   const isDismissed = showRedAlert && dismissedAt !== "";

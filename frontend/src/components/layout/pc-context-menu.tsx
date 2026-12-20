@@ -14,7 +14,6 @@
  *   GitHub: https://github.com/Choke7850
  * ==============================================================================
  */
-
 import { useEffect, useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import { useTheme } from "next-themes";
@@ -37,6 +36,7 @@ import {
   Sun,
 } from "lucide-react";
 import { openAiFaceModal, openUiSettingsModal } from "@/lib/ui-preferences";
+import { notifyPhotosAutoLiked } from "@/lib/smart-download";
 import { useToast } from "@/components/ui/toast-provider";
 
 interface PhotoTarget {
@@ -157,7 +157,12 @@ export function PcContextMenu() {
           {menu.photo.downloadUrl && (
             <a
               href={menu.photo.downloadUrl}
-              onClick={() => setMenu(null)}
+              onClick={() => {
+                if (menu.photo?.id) {
+                  notifyPhotosAutoLiked([menu.photo.id]);
+                }
+                setMenu(null);
+              }}
               className="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 font-medium text-[var(--text-primary)] hover:bg-[var(--accent-purple-soft)] hover:text-[var(--accent-purple)]"
             >
               <Download className="h-3.5 w-3.5 text-[var(--accent-purple)]" />
@@ -253,7 +258,7 @@ export function PcContextMenu() {
         className="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 font-medium text-[var(--text-primary)] hover:bg-[var(--surface-subtle)]"
       >
         <Award className="h-3.5 w-3.5 text-[var(--accent-purple)]" />
-        <span>Year-End Wrapped</span>
+        <span>SC Wrapped</span>
       </button>
 
       <button

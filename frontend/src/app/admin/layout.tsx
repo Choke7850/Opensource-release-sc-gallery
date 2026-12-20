@@ -12,7 +12,6 @@
  *   GitHub: https://github.com/Choke7850
  * ==============================================================================
  */
-
 import { UploadManagerProvider } from "@/hooks/use-upload-manager";
 import { AdminShell } from "@/components/admin/admin-shell";
 

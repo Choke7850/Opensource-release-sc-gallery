@@ -12,14 +12,15 @@
  *   GitHub: https://github.com/Choke7850
  * ==============================================================================
  */
-
 package repository
 
 import (
 	"context"
 	"encoding/binary"
+	"encoding/json"
 	"errors"
 	"math"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -168,6 +169,50 @@ func (r *FaceRepo) GetIndexingStats(ctx context.Context) (indexed int64, total i
 	return
 }
 
+// GetFaceDevMode reads the persistent runtime toggle for Council Developer Face Mode.
+func (r *FaceRepo) GetFaceDevMode(ctx context.Context) (bool, string, *time.Time, error) {
+	var raw string
+	var updatedAt time.Time
+	err := r.pool.QueryRow(ctx, `
+		SELECT setting_val::text, updated_at
+		FROM system_runtime_settings
+		WHERE setting_key = 'face_dev_mode_enabled'
+	`).Scan(&raw, &updatedAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, "", nil, nil
+	}
+	if err != nil {
+		return false, "", nil, err
+	}
+	var parsed struct {
+		Enabled   bool   `json:"enabled"`
+		UpdatedBy string `json:"updated_by"`
+	}
+	_ = json.Unmarshal([]byte(raw), &parsed)
+	return parsed.Enabled, parsed.UpdatedBy, &updatedAt, nil
+}
+
+// SetFaceDevMode persists the Council Developer Face Mode toggle.
+func (r *FaceRepo) SetFaceDevMode(ctx context.Context, enabled bool, updatedBy string) (*time.Time, error) {
+	val, _ := json.Marshal(map[string]any{
+		"enabled":    enabled,
+		"updated_by": strings.TrimSpace(updatedBy),
+	})
+	var updatedAt time.Time
+	err := r.pool.QueryRow(ctx, `
+		INSERT INTO system_runtime_settings (setting_key, setting_val, updated_at)
+		VALUES ('face_dev_mode_enabled', $1::jsonb, NOW())
+		ON CONFLICT (setting_key) DO UPDATE SET
+			setting_val = EXCLUDED.setting_val,
+			updated_at  = NOW()
+		RETURNING updated_at
+	`, string(val)).Scan(&updatedAt)
+	if err != nil {
+		return nil, err
+	}
+	return &updatedAt, nil
+}
+
 func (r *FaceRepo) GetActiveConsent(ctx context.Context, userID uuid.UUID) (*domain.UserFaceConsent, error) {
 	var c domain.UserFaceConsent
 	err := r.pool.QueryRow(ctx, `
@@ -207,36 +252,31 @@ func (r *FaceRepo) RecordConsent(ctx context.Context, c domain.UserFaceConsent) 
 	return &out, nil
 }
 
-func (r *FaceRepo) UpsertUserProfile(ctx context.Context, userID uuid.UUID, embedding []float32, detScore float32) error {
-	_, err := r.pool.Exec(ctx, `
-		INSERT INTO user_face_profiles (user_id, embedding, det_score, updated_at)
-		VALUES ($1, $2, $3, NOW())
-		ON CONFLICT (user_id) DO UPDATE
-		SET embedding = EXCLUDED.embedding,
-		    det_score = EXCLUDED.det_score,
-		    updated_at = NOW()
-	`, userID, EncodeEmbedding(embedding), detScore)
-	return err
-}
-
-func (r *FaceRepo) GetUserProfile(ctx context.Context, userID uuid.UUID) ([]float32, *time.Time, error) {
+func (r *FaceRepo) GetUserProfileWithAngles(ctx context.Context, userID uuid.UUID) ([]float32, []domain.FaceAngleEmbedding, int, *time.Time, error) {
 	var raw []byte
+	var anglesRaw string
+	var anglesCount int
 	var updatedAt time.Time
 	err := r.pool.QueryRow(ctx, `
-		SELECT embedding, updated_at
+		SELECT embedding, COALESCE(angle_embeddings_json::text, '[]'), COALESCE(angles_count, 1), updated_at
 		FROM user_face_profiles
 		WHERE user_id = $1
-	`, userID).Scan(&raw, &updatedAt)
+	`, userID).Scan(&raw, &anglesRaw, &anglesCount, &updatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, nil, nil
+		return nil, nil, 0, nil, nil
 	}
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, 0, nil, err
 	}
 	if len(raw) != domain.FaceEmbeddingDim*4 {
-		return nil, nil, nil
+		return nil, nil, 0, nil, nil
 	}
-	return DecodeEmbedding(raw), &updatedAt, nil
+	var angles []domain.FaceAngleEmbedding
+	_ = json.Unmarshal([]byte(anglesRaw), &angles)
+	if anglesCount <= 0 {
+		anglesCount = 1
+	}
+	return DecodeEmbedding(raw), angles, anglesCount, &updatedAt, nil
 }
 
 func (r *FaceRepo) GetUserSecurity(ctx context.Context, userID uuid.UUID) (*domain.UserFaceSecurity, error) {
@@ -262,7 +302,16 @@ func (r *FaceRepo) GetUserSecurity(ctx context.Context, userID uuid.UUID) (*doma
 	return &sec, nil
 }
 
-func (r *FaceRepo) UpsertAnchorAndProfile(ctx context.Context, userID uuid.UUID, embedding []float32, detScore float32, setAnchor bool, eventType, ip string, similarity float32) error {
+func (r *FaceRepo) UpsertAnchorAndProfile(
+	ctx context.Context,
+	userID uuid.UUID,
+	embedding []float32,
+	angles []domain.FaceAngleEmbedding,
+	detScore float32,
+	setAnchor bool,
+	eventType, ip string,
+	similarity float32,
+) error {
 	tx, err := r.pool.Begin(ctx)
 	if err != nil {
 		return err
@@ -270,14 +319,21 @@ func (r *FaceRepo) UpsertAnchorAndProfile(ctx context.Context, userID uuid.UUID,
 	defer func() { _ = tx.Rollback(ctx) }()
 
 	enc := EncodeEmbedding(embedding)
+	anglesRaw, _ := json.Marshal(angles)
+	anglesCount := len(angles)
+	if anglesCount <= 0 {
+		anglesCount = 1
+	}
 	if _, err := tx.Exec(ctx, `
-		INSERT INTO user_face_profiles (user_id, embedding, det_score, updated_at)
-		VALUES ($1, $2, $3, NOW())
+		INSERT INTO user_face_profiles (user_id, embedding, angle_embeddings_json, angles_count, det_score, updated_at)
+		VALUES ($1, $2, $3::jsonb, $4, $5, NOW())
 		ON CONFLICT (user_id) DO UPDATE
-		SET embedding = EXCLUDED.embedding,
-		    det_score = EXCLUDED.det_score,
-		    updated_at = NOW()
-	`, userID, enc, detScore); err != nil {
+		SET embedding             = EXCLUDED.embedding,
+		    angle_embeddings_json = EXCLUDED.angle_embeddings_json,
+		    angles_count          = EXCLUDED.angles_count,
+		    det_score             = EXCLUDED.det_score,
+		    updated_at            = NOW()
+	`, userID, enc, string(anglesRaw), anglesCount, detScore); err != nil {
 		return err
 	}
 
@@ -312,6 +368,172 @@ func (r *FaceRepo) UpsertAnchorAndProfile(ctx context.Context, userID uuid.UUID,
 	}
 
 	return tx.Commit(ctx)
+}
+
+// --- Developer Mode Multi-Face Named Profiles ---
+
+func (r *FaceRepo) ListNamedProfiles(ctx context.Context, userID uuid.UUID) ([]domain.NamedFaceProfile, error) {
+	rows, err := r.pool.Query(ctx, `
+		SELECT id, label, COALESCE(angles_count, 1), det_score, created_at, updated_at
+		FROM user_face_named_profiles
+		WHERE user_id = $1
+		ORDER BY updated_at DESC, created_at DESC
+	`, userID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	out := make([]domain.NamedFaceProfile, 0, 8)
+	for rows.Next() {
+		var p domain.NamedFaceProfile
+		if err := rows.Scan(&p.ID, &p.Label, &p.AnglesCount, &p.DetScore, &p.CreatedAt, &p.UpdatedAt); err != nil {
+			return nil, err
+		}
+		out = append(out, p)
+	}
+	return out, rows.Err()
+}
+
+func (r *FaceRepo) GetNamedProfile(ctx context.Context, userID, profileID uuid.UUID) (*domain.NamedFaceProfileWithVectors, error) {
+	var p domain.NamedFaceProfileWithVectors
+	var raw []byte
+	var anglesRaw string
+	err := r.pool.QueryRow(ctx, `
+		SELECT id, user_id, label, embedding, COALESCE(angle_embeddings_json::text, '[]'), COALESCE(angles_count, 1), det_score, created_at, updated_at
+		FROM user_face_named_profiles
+		WHERE id = $1 AND user_id = $2
+	`, profileID, userID).Scan(
+		&p.ID, &p.UserID, &p.Label, &raw, &anglesRaw, &p.AnglesCount, &p.DetScore, &p.CreatedAt, &p.UpdatedAt,
+	)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if len(raw) == domain.FaceEmbeddingDim*4 {
+		p.Embedding = DecodeEmbedding(raw)
+	}
+	_ = json.Unmarshal([]byte(anglesRaw), &p.AngleEmbeddings)
+	return &p, nil
+}
+
+func (r *FaceRepo) SaveNamedProfile(
+	ctx context.Context,
+	userID uuid.UUID,
+	profileID *uuid.UUID,
+	label string,
+	embedding []float32,
+	angles []domain.FaceAngleEmbedding,
+	detScore float32,
+	ip string,
+) (*domain.NamedFaceProfile, error) {
+	tx, err := r.pool.Begin(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	enc := EncodeEmbedding(embedding)
+	anglesRaw, _ := json.Marshal(angles)
+	anglesCount := len(angles)
+	if anglesCount <= 0 {
+		anglesCount = 1
+	}
+
+	var out domain.NamedFaceProfile
+	if profileID != nil && *profileID != uuid.Nil {
+		err = tx.QueryRow(ctx, `
+			UPDATE user_face_named_profiles
+			SET label                 = COALESCE(NULLIF($3, ''), label),
+			    embedding             = $4,
+			    angle_embeddings_json = $5::jsonb,
+			    angles_count          = $6,
+			    det_score             = $7,
+			    updated_at            = NOW()
+			WHERE id = $1 AND user_id = $2
+			RETURNING id, label, angles_count, det_score, created_at, updated_at
+		`, *profileID, userID, strings.TrimSpace(label), enc, string(anglesRaw), anglesCount, detScore).Scan(
+			&out.ID, &out.Label, &out.AnglesCount, &out.DetScore, &out.CreatedAt, &out.UpdatedAt,
+		)
+	} else {
+		cleanLabel := strings.TrimSpace(label)
+		if cleanLabel == "" {
+			var existingCount int
+			_ = tx.QueryRow(ctx, `SELECT COUNT(*) FROM user_face_named_profiles WHERE user_id = $1`, userID).Scan(&existingCount)
+			cleanLabel = "ใบหน้าที่ " + string(rune('1'+existingCount%9))
+			if existingCount >= 9 {
+				cleanLabel = "โปรไฟล์ใบหน้า #" + time.Now().Format("1504")
+			}
+		}
+		err = tx.QueryRow(ctx, `
+			INSERT INTO user_face_named_profiles (user_id, label, embedding, angle_embeddings_json, angles_count, det_score, created_at, updated_at)
+			VALUES ($1, $2, $3, $4::jsonb, $5, $6, NOW(), NOW())
+			RETURNING id, label, angles_count, det_score, created_at, updated_at
+		`, userID, cleanLabel, enc, string(anglesRaw), anglesCount, detScore).Scan(
+			&out.ID, &out.Label, &out.AnglesCount, &out.DetScore, &out.CreatedAt, &out.UpdatedAt,
+		)
+	}
+	if err != nil {
+		return nil, err
+	}
+
+	// Also sync latest search face to primary user_face_profiles for quick 1-click search
+	if _, err := tx.Exec(ctx, `
+		INSERT INTO user_face_profiles (user_id, embedding, angle_embeddings_json, angles_count, det_score, updated_at)
+		VALUES ($1, $2, $3::jsonb, $4, $5, NOW())
+		ON CONFLICT (user_id) DO UPDATE
+		SET embedding             = EXCLUDED.embedding,
+		    angle_embeddings_json = EXCLUDED.angle_embeddings_json,
+		    angles_count          = EXCLUDED.angles_count,
+		    det_score             = EXCLUDED.det_score,
+		    updated_at            = NOW()
+	`, userID, enc, string(anglesRaw), anglesCount, detScore); err != nil {
+		return nil, err
+	}
+
+	// Log under 'update_ok' so weekly (10/7d) and monthly (30/30d) rate limits accurately track every face upload
+	if _, err := tx.Exec(ctx, `
+		INSERT INTO user_face_change_logs (user_id, event_type, similarity, ip_address)
+		VALUES ($1, 'update_ok', 1.0, $2)
+	`, userID, ip); err != nil {
+		return nil, err
+	}
+
+	if err := tx.Commit(ctx); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+func (r *FaceRepo) RenameNamedProfile(ctx context.Context, userID, profileID uuid.UUID, newLabel string) error {
+	tag, err := r.pool.Exec(ctx, `
+		UPDATE user_face_named_profiles
+		SET label = $3, updated_at = NOW()
+		WHERE id = $1 AND user_id = $2
+	`, profileID, userID, strings.TrimSpace(newLabel))
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return domain.ErrNotFound
+	}
+	return nil
+}
+
+func (r *FaceRepo) DeleteNamedProfile(ctx context.Context, userID, profileID uuid.UUID) error {
+	tag, err := r.pool.Exec(ctx, `
+		DELETE FROM user_face_named_profiles
+		WHERE id = $1 AND user_id = $2
+	`, profileID, userID)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return domain.ErrNotFound
+	}
+	return nil
 }
 
 func (r *FaceRepo) RecordMismatchStrike(ctx context.Context, userID uuid.UUID, similarity float32, ip string) (strikes int, banned bool, err error) {
@@ -366,9 +588,7 @@ func (r *FaceRepo) RecordMismatchStrike(ctx context.Context, userID uuid.UUID, s
 	return strikes, banned, nil
 }
 
-func (r *FaceRepo) GetFaceQuotaUsage(ctx context.Context, userID uuid.UUID) (changes7d int, changes30d int, nextChangeAt *time.Time, err error) {
-	// Count 'update_ok', 'reenroll', AND 'pdpa_delete' so deleting a profile immediately enforces
-	// the 7-day / 30-day cooldown and cannot be abused to clear Face-Lock and search another person.
+func (r *FaceRepo) GetFaceQuotaUsageWithLimits(ctx context.Context, userID uuid.UUID, max7d, max30d int) (changes7d int, changes30d int, nextChangeAt *time.Time, err error) {
 	var oldest7d, oldest30d *time.Time
 	err = r.pool.QueryRow(ctx, `
 		SELECT
@@ -382,10 +602,10 @@ func (r *FaceRepo) GetFaceQuotaUsage(ctx context.Context, userID uuid.UUID) (cha
 	if err != nil {
 		return 0, 0, nil, err
 	}
-	if changes30d >= domain.FaceMaxChangesPer30Days && oldest30d != nil {
+	if changes30d >= max30d && oldest30d != nil {
 		t := oldest30d.Add(30 * 24 * time.Hour)
 		nextChangeAt = &t
-	} else if changes7d >= domain.FaceMaxChangesPer7Days && oldest7d != nil {
+	} else if changes7d >= max7d && oldest7d != nil {
 		t := oldest7d.Add(7 * 24 * time.Hour)
 		nextChangeAt = &t
 	}
@@ -440,7 +660,9 @@ func (r *FaceRepo) RevokeConsentAndDeleteProfile(ctx context.Context, userID uui
 	if _, err := tx.Exec(ctx, `DELETE FROM user_face_profiles WHERE user_id = $1`, userID); err != nil {
 		return err
 	}
-	// Clear biometric anchor vector under PDPA while keeping non-biometric abuse/quota records intact
+	if _, err := tx.Exec(ctx, `DELETE FROM user_face_named_profiles WHERE user_id = $1`, userID); err != nil {
+		return err
+	}
 	if _, err := tx.Exec(ctx, `
 		UPDATE user_face_security
 		SET anchor_embedding = NULL,

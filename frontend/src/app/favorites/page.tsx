@@ -14,7 +14,6 @@
  *   GitHub: https://github.com/Choke7850
  * ==============================================================================
  */
-
 import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import {
@@ -183,7 +182,7 @@ export default function FavoritesAndHistoryPage() {
           คลังรายการโปรด & ประวัติการใช้งาน
         </h1>
         <p className="mt-1.5 text-xs leading-relaxed text-[var(--text-secondary)]">
-          เข้าสู่ระบบด้วยอีเมลโรงเรียน (@school.example.edu) เพื่อบันทึกรูปภาพที่ชอบไว้ดูหรือดาวน์โหลดภายหลัง และดูประวัติการใช้งานของคุณ
+          เข้าสู่ระบบด้วยอีเมลโรงเรียน (@school.edu) เพื่อบันทึกรูปภาพที่ชอบไว้ดูหรือดาวน์โหลดภายหลัง และดูประวัติการใช้งานของคุณ
         </p>
         <div className="mt-5 flex items-center gap-2">
           <Link
@@ -246,7 +245,7 @@ export default function FavoritesAndHistoryPage() {
       </header>
 
       <main className="mx-auto max-w-6xl space-y-5 px-4 pt-6 md:px-6">
-        {/* Year-End Wrapped Personal Recap Banner */}
+        {/* SC Wrapped Personal Recap Banner */}
         <Link
           href="/wrapped"
           className="liquid-glass group flex items-center justify-between gap-3 rounded-2xl border border-[var(--accent-purple)]/35 px-4 py-3.5 transition-colors hover:border-[var(--accent-purple)] md:px-5"
@@ -257,7 +256,7 @@ export default function FavoritesAndHistoryPage() {
             </span>
             <div className="min-w-0">
               <p className="truncate text-xs font-bold text-[var(--text-primary)] md:text-sm">
-                Year-End Wrapped — สรุปความทรงจำคลังภาพของคุณ
+                SC Wrapped — สรุปความทรงจำคลังภาพของคุณ
               </p>
               <p className="truncate text-[11px] text-[var(--text-secondary)]">
                 ดูสถิติส่วนตัว งานที่อินที่สุด ช่างภาพคนโปรด และสร้างการ์ดแชร์ลง IG Story (9:16)
@@ -429,6 +428,7 @@ export default function FavoritesAndHistoryPage() {
                 const selected = selectedIds.has(p.id);
                 const liked = engagement.isLiked(p.id);
                 const favorited = engagement.isFavorited(p.id);
+                const likeCount = engagement.getLikeCount(p);
                 return (
                   <div
                     key={p.id}
@@ -470,7 +470,8 @@ export default function FavoritesAndHistoryPage() {
                       <div className="absolute top-2 right-2 flex items-center gap-1">
                         <button
                           type="button"
-                          aria-label={liked ? "ยกเลิกถูกใจ" : "ถูกใจ"}
+                          aria-label={`${liked ? "ยกเลิกถูกใจ" : "ถูกใจ"} (${likeCount.toLocaleString("th-TH")} ถูกใจ)`}
+                          title={`ถูกใจแล้ว ${likeCount.toLocaleString("th-TH")} ครั้ง`}
                           onClick={(e) => {
                             e.stopPropagation();
                             void engagement.toggleLike(p).then((nowLiked) => {
@@ -484,11 +485,14 @@ export default function FavoritesAndHistoryPage() {
                             });
                           }}
                           className={cn(
-                            "inline-flex h-7 w-7 items-center justify-center rounded-full backdrop-blur-md",
-                            liked ? "bg-[var(--accent-rose)] text-white" : "bg-black/55 text-white"
+                            "inline-flex h-7 items-center gap-1 rounded-full px-2 text-[11px] font-semibold backdrop-blur-md transition-transform active:scale-90",
+                            liked ? "bg-[var(--accent-rose)] text-white" : "bg-black/60 text-white hover:bg-black/75"
                           )}
                         >
-                          <Heart className={cn("h-3.5 w-3.5", liked && "fill-current")} />
+                          <Heart className={cn("h-3.5 w-3.5 shrink-0", liked && "fill-current")} />
+                          <span className="tabular-nums leading-none">
+                            {likeCount.toLocaleString("th-TH")}
+                          </span>
                         </button>
                         <button
                           type="button"

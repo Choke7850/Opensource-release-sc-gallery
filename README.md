@@ -1,6 +1,6 @@
 # SC Gallery — High-Performance School & Event Photo Gallery Platform
 
-> **Source-Available / Non-Commercial Edition (`v2.8.5`)**  
+> **Source-Available / Non-Commercial Edition (`v3.0.1`)**  
 > **Copyright (c) 2026 Surayut Chanthabun (Choke / Choke7850) — ToolsCenter**  
 > **License:** [PolyForm Noncommercial License 1.0.0](./LICENSE) — Free for personal, school, educational, and non-profit use. Commercial use requires a separate written license from the author.
 
@@ -23,7 +23,9 @@
   - 3-slide continuous swipe carousel on mobile with velocity physics and endless pagination.
   - Pinch-to-zoom, double-tap focal zoom, and smooth pan inside the viewer while preventing accidental browser page zoom.
   - Keyboard navigation (`ArrowLeft`, `ArrowRight`, `Escape`), full EXIF camera/lens metadata display (with GPS stripped), and photographer credit link (`@IG`).
-- **Multi-Facet Filtering & Search**: Filter by Event, Album (collapsible top strip), Capture Date (compact dropdown), Photographer, Orientation (landscape/portrait/square), and Keyword/Short Code (`#IMG-XXXXXX`).
+- **Multi-Facet Filtering, Album Filter & Personalized `For You` Feed**: Filter by Event, multi-select Sub-Albums, text/topic query, Capture Date, 24-hour density histogram, Photographer, Orientation, and **300+ Multilingual AI Vision categories** (with automatic open-vocabulary discovery), plus a personalized **`For You`** ranking mode and macOS (`⌘`) / Windows (`Ctrl`) parity keyboard shortcuts.
+- **TikTok-Style Animations & Web Audio Sound Engine**: Tactile shockwave + 8-particle TikTok-style heart burst, flowing bookmark ribbon bounce, customizable Web Audio click/pop/fanfare sound effects in Settings, and automatic like-on-download.
+- **Interactive 3D 7-Platform User Guide (`/guide`)**: Interactive rotatable 3D hardware models for every step across **iPhone, Android (One UI), iPad, Android Tablet, Windows, macOS, and In-App Browsers (LINE/IG/FB)**.
 - **Gallery Scroll & Position Persistence**: Automatically preserves loaded pages, filters, and exact `scrollY` position when switching tabs or navigating to `/favorites`, `/events`, `/wrapped`, or `/p/[shortCode]` and returning.
 - **End-of-Gallery Continuation Picker**: When reaching the bottom of an event feed, lets users either append photos from another event directly below or jump into another event / Shuffle mode seamlessly.
 - **Multi-Select & Streaming Zero-RAM ZIP Download**: Select multiple photos across the grid and download them as a live-streamed `.zip` archive with zero full-archive RAM buffering.
@@ -32,12 +34,12 @@
 - **Light / Dark Theme & In-App Browser Guard**: Smooth theme switching and helpful guidance when opened inside restricted social media in-app browsers.
 
 ### 2. Engagement, Discovery & Social Sharing
-- **AI Face Search (PDPA Opt-In)**:
-  - Dedicated internal InsightFace (`buffalo_l`: SCRFD + ArcFace) microservice supporting optional CUDA GPU acceleration with automatic CPU fallback.
-  - Automatic background indexer scans existing and newly uploaded photos once and stores only 512-dimensional mathematical embeddings (`BYTEA`).
-  - Freely draggable floating **"AI Face Search"** pill button with spring edge-snap physics + direct access from the Profile menu and PC right-click menu.
-  - Strict PDPA & minor-protection gate: requires authenticated organizational login + explicit 2-checkbox consent (Age 13+ & guardian acknowledgment + Biometric consent under PDPA Section 26).
-  - Supports **One-Time Search** (selfie and vector processed strictly in RAM and discarded immediately) or **Saved Face Profile** (stores only the irreversible 512-d vector) with **1-Click Revoke & Instant Deletion**.
+- **3-Angle AI Face Search + Circular Face Highlighting (PDPA Opt-In)**:
+  - Dedicated internal InsightFace (`buffalo_l`: SCRFD + ArcFace) microservice supporting CUDA GPU acceleration with automatic CPU fallback and **1–3 angle upload** (front, left, right) fused into a weighted centroid.
+  - Main-page Face Filter chip & **geometric circular face overlay with match confidence %** on gallery cards and Lightbox, plus strict Face-Lock (with an isolated 2-email Super Admin Developer Mode toggle for council testing).
+- **My Rewards Vault (`/rewards`) & Admin Uploader Awards (`/admin/rewards`)**:
+  - **24 tiered achievements** (Bronze/Silver/Gold/Diamond/Mythic) tracking views (`100` to `50,000+` & full-gallery completion), likes, saves, downloads, IG Story shares, and AI searches with sequential `#X` unlock rank and live rarity %.
+  - Supports both authenticated accounts and anonymous guests (15-day cookie persistence with automatic merge upon login), plus 1080×1920 IG Story PNG badge card export with celebratory audio fanfare and an Admin/Photographer uploader awards leaderboard.
 - **Trending & Most Liked Discovery**: Dedicated Trending Strip and sort modes (`Trending`, `Most Liked`, `Newest`) powered by real-time download and engagement counters.
 - **9:16 IG Story Share Card Generator**: Client-side HTML5 Canvas generator creating publication-grade 9:16 vertical story cards with photo framing, event title, photographer credit, and a zero-dependency generated QR code linking directly to the photo.
 - **Year-End Wrapped (`/wrapped`)**: Interactive 5-slide personal memory summary for logged-in members (total downloads, likes, favorites, top event, peak browsing hour, favorite photographer) with downloadable 9:16 summary card.
@@ -90,15 +92,16 @@ Every folder below contains its own detailed `README.md` documenting every file 
 
 | Directory | Purpose |
 | :--- | :--- |
-| [`backend/`](./backend/README.md) | Go 1.23 REST API, Worker binary + Sequential HDD Archiver, PostgreSQL migrations (`000001`–`000023`), RBAC, ZIP streaming, External Submissions Moderation, AI indexers, and 90-day telemetry engine |
-| [`frontend/`](./frontend/README.md) | Next.js 15 App Router UI, Virtualized Gallery, Mobile Lightbox, IG Story Canvas, AI Face/Vision Search, External Upload Portal (`/submit/[slug]`), Admin Suite (`/admin/submissions`, `/admin/ai`, `/admin/health`) |
+| [`backend/`](./backend/README.md) | Go 1.23 REST API, GPU-accelerated Worker binary + Sequential HDD Archiver, SSD 30/90-day Hot Cache, PostgreSQL migrations (`000001`–`000029`), RBAC, ZIP streaming, Rewards & For-You Engine, External Submissions Moderation, AI indexers, and 90-day SSD telemetry engine |
+| [`native/`](./native/README.md) | C++17 + CUDA 12.6 + nvJPEG GPU image processor (`scphoto_gpu_proc`) and zero-overhead pure-C NVML GPU telemetry probe (`scphoto-nvml-probe`) |
+| [`frontend/`](./frontend/README.md) | Next.js `15.5.31` App Router UI, Virtualized Gallery, TikTok Animations & Sound Engine, Mobile Lightbox, Rewards Vault (`/rewards`), 3D 7-Platform Guide (`/guide`), AI Face/Vision Search, Admin Suite (`/admin/rewards`, `/admin/ai-stats`, `/admin/health`) |
 | [`face-service/`](./face-service/README.md) | Internal Python FastAPI microservice running InsightFace (`buffalo_l`), Multilingual SigLIP Vision AI, and local ViT NSFW moderation (`Falconsai/nsfw_image_detection`) with optional CUDA acceleration |
 | [`infra/`](./infra/README.md) | Container Dockerfiles, Nginx reverse-proxy templates, PostgreSQL tuning template, and sanitized operational scripts |
 
 See also:
 - [`ARCHITECTURE.md`](./ARCHITECTURE.md) — High-level system architecture & data flow diagrams
-- [`CHANGELOG.md`](./CHANGELOG.md) — Full version history (`v1.0.0` through `v2.8.5`)
-- [`RELEASE_NOTES.md`](./RELEASE_NOTES.md) — Public release highlights for `v2.8.5`
+- [`CHANGELOG.md`](./CHANGELOG.md) — Full version history (`v1.0.0` through `v3.0.1`)
+- [`RELEASE_NOTES.md`](./RELEASE_NOTES.md) — Public release highlights for `v3.0.1`
 - [`SECURITY.md`](./SECURITY.md) — Security design, PDPA safeguards, and reporting policy
 
 ---

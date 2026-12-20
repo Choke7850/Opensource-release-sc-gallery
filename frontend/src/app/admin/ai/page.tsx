@@ -14,11 +14,12 @@
  *   GitHub: https://github.com/Choke7850
  * ==============================================================================
  */
-
-import { useCallback, useEffect, useState } from "react";
+import Link from "next/link";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   BarChart3,
   CheckCircle2,
+  Code2,
   Cpu,
   Edit3,
   Layers,
@@ -26,33 +27,23 @@ import {
   RotateCcw,
   Save,
   Search,
+  ShieldCheck,
   Sparkles,
   Tag,
+  Wand2,
   X,
 } from "lucide-react";
 import { apiFetch, ApiError } from "@/lib/api-client";
+import { useAuth } from "@/hooks/use-auth";
 import { useToast } from "@/components/ui/toast-provider";
-import { AIUsageAnalyticsPanel } from "@/components/admin/ai-usage-analytics";
-import type {
-  AdminVisionOverview,
+import {
+  isMonitorAccount,
+  type AdminVisionOverview,
   AdminVisionPhotoItem,
   AdminVisionPhotoList,
   VisionTag,
 } from "@/types/api";
 import { cn } from "@/lib/utils";
-
-const ALL_CATEGORIES = [
-  "กีฬาและกีฬาสี",
-  "ขบวนพาเหรดและกองเชียร์",
-  "การแสดงและดนตรี",
-  "พิธีการและมอบรางวัล",
-  "ภาพกลุ่มและเพื่อน",
-  "ภาพบุคคล",
-  "กิจกรรมสภาและทีมงาน",
-  "วิชาการและห้องเรียน",
-  "บรรยากาศและสถานที่",
-  "สีและบรรยากาศ",
-];
 
 function formatDateTimeTh(iso: string): string {
   try {
@@ -66,13 +57,71 @@ function formatDateTimeTh(iso: string): string {
 }
 
 export default function AdminVisionAIPage() {
+  const { user } = useAuth();
   const { pushToast } = useToast();
+  const monitorOnly = isMonitorAccount(user);
 
-  const [activeTab, setActiveTab] = useState<"analytics" | "catalog">("analytics");
   const [overview, setOverview] = useState<AdminVisionOverview | null>(null);
   const [list, setList] = useState<AdminVisionPhotoList | null>(null);
   const [loading, setLoading] = useState(true);
   const [triggeringScan, setTriggeringScan] = useState(false);
+  const [reindexingAll, setReindexingAll] = useState(false);
+  const [catSearch, setCatSearch] = useState("");
+  const [catGroupTab, setCatGroupTab] = useState("all");
+  const [catsExpanded, setCatsExpanded] = useState(false);
+
+  // Strict 2-Email Developer Face Mode state (council@example.org & superadmin@example.org ONLY)
+  const canManageFaceDevMode = useMemo(() => {
+    const email = (user?.email ?? "").trim().toLowerCase();
+    return email === "council@example.org" || email === "superadmin@example.org";
+  }, [user?.email]);
+  const [faceDevMode, setFaceDevMode] = useState<{
+    enabled: boolean;
+    updated_by?: string;
+    updated_at?: string;
+  } | null>(null);
+  const [togglingFaceDevMode, setTogglingFaceDevMode] = useState(false);
+
+  useEffect(() => {
+    if (!canManageFaceDevMode) return;
+    apiFetch<{ enabled: boolean; can_manage: boolean; updated_by?: string; updated_at?: string }>(
+      "/api/v1/admin/face/dev-mode"
+    )
+      .then((res) => {
+        if (res.data?.can_manage) setFaceDevMode(res.data);
+      })
+      .catch(() => {});
+  }, [canManageFaceDevMode]);
+
+  const handleToggleFaceDevMode = async () => {
+    if (!canManageFaceDevMode || togglingFaceDevMode || !faceDevMode) return;
+    const nextEnabled = !faceDevMode.enabled;
+    setTogglingFaceDevMode(true);
+    try {
+      const res = await apiFetch<{ enabled: boolean; updated_by?: string; updated_at?: string }>(
+        "/api/v1/admin/face/dev-mode",
+        {
+          method: "PATCH",
+          body: JSON.stringify({ enabled: nextEnabled }),
+        }
+      );
+      setFaceDevMode(res.data);
+      pushToast({
+        title: nextEnabled
+          ? "เปิดโหมดผู้พัฒนา AI ใบหน้าแล้ว"
+          : "สลับกลับเป็นโหมดปกติแล้ว",
+        description: nextEnabled
+          ? "บัญชี council@ ใช้โควตา 30 หน้า/เดือน (10 หน้า/สัปดาห์) และตั้งชื่อได้หลายใบหน้า"
+          : "บัญชี council@ กลับไปใช้โควตาปกติ (2 หน้า/เดือน, 1 หน้า/สัปดาห์) โดยไม่ล็อกหน้า",
+        tone: "success",
+      });
+    } catch (err) {
+      const msg = err instanceof ApiError ? err.message : "ปรับตั้งค่าโหมดผู้พัฒนาไม่สำเร็จ";
+      pushToast({ title: "บันทึกไม่สำเร็จ", description: msg, tone: "error" });
+    } finally {
+      setTogglingFaceDevMode(false);
+    }
+  };
 
   const [categoryFilter, setCategoryFilter] = useState("all");
   const [statusFilter, setStatusFilter] = useState("all");
@@ -121,16 +170,54 @@ export default function AdminVisionAIPage() {
     void loadAll(false);
   }, [loadAll]);
 
-  // Auto-refresh every 8 seconds while backlog is still indexing
+  // Auto-refresh every 2 seconds while backlog or re-classification is still running (disabled for monitor-only accounts)
   useEffect(() => {
-    if (!overview || (overview.remaining_photos <= 0 && overview.ready)) return;
+    const busy =
+      !overview ||
+      !overview.ready ||
+      overview.remaining_photos > 0 ||
+      (overview.outdated_photos ?? 0) > 0 ||
+      Boolean(overview.reindex_running);
+    if (monitorOnly || !busy) return;
     const t = window.setInterval(() => {
       if (document.visibilityState === "visible") {
         void loadAll(true);
       }
-    }, 8000);
+    }, 2000);
     return () => window.clearInterval(t);
-  }, [overview, loadAll]);
+  }, [monitorOnly, overview, loadAll]);
+
+  const handleReindexAll = async () => {
+    if (reindexingAll) return;
+    if (
+      !window.confirm(
+        "ต้องการสั่งให้ AI วิเคราะห์และจัดหมวดหมู่ใหม่ทั้งคลังภาพด้วยระบบ 300+ หมวดหมู่ละเอียด + ค้นพบหมวดหมู่อัตโนมัติใช่หรือไม่?\n\nระบบจะรันในพื้นหลังบนการ์ดจอ NVIDIA CUDA GPU โดยไม่กระทบผู้ใช้งาน"
+      )
+    ) {
+      return;
+    }
+    setReindexingAll(true);
+    try {
+      const res = await apiFetch<{ triggered: boolean; queued_count: number; mode: string }>(
+        "/api/v1/admin/vision/reindex-all",
+        {
+          method: "POST",
+          body: JSON.stringify({ mode: "smart" }),
+        }
+      );
+      pushToast({
+        title: "เริ่มจัดหมวดหมู่ใหม่ทั้งคลังภาพแล้ว",
+        description: `นำรูปภาพเข้าคิวจัดหมวดหมู่ใหม่ ${(res.data.queued_count ?? 0).toLocaleString("th-TH")} รูป + สแกนภาพใหม่ที่ยังค้างบน GPU`,
+        tone: "success",
+      });
+      await loadAll(true);
+    } catch (err) {
+      const msg = err instanceof ApiError ? err.message : "ไม่สามารถสั่งจัดหมวดหมู่ใหม่ทั้งคลังได้";
+      pushToast({ title: "สั่งงานไม่สำเร็จ", description: msg, tone: "error" });
+    } finally {
+      setReindexingAll(false);
+    }
+  };
 
   const handleTriggerScan = async () => {
     if (triggeringScan) return;
@@ -174,10 +261,42 @@ export default function AdminVisionAIPage() {
 
   const openEditor = (item: AdminVisionPhotoItem) => {
     setEditingPhoto(item);
-    setEditCategory(item.primary_category || ALL_CATEGORIES[0]);
+    setEditCategory(item.primary_category || overview?.categories?.[0]?.category || "ทั่วไป");
     setEditTagsText((item.tags || []).map((t) => t.tag).join(", "));
     setEditSummary(item.scene_summary || "");
   };
+
+  const categoryGroups = useMemo(() => {
+    const cats = overview?.categories ?? [];
+    const map = new Map<string, number>();
+    let autoCount = 0;
+    for (const c of cats) {
+      const g = c.group || "ทั่วไป";
+      map.set(g, (map.get(g) ?? 0) + 1);
+      if (c.is_auto_discovered) autoCount++;
+    }
+    return {
+      groups: Array.from(map.entries())
+        .map(([name, count]) => ({ name, count }))
+        .sort((a, b) => b.count - a.count),
+      autoCount,
+    };
+  }, [overview]);
+
+  const filteredOverviewCategories = useMemo(() => {
+    const cats = overview?.categories ?? [];
+    const q = catSearch.trim().toLowerCase();
+    return cats.filter((c) => {
+      if (catGroupTab === "__auto__" && !c.is_auto_discovered) return false;
+      if (catGroupTab !== "all" && catGroupTab !== "__auto__" && (c.group || "ทั่วไป") !== catGroupTab) {
+        return false;
+      }
+      if (q) {
+        return `${c.category} ${c.group || ""}`.toLowerCase().includes(q);
+      }
+      return true;
+    });
+  }, [overview, catSearch, catGroupTab]);
 
   const handleSaveEdit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -215,9 +334,11 @@ export default function AdminVisionAIPage() {
     }
   };
 
+  const outdatedPhotos = overview?.outdated_photos ?? 0;
+  const freshUpToDate = Math.max(0, (overview?.indexed_photos ?? 0) - outdatedPhotos);
   const pct =
     overview && overview.total_ready_photos > 0
-      ? Math.min(100, Math.round((overview.indexed_photos / overview.total_ready_photos) * 100))
+      ? Math.min(100, Math.round((freshUpToDate / overview.total_ready_photos) * 100))
       : 0;
   const items = list?.items ?? [];
   const total = list?.total ?? 0;
@@ -237,6 +358,24 @@ export default function AdminVisionAIPage() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          <Link
+            href="/admin/ai-stats"
+            className="inline-flex h-10 items-center gap-2 rounded-full bg-[var(--surface)] px-4 text-xs font-semibold text-[var(--text-primary)] ring-1 ring-[var(--hairline)] hover:bg-[var(--surface-subtle)]"
+          >
+            <BarChart3 className="h-3.5 w-3.5 text-[var(--accent-purple)]" />
+            <span>ดูสถิติ &amp; คำค้นหา AI</span>
+          </Link>
+
+          <button
+            type="button"
+            disabled={reindexingAll}
+            onClick={() => void handleReindexAll()}
+            className="inline-flex h-10 items-center gap-2 rounded-full bg-emerald-600 px-4 text-xs font-semibold text-white hover:bg-emerald-500 disabled:opacity-50"
+          >
+            <Wand2 className={cn("h-3.5 w-3.5", reindexingAll && "animate-spin")} />
+            <span>{reindexingAll ? "กำลังเริ่มจัดหมวดหมู่ใหม่..." : "จัดหมวดหมู่ใหม่ทั้งคลัง"}</span>
+          </button>
+
           <button
             type="button"
             disabled={triggeringScan}
@@ -259,40 +398,70 @@ export default function AdminVisionAIPage() {
         </div>
       </div>
 
-      {/* Mode Switcher: AI Usage Analytics vs Photo Context Catalog */}
-      <div className="inline-flex flex-wrap items-center gap-1.5 rounded-full bg-[var(--surface)] p-1.5 ring-1 ring-[var(--hairline)]">
-        <button
-          type="button"
-          onClick={() => setActiveTab("analytics")}
-          className={cn(
-            "inline-flex items-center gap-2 rounded-full px-4 py-2 text-xs font-semibold transition-colors",
-            activeTab === "analytics"
-              ? "bg-[var(--accent-purple)] text-white"
-              : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-          )}
-        >
-          <BarChart3 className="h-3.5 w-3.5" />
-          <span>สถิติและกราฟการใช้งาน AI (Face &amp; Vision)</span>
-        </button>
-        <button
-          type="button"
-          onClick={() => setActiveTab("catalog")}
-          className={cn(
-            "inline-flex items-center gap-2 rounded-full px-4 py-2 text-xs font-semibold transition-colors",
-            activeTab === "catalog"
-              ? "bg-[var(--accent-purple)] text-white"
-              : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-          )}
-        >
-          <Layers className="h-3.5 w-3.5" />
-          <span>จัดการบริบทภาพ &amp; แท็ก AI</span>
-        </button>
-      </div>
+      {/* Strict 2-Email Developer Face Mode Control Card */}
+      {canManageFaceDevMode && faceDevMode && (
+        <section className="rounded-3xl border border-emerald-500/35 bg-emerald-500/8 p-4 sm:p-5">
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+            <div className="flex items-start gap-3">
+              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-emerald-500/20 text-emerald-400">
+                <Code2 className="h-5 w-5" />
+              </div>
+              <div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <h2 className="text-sm font-bold text-[var(--text-primary)]">
+                    โหมดผู้พัฒนา AI ค้นหาใบหน้า (สำหรับ council@)
+                  </h2>
+                  <span
+                    className={cn(
+                      "rounded-full px-2.5 py-0.5 text-[10px] font-bold",
+                      faceDevMode.enabled
+                        ? "bg-emerald-500/20 text-emerald-400"
+                        : "bg-[var(--surface-subtle)] text-[var(--text-secondary)]"
+                    )}
+                  >
+                    {faceDevMode.enabled ? "โหมดผู้พัฒนา: เปิด" : "โหมดปกติ: ปิด"}
+                  </span>
+                </div>
+                <p className="mt-1 text-xs leading-relaxed text-[var(--text-secondary)]">
+                  {faceDevMode.enabled
+                    ? "เปิดใช้งานอยู่: บัญชี council@example.org สามารถค้นหาใบหน้าใครก็ได้ ตั้งชื่อเก็บหลายโปรไฟล์ใบหน้า และใช้โควตาสูงสุด 30 หน้า/เดือน (10 หน้า/สัปดาห์)"
+                    : "โหมดปกติ: บัญชี council@example.org ใช้โควตาเท่าคนทั่วไป (2 หน้า/เดือน, 1 หน้า/สัปดาห์) แต่ไม่ล็อก 1 หน้า/ไอดี (บัญชีผู้ใช้อื่นทุกคนยังล็อก Face-Lock ปกติเสมอ)"}
+                </p>
+                <p className="mt-1 flex items-center gap-1 text-[10px] text-emerald-400/90">
+                  <ShieldCheck className="h-3 w-3" />
+                  <span>
+                    สิทธิ์ควบคุมจำกัดเฉพาะ 2 อีเมลแอดมินระดับสูงเท่านั้น (council@ และ superadmin@example.org)
+                  </span>
+                </p>
+              </div>
+            </div>
 
-      {activeTab === "analytics" && <AIUsageAnalyticsPanel />}
+            <button
+              type="button"
+              disabled={togglingFaceDevMode}
+              onClick={() => void handleToggleFaceDevMode()}
+              className={cn(
+                "inline-flex h-10 shrink-0 items-center justify-center gap-2 rounded-full px-5 text-xs font-semibold text-white transition-colors disabled:opacity-50",
+                faceDevMode.enabled
+                  ? "bg-amber-600 hover:bg-amber-500"
+                  : "bg-emerald-600 hover:bg-emerald-500"
+              )}
+            >
+              <Code2 className="h-3.5 w-3.5" />
+              <span>
+                {togglingFaceDevMode
+                  ? "กำลังบันทึก..."
+                  : faceDevMode.enabled
+                    ? "ปิดโหมดผู้พัฒนา (กลับโหมดปกติ)"
+                    : "เปิดโหมดผู้พัฒนา (30 หน้า/เดือน)"}
+              </span>
+            </button>
+          </div>
+        </section>
+      )}
 
-      {activeTab === "catalog" && (
-        <div className="space-y-6">
+      {/* Dedicated Photo Context & 300+ Category Catalog */}
+      <div className="space-y-6">
 
       {/* Live Engine Card */}
       <section className="rounded-3xl border border-[var(--accent-purple)]/30 bg-[var(--surface)] p-5">
@@ -306,8 +475,14 @@ export default function AdminVisionAIPage() {
                 {overview?.model || "google/siglip-base-patch16-256-multilingual"}
               </p>
               <p className="text-[11px] text-[var(--text-secondary)]">
-                อุปกรณ์ประมวลผล: {overview?.device || "กำลังเริ่มต้น..."} • ชุดแท็กบริบทโรงเรียน{" "}
-                {overview?.taxonomy_size || 43} แท็ก
+                อุปกรณ์ประมวลผล: {overview?.device || "กำลังเริ่มต้น..."} • โครงสร้างหมวดหมู่{" "}
+                <span className="font-semibold text-[var(--text-primary)]">
+                  {overview?.taxonomy_size || 315} แนวคิดละเอียด
+                </span>{" "}
+                ({overview?.curated_count || 195} หมวดหลัก + {overview?.dynamic_count || 120} หมวดค้นพบอัตโนมัติ) • รุ่น{" "}
+                <code className="rounded bg-[var(--surface-subtle)] px-1.5 py-0.5 text-[10px]">
+                  {overview?.taxonomy_version || "v3_granular_300"}
+                </code>
               </p>
             </div>
           </div>
@@ -329,10 +504,10 @@ export default function AdminVisionAIPage() {
         <div className="mt-4">
           <div className="flex items-center justify-between text-xs">
             <span className="font-medium text-[var(--text-secondary)]">
-              ความคืบหน้าการวิเคราะห์บริบทคลังภาพทั้งหมด
+              ความคืบหน้าการจัดหมวดหมู่ละเอียดรุ่นล่าสุดทั้งคลังภาพ
             </span>
             <span className="tabular-nums font-bold text-[var(--text-primary)]">
-              {(overview?.indexed_photos ?? 0).toLocaleString("th-TH")} /{" "}
+              {freshUpToDate.toLocaleString("th-TH")} /{" "}
               {(overview?.total_ready_photos ?? 0).toLocaleString("th-TH")} รูป ({pct}%)
             </span>
           </div>
@@ -345,9 +520,20 @@ export default function AdminVisionAIPage() {
           <div className="tabular-nums mt-2.5 flex flex-wrap items-center gap-4 text-[11px] text-[var(--text-secondary)]">
             <span className="inline-flex items-center gap-1 text-emerald-400">
               <CheckCircle2 className="h-3.5 w-3.5" />
-              วิเคราะห์แล้ว {(overview?.indexed_photos ?? 0).toLocaleString("th-TH")} รูป
+              อัปเดตหมวดใหม่แล้ว {freshUpToDate.toLocaleString("th-TH")} รูป
             </span>
-            <span>รอคิววิเคราะห์ {(overview?.remaining_photos ?? 0).toLocaleString("th-TH")} รูป</span>
+            {outdatedPhotos > 0 && (
+              <span className="text-amber-400">
+                กำลังจัดหมวดหมู่ใหม่ {outdatedPhotos.toLocaleString("th-TH")} รูป
+              </span>
+            )}
+            <span>รอสแกนบน GPU {(overview?.remaining_photos ?? 0).toLocaleString("th-TH")} รูป</span>
+            <span className="text-[var(--accent-purple-text)]">
+              พบ {(overview?.active_category_count ?? overview?.categories?.length ?? 0).toLocaleString("th-TH")} หมวดหมู่ใช้งานจริง
+              {(overview?.auto_discovered_categories ?? 0) > 0
+                ? ` (AI ค้นพบใหม่ ${overview?.auto_discovered_categories} หมวด)`
+                : ""}
+            </span>
             {(overview?.failed_photos ?? 0) > 0 && (
               <span className="text-[var(--accent-rose)]">
                 ผิดพลาด {overview?.failed_photos} รูป
@@ -356,13 +542,77 @@ export default function AdminVisionAIPage() {
           </div>
         </div>
 
-        {/* Category Distribution Pills */}
+        {/* Category Distribution Pills (Dynamic 300+ Searchable & Grouped) */}
         {overview && overview.categories && overview.categories.length > 0 && (
           <div className="mt-4 border-t border-[var(--hairline)] pt-4">
-            <p className="mb-2 flex items-center gap-1.5 text-[11px] font-semibold text-[var(--text-secondary)]">
-              <Layers className="h-3.5 w-3.5 text-[var(--accent-purple)]" />
-              <span>หมวดหมู่ที่ AI จัดกลุ่มอัตโนมัติ (คลิกเพื่อกรอง)</span>
-            </p>
+            <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
+              <p className="flex items-center gap-1.5 text-[11px] font-semibold text-[var(--text-secondary)]">
+                <Layers className="h-3.5 w-3.5 text-[var(--accent-purple)]" />
+                <span>
+                  หมวดหมู่ที่ AI แยกบริบทอัตโนมัติ ({overview.categories.length} หมวดหมู่ • คลิกเพื่อกรอง)
+                </span>
+              </p>
+              <div className="relative w-full sm:w-64">
+                <Search className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-[var(--text-muted)]" />
+                <input
+                  type="search"
+                  value={catSearch}
+                  onChange={(e) => {
+                    setCatSearch(e.target.value);
+                    if (e.target.value.trim()) setCatsExpanded(true);
+                  }}
+                  placeholder="กรองชื่อหมวดหมู่..."
+                  className="h-8 w-full rounded-full border border-[var(--hairline)] bg-[var(--surface-subtle)] pr-3 pl-8 text-[11px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--accent-purple)] focus:outline-none"
+                />
+              </div>
+            </div>
+
+            {categoryGroups.groups.length > 1 && (
+              <div className="mb-2.5 flex gap-1.5 overflow-x-auto pb-1">
+                <button
+                  type="button"
+                  onClick={() => setCatGroupTab("all")}
+                  className={cn(
+                    "shrink-0 rounded-full px-2.5 py-1 text-[11px] font-medium transition-colors",
+                    catGroupTab === "all"
+                      ? "bg-[var(--accent-purple)] text-white"
+                      : "bg-[var(--surface-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                  )}
+                >
+                  ทุกกลุ่ม ({overview.categories.length})
+                </button>
+                {categoryGroups.autoCount > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setCatGroupTab("__auto__")}
+                    className={cn(
+                      "shrink-0 rounded-full px-2.5 py-1 text-[11px] font-medium transition-colors",
+                      catGroupTab === "__auto__"
+                        ? "bg-emerald-500 text-white"
+                        : "bg-emerald-500/12 text-emerald-400 hover:bg-emerald-500/20"
+                    )}
+                  >
+                    AI ค้นพบอัตโนมัติ ({categoryGroups.autoCount})
+                  </button>
+                )}
+                {categoryGroups.groups.map((g) => (
+                  <button
+                    key={g.name}
+                    type="button"
+                    onClick={() => setCatGroupTab(g.name)}
+                    className={cn(
+                      "shrink-0 rounded-full px-2.5 py-1 text-[11px] font-medium transition-colors",
+                      catGroupTab === g.name
+                        ? "bg-[var(--accent-purple)] text-white"
+                        : "bg-[var(--surface-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                    )}
+                  >
+                    {g.name} ({g.count})
+                  </button>
+                ))}
+              </div>
+            )}
+
             <div className="flex flex-wrap gap-1.5">
               <button
                 type="button"
@@ -379,7 +629,10 @@ export default function AdminVisionAIPage() {
               >
                 ทุกหมวดหมู่
               </button>
-              {overview.categories.map((c) => (
+              {(catsExpanded || catSearch.trim() !== ""
+                ? filteredOverviewCategories
+                : filteredOverviewCategories.slice(0, 24)
+              ).map((c) => (
                 <button
                   key={c.category}
                   type="button"
@@ -391,7 +644,9 @@ export default function AdminVisionAIPage() {
                     "tabular-nums inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-[11px] font-medium transition-colors",
                     categoryFilter === c.category
                       ? "border-[var(--accent-purple)] bg-[var(--accent-purple)] text-white"
-                      : "border-[var(--hairline)] bg-[var(--surface-subtle)] text-[var(--text-primary)] hover:bg-[var(--surface-hover)]"
+                      : c.is_auto_discovered
+                        ? "border-emerald-500/35 bg-emerald-500/10 text-[var(--text-primary)] hover:bg-emerald-500/20"
+                        : "border-[var(--hairline)] bg-[var(--surface-subtle)] text-[var(--text-primary)] hover:bg-[var(--surface-hover)]"
                   )}
                 >
                   <span>{c.category}</span>
@@ -399,6 +654,18 @@ export default function AdminVisionAIPage() {
                 </button>
               ))}
             </div>
+
+            {filteredOverviewCategories.length > 24 && !catSearch.trim() && (
+              <button
+                type="button"
+                onClick={() => setCatsExpanded((v) => !v)}
+                className="mt-2.5 text-xs font-semibold text-[var(--accent-purple)] hover:underline"
+              >
+                {catsExpanded
+                  ? "ย่อรายการหมวดหมู่"
+                  : `แสดงหมวดหมู่ทั้งหมดอีก ${filteredOverviewCategories.length - 24} หมวดหมู่`}
+              </button>
+            )}
           </div>
         )}
       </section>
@@ -429,6 +696,7 @@ export default function AdminVisionAIPage() {
         >
           <option value="all">ทุกสถานะ</option>
           <option value="indexed">วิเคราะห์แล้ว</option>
+          <option value="auto_discovered">AI ค้นพบหมวดหมู่อัตโนมัติ</option>
           <option value="unindexed">รอคิววิเคราะห์</option>
           <option value="failed">วิเคราะห์ผิดพลาด</option>
         </select>
@@ -470,7 +738,14 @@ export default function AdminVisionAIPage() {
                     #{item.short_code}
                   </span>
                   {item.primary_category && (
-                    <span className="rounded-full bg-[var(--accent-purple)]/90 px-2.5 py-0.5 text-[10px] font-semibold text-white backdrop-blur-sm">
+                    <span
+                      className={cn(
+                        "rounded-full px-2.5 py-0.5 text-[10px] font-semibold text-white backdrop-blur-sm",
+                        item.is_auto_discovered
+                          ? "bg-emerald-600/90"
+                          : "bg-[var(--accent-purple)]/90"
+                      )}
+                    >
                       {item.primary_category}
                     </span>
                   )}
@@ -617,19 +892,21 @@ export default function AdminVisionAIPage() {
 
             <div>
               <label className="text-xs font-semibold text-[var(--text-primary)]">
-                หมวดหมู่หลัก
+                หมวดหมู่หลัก (เลือกจากรายการหรือพิมพ์ชื่อหมวดใหม่ได้ทันที)
               </label>
-              <select
+              <input
+                type="text"
+                list="ai-dynamic-categories-list"
                 value={editCategory}
                 onChange={(e) => setEditCategory(e.target.value)}
-                className="mt-1.5 h-10 w-full rounded-xl border border-[var(--hairline)] bg-[var(--surface-subtle)] px-3 text-xs text-[var(--text-primary)]"
-              >
-                {ALL_CATEGORIES.map((c) => (
-                  <option key={c} value={c}>
-                    {c}
-                  </option>
+                placeholder="พิมพ์หรือเลือกหมวดหมู่..."
+                className="mt-1.5 h-10 w-full rounded-xl border border-[var(--hairline)] bg-[var(--surface-subtle)] px-3 text-xs text-[var(--text-primary)] focus:border-[var(--accent-purple)] focus:outline-none"
+              />
+              <datalist id="ai-dynamic-categories-list">
+                {(overview?.categories ?? []).map((c) => (
+                  <option key={c.category} value={c.category} />
                 ))}
-              </select>
+              </datalist>
             </div>
 
             <div>
@@ -677,8 +954,7 @@ export default function AdminVisionAIPage() {
           </form>
         </div>
       )}
-        </div>
-      )}
+      </div>
     </div>
   );
 }

@@ -12,7 +12,6 @@
  *   GitHub: https://github.com/Choke7850
  * ==============================================================================
  */
-
 package service
 
 import (
@@ -37,7 +36,7 @@ type WorkerPipeline struct {
 	photos   *repository.PhotoRepo
 	jobs     *repository.JobRepo
 	fs       *storage.TieredFS
-	vips     *imaging.VipsProcessor
+	vips     imaging.ImageProcessor
 	archiver *HDDArchiver
 	loc      *time.Location
 	log      *slog.Logger
@@ -48,7 +47,7 @@ func NewWorkerPipeline(
 	photos *repository.PhotoRepo,
 	jobs *repository.JobRepo,
 	fs *storage.TieredFS,
-	vips *imaging.VipsProcessor,
+	vips imaging.ImageProcessor,
 	log *slog.Logger,
 ) *WorkerPipeline {
 	loc, err := time.LoadLocation(cfg.AppTimezone)
@@ -94,21 +93,55 @@ func (p *WorkerPipeline) ProcessJob(ctx context.Context, job *domain.ImageJob) e
 		return p.failPermanent(ctx, job, "magic bytes validation failed: "+magicErr.Error())
 	}
 
-	// Stage 2: SHA-256 Deduplication
+	// Stage 2: Per-Album SHA-256 Deduplication + Single-Copy Cross-Album Media Reuse
 	fileHash, _, err := storage.ComputeFileSHA256(stagingAbs)
 	if err != nil {
 		return p.failRetryable(ctx, job, "compute sha256: "+err.Error())
 	}
-	dup, err := p.photos.ExistsByFileHash(ctx, fileHash, job.PhotoID)
+	albumID, err := p.photos.GetAlbumIDByPhotoID(ctx, job.PhotoID)
 	if err != nil {
-		return p.failRetryable(ctx, job, "check duplicate hash: "+err.Error())
+		return p.failRetryable(ctx, job, "load photo album: "+err.Error())
 	}
-	if dup {
+	dupInAlbum, err := p.photos.ExistsByFileHashInAlbum(ctx, albumID, fileHash, job.PhotoID)
+	if err != nil {
+		return p.failRetryable(ctx, job, "check duplicate hash in album: "+err.Error())
+	}
+	if dupInAlbum {
 		p.fs.RemoveStaging(job.StagingPath)
 		if err := p.photos.MarkDuplicateDeleted(ctx, job.PhotoID, job.ID); err != nil {
 			return err
 		}
-		p.log.Info("skipped duplicate photo upload", "photo_id", job.PhotoID, "job_id", job.ID)
+		p.log.Info("skipped duplicate photo upload in same album", "photo_id", job.PhotoID, "album_id", albumID, "job_id", job.ID)
+		return nil
+	}
+
+	// If an identical photo already exists in ANOTHER album, reuse its single canonical media files
+	// on SSD/HDD with zero duplicate storage and instant completion.
+	if canonical, cErr := p.photos.FindCanonicalByFileHash(ctx, fileHash, job.PhotoID); cErr == nil && canonical != nil {
+		if err := p.photos.MarkReadyWithJobDone(ctx, repository.ProcessedPhotoUpdate{
+			PhotoID:      job.PhotoID,
+			JobID:        job.ID,
+			FileHash:     canonical.FileHash,
+			MimeType:     canonical.MimeType,
+			OriginalPath: canonical.OriginalPath,
+			PreviewPath:  canonical.PreviewPath,
+			ThumbPath:    canonical.ThumbPath,
+			BlurHash:     canonical.BlurHash,
+			Width:        canonical.Width,
+			Height:       canonical.Height,
+			CameraModel:  canonical.CameraModel,
+			LensModel:    canonical.LensModel,
+			TakenAt:      canonical.TakenAt,
+		}); err != nil {
+			var pgErr *pgconn.PgError
+			if errors.As(err, &pgErr) && pgErr.Code == "23505" {
+				p.fs.RemoveStaging(job.StagingPath)
+				return p.photos.MarkDuplicateDeleted(ctx, job.PhotoID, job.ID)
+			}
+			return p.failRetryable(ctx, job, "commit canonical reused photo: "+err.Error())
+		}
+		p.fs.RemoveStaging(job.StagingPath)
+		p.log.Info("linked cross-album photo to canonical media copy", "photo_id", job.PhotoID, "album_id", albumID, "job_id", job.ID)
 		return nil
 	}
 
@@ -133,8 +166,8 @@ func (p *WorkerPipeline) ProcessJob(ctx context.Context, job *domain.ImageJob) e
 		return p.failPermanent(ctx, job, "resolve original path: "+err.Error())
 	}
 
-	// Prefer Primary SSD write-back cache for parallel zero-stall ingestion,
-	// falling back to direct Archive HDD write only if SSD free space drops below 10 GiB.
+	// Prefer Samsung PM883 SSD write-back cache for parallel zero-stall ingestion,
+	// falling back to direct Exos HDD write only if SSD free space drops below 10 GiB.
 	const minSSDCacheFreeBytes uint64 = 10 * 1024 * 1024 * 1024
 	useSSDCache := false
 	var targetOrigAbs string
@@ -154,7 +187,7 @@ func (p *WorkerPipeline) ProcessJob(ctx context.Context, job *domain.ImageJob) e
 		return p.failRetryable(ctx, job, "libvips processing failed: "+err.Error())
 	}
 
-	// Copy validated original from SSD staging -> Primary SSD originals_cache (or HDD fallback), preserving staging until DB commit succeeds
+	// Copy validated original from SSD staging -> PM883 originals_cache (or HDD fallback), preserving staging until DB commit succeeds
 	if err := copyFileAtomic(stagingAbs, targetOrigAbs); err != nil {
 		_ = os.Remove(thumbAbs)
 		_ = os.Remove(previewAbs)

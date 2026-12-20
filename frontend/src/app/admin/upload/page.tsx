@@ -14,7 +14,6 @@
  *   GitHub: https://github.com/Choke7850
  * ==============================================================================
  */
-
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { UploadCloud, FolderPlus, Camera, ExternalLink, Search, FileArchive } from "lucide-react";
 import Link from "next/link";

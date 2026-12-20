@@ -14,12 +14,12 @@
  *   GitHub: https://github.com/Choke7850
  * ==============================================================================
  */
-
 import { useCallback, useEffect, useRef, useState } from "react";
 import { apiFetch, ApiError } from "@/lib/api-client";
+import { AUTO_LIKE_EVENT } from "@/lib/smart-download";
 import { useAuth } from "@/hooks/use-auth";
 import { useToast } from "@/components/ui/toast-provider";
-import type { PhotoCard } from "@/types/api";
+import { isMonitorAccount, type PhotoCard } from "@/types/api";
 
 interface EngagementMineResponse {
     liked_ids: string[];
@@ -36,6 +36,7 @@ const COUNT_BATCH_SIZE = 250;
 export function usePhotoEngagement(photoIds?: string[]) {
     const { user, loginWithGoogle } = useAuth();
     const { pushToast } = useToast();
+    const monitorOnly = isMonitorAccount(user);
 
     const [likedIds, setLikedIds] = useState<Set<string>>(new Set());
     const [favoritedIds, setFavoritedIds] = useState<Set<string>>(new Set());
@@ -47,15 +48,17 @@ export function usePhotoEngagement(photoIds?: string[]) {
     photoIdsRef.current = photoIds ?? [];
 
     const refreshMine = useCallback(() => {
+        if (monitorOnly) return;
         apiFetch<EngagementMineResponse>("/api/v1/engagement/mine")
             .then((res) => {
                 setLikedIds(new Set(res.data?.liked_ids ?? []));
                 setFavoritedIds(new Set(res.data?.favorited_ids ?? []));
             })
             .catch(() => { });
-    }, []);
+    }, [monitorOnly]);
 
     const refreshCounts = useCallback(async () => {
+        if (monitorOnly) return;
         if (typeof document !== "undefined" && document.visibilityState !== "visible") {
             return;
         }
@@ -106,14 +109,66 @@ export function usePhotoEngagement(photoIds?: string[]) {
             }
             return changed ? next : prev;
         });
-    }, []);
+    }, [monitorOnly]);
 
     useEffect(() => {
+        if (monitorOnly) return;
         refreshMine();
-    }, [refreshMine, user?.id]);
+    }, [monitorOnly, refreshMine, user?.id]);
+
+    // Immediately reflect backend auto-likes triggered by single or ZIP downloads
+    useEffect(() => {
+        if (typeof window === "undefined" || monitorOnly) return;
+        let syncTimer: number | null = null;
+
+        const onAutoLiked = (ev: Event) => {
+            const ids = (ev as CustomEvent<{ photoIds?: string[] }>).detail?.photoIds ?? [];
+            if (ids.length === 0) return;
+
+            setLikedIds((prev) => {
+                const newlyAdded: string[] = [];
+                const next = new Set(prev);
+                for (const id of ids) {
+                    if (!next.has(id)) {
+                        next.add(id);
+                        newlyAdded.push(id);
+                    }
+                }
+                if (newlyAdded.length === 0) return prev;
+
+                setLikeCounts((prevCounts) => {
+                    const nextCounts = new Map(prevCounts);
+                    for (const id of newlyAdded) {
+                        const base = nextCounts.get(id);
+                        if (typeof base === "number") {
+                            nextCounts.set(id, base + 1);
+                        }
+                    }
+                    return nextCounts;
+                });
+                return next;
+            });
+
+            if (syncTimer !== null) window.clearTimeout(syncTimer);
+            syncTimer = window.setTimeout(() => {
+                refreshMine();
+                void refreshCounts();
+                syncTimer = window.setTimeout(() => {
+                    void refreshCounts();
+                }, 1400);
+            }, 350);
+        };
+
+        window.addEventListener(AUTO_LIKE_EVENT, onAutoLiked);
+        return () => {
+            if (syncTimer !== null) window.clearTimeout(syncTimer);
+            window.removeEventListener(AUTO_LIKE_EVENT, onAutoLiked);
+        };
+    }, [monitorOnly, refreshCounts, refreshMine]);
 
     // Live auto-refresh of like/favorite counts every 15 seconds (pauses when tab is hidden)
     useEffect(() => {
+        if (monitorOnly) return;
         const timer = window.setInterval(() => {
             void refreshCounts();
         }, POLL_INTERVAL_MS);
@@ -129,7 +184,7 @@ export function usePhotoEngagement(photoIds?: string[]) {
             window.clearInterval(timer);
             document.removeEventListener("visibilitychange", onVisibilityChange);
         };
-    }, [refreshCounts]);
+    }, [monitorOnly, refreshCounts]);
 
     const isLiked = useCallback((id: string) => likedIds.has(id), [likedIds]);
     const isFavorited = useCallback((id: string) => favoritedIds.has(id), [favoritedIds]);
@@ -213,7 +268,7 @@ export function usePhotoEngagement(photoIds?: string[]) {
             if (!user) {
                 pushToast({
                     title: "กรุณาเข้าสู่ระบบเพื่อบันทึกรายการโปรด",
-                    description: "เข้าสู่ระบบด้วยอีเมลโรงเรียน (@school.example.edu) เพื่อเก็บภาพไว้ดูหรือดาวน์โหลดภายหลัง",
+                    description: "เข้าสู่ระบบด้วยอีเมลโรงเรียน (@school.edu) เพื่อเก็บภาพไว้ดูหรือดาวน์โหลดภายหลัง",
                     tone: "info",
                     actionLabel: "เข้าสู่ระบบ",
                     onAction: () => loginWithGoogle(),

@@ -14,9 +14,8 @@
  *   GitHub: https://github.com/Choke7850
  * ==============================================================================
  */
-
 import { useEffect, useMemo, useState } from "react";
-import { Calendar, Clock, Camera, Maximize2, ArrowUpDown, Search, RotateCcw, Sparkles } from "lucide-react";
+import { Calendar, Clock, Camera, FolderOpen, Maximize2, ArrowUpDown, Search, RotateCcw, Sparkles } from "lucide-react";
 import { AdaptiveSheet } from "@/components/ui/adaptive-sheet";
 import { apiFetch } from "@/lib/api-client";
 import { formatThaiDatePill } from "@/lib/date-bkk";
@@ -37,12 +36,26 @@ const TIME_PRESETS = [
 ];
 
 const SORT_OPTIONS: { value: SortOrder; label: string }[] = [
+  { value: "for_you", label: "✨ สำหรับคุณ (AI แนะนำตามสไตล์การดู)" },
   { value: "newest_taken", label: "ถ่ายล่าสุดก่อน" },
   { value: "trending", label: "กำลังมาแรง (ยอดฮิต)" },
   { value: "most_liked", label: "ยอดถูกใจสูงสุด" },
   { value: "most_downloaded", label: "ยอดดาวน์โหลดสูงสุด" },
   { value: "oldest_taken", label: "เรียงตามเวลาจริง (เช้า → เย็น)" },
   { value: "recently_uploaded", label: "อัปโหลดเข้าระบบล่าสุด" },
+];
+
+const QUICK_TOPIC_SUGGESTIONS = [
+  "วิ่งแข่ง",
+  "ขบวนพาเหรด",
+  "เชียร์ลีดเดอร์",
+  "สแตนด์เชียร์",
+  "วงดนตรี",
+  "มอบรางวัล",
+  "ชุดไทย",
+  "พอร์ตเทรต",
+  "กลุ่มเพื่อน",
+  "สภานักเรียน",
 ];
 
 interface FilterPanelProps {
@@ -63,6 +76,10 @@ export function FilterPanel({
   onResetAll,
 }: FilterPanelProps) {
   const [photogQuery, setPhotogQuery] = useState("");
+  const [albumQuery, setAlbumQuery] = useState("");
+  const [aiCatQuery, setAiCatQuery] = useState("");
+  const [aiGroupFilter, setAiGroupFilter] = useState("all");
+  const [aiCatsExpanded, setAiCatsExpanded] = useState(false);
   const [visionStatus, setVisionStatus] = useState<PublicVisionStatus | null>(null);
 
   useEffect(() => {
@@ -89,6 +106,53 @@ export function FilterPanel({
     if (!q) return list;
     return list.filter((p) => p.display_name.toLowerCase().includes(q));
   }, [facets, photogQuery]);
+
+  const filteredAlbums = useMemo(() => {
+    const list = facets?.albums ?? [];
+    const q = albumQuery.trim().toLowerCase();
+    if (!q) return list;
+    return list.filter((a) => a.title.toLowerCase().includes(q));
+  }, [facets, albumQuery]);
+
+  const toggleAlbum = (slug: string) => {
+    const exists = filters.albums.includes(slug);
+    onPatch({
+      albums: exists
+        ? filters.albums.filter((x) => x !== slug)
+        : [...filters.albums, slug],
+    });
+  };
+
+  const aiCategoryGroups = useMemo(() => {
+    const cats = visionStatus?.categories ?? [];
+    const map = new Map<string, number>();
+    let autoCount = 0;
+    for (const c of cats) {
+      const g = c.group || "ทั่วไป";
+      map.set(g, (map.get(g) ?? 0) + 1);
+      if (c.is_auto_discovered) autoCount++;
+    }
+    const groups = Array.from(map.entries())
+      .map(([name, count]) => ({ name, count }))
+      .sort((a, b) => b.count - a.count);
+    return { groups, autoCount };
+  }, [visionStatus]);
+
+  const filteredAICategories = useMemo(() => {
+    const cats = visionStatus?.categories ?? [];
+    const q = aiCatQuery.trim().toLowerCase();
+    return cats.filter((c) => {
+      if (aiGroupFilter === "__auto__" && !c.is_auto_discovered) return false;
+      if (aiGroupFilter !== "all" && aiGroupFilter !== "__auto__" && (c.group || "ทั่วไป") !== aiGroupFilter) {
+        return false;
+      }
+      if (q) {
+        const hay = `${c.category} ${c.group || ""}`.toLowerCase();
+        return hay.includes(q);
+      }
+      return true;
+    });
+  }, [visionStatus, aiCatQuery, aiGroupFilter]);
 
   const startHour = filters.timeFrom ? Number(filters.timeFrom.split(":")[0]) : 0;
   const endHour = filters.timeTo ? Number(filters.timeTo.split(":")[0]) : 23;
@@ -129,15 +193,197 @@ export function FilterPanel({
       }
     >
       <div className="space-y-6">
-        {/* 0. AI Context Category (Multilingual Vision AI Auto-Categorization) */}
+        {/* 0A. Album / Sub-Event Filter (Easy mobile & desktop selection when event has many albums) */}
+        {facets && facets.albums && facets.albums.length > 0 && (
+          <section>
+            <div className="mb-2 flex items-center justify-between gap-2">
+              <h3 className="flex items-center gap-2 text-xs font-semibold tracking-wide text-[var(--text-secondary)] uppercase">
+                <FolderOpen className="h-3.5 w-3.5 text-[var(--accent-purple)]" />
+                อัลบั้ม / งานย่อย ({facets.albums.length})
+              </h3>
+              {filters.albums.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => onPatch({ albums: [] })}
+                  className="text-[11px] font-semibold text-[var(--accent-purple)] hover:underline"
+                >
+                  ล้างอัลบั้ม ({filters.albums.length})
+                </button>
+              )}
+            </div>
+            {facets.albums.length > 5 && (
+              <div className="relative mb-2">
+                <Search className="pointer-events-none absolute top-1/2 left-3 h-3.5 w-3.5 -translate-y-1/2 text-[var(--text-muted)]" />
+                <input
+                  type="text"
+                  value={albumQuery}
+                  onChange={(e) => setAlbumQuery(e.target.value)}
+                  placeholder="ค้นหาชื่ออัลบั้ม..."
+                  className="h-9 w-full rounded-xl border border-[var(--hairline)] bg-[var(--surface)] pr-3 pl-8 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--accent-purple)] focus:outline-none"
+                />
+              </div>
+            )}
+            <div className="max-h-52 space-y-1 overflow-y-auto rounded-2xl border border-[var(--hairline)] bg-[var(--surface)] p-1.5">
+              <button
+                type="button"
+                onClick={() => onPatch({ albums: [] })}
+                className={cn(
+                  "flex w-full items-center justify-between rounded-xl px-3 py-2 text-xs transition-colors",
+                  filters.albums.length === 0
+                    ? "bg-[var(--accent-purple)] font-semibold text-white"
+                    : "text-[var(--text-primary)] hover:bg-[var(--surface-subtle)]"
+                )}
+              >
+                <span>ทุกอัลบั้มในกิจกรรมนี้</span>
+                <span className="tabular-nums shrink-0 opacity-80">
+                  {facets.albums.reduce((s, a) => s + a.photo_count, 0).toLocaleString("th-TH")}
+                </span>
+              </button>
+              {filteredAlbums.map((al) => {
+                const active = filters.albums.includes(al.slug);
+                return (
+                  <button
+                    key={al.id}
+                    type="button"
+                    onClick={() => toggleAlbum(al.slug)}
+                    className={cn(
+                      "flex w-full items-center justify-between gap-2 rounded-xl px-3 py-2 text-left text-xs transition-colors",
+                      active
+                        ? "bg-[var(--accent-purple)] font-semibold text-white"
+                        : "text-[var(--text-primary)] hover:bg-[var(--surface-subtle)]"
+                    )}
+                  >
+                    <span className="truncate">{al.title}</span>
+                    <span className="tabular-nums shrink-0 opacity-75">
+                      {al.photo_count.toLocaleString("th-TH")}
+                    </span>
+                  </button>
+                );
+              })}
+              {filteredAlbums.length === 0 && (
+                <p className="py-3 text-center text-xs text-[var(--text-muted)]">
+                  ไม่พบอัลบั้มที่ตรงกับ &ldquo;{albumQuery}&rdquo;
+                </p>
+              )}
+            </div>
+          </section>
+        )}
+
+        {/* 0B. Topic / Keyword Relevance Filter */}
+        <section>
+          <h3 className="mb-2 flex items-center gap-2 text-xs font-semibold tracking-wide text-[var(--text-secondary)] uppercase">
+            <Search className="h-3.5 w-3.5 text-[var(--accent-purple)]" />
+            กรองด้วยข้อความ / หัวข้อที่เกี่ยวข้อง
+          </h3>
+          <div className="relative mb-2">
+            <Search className="pointer-events-none absolute top-1/2 left-3 h-3.5 w-3.5 -translate-y-1/2 text-[var(--text-muted)]" />
+            <input
+              type="text"
+              value={filters.q}
+              onChange={(e) => onPatch({ q: e.target.value })}
+              placeholder="พิมพ์หัวข้อ เช่น วิ่งแข่ง, ชุดไทย, คณะสีแดง, มอบรางวัล..."
+              className="h-10 w-full rounded-xl border border-[var(--hairline)] bg-[var(--surface)] pr-3 pl-9 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--accent-purple)] focus:outline-none"
+            />
+          </div>
+          <div className="flex flex-wrap gap-1.5">
+            {QUICK_TOPIC_SUGGESTIONS.map((topic) => {
+              const active = filters.q.trim() === topic;
+              return (
+                <button
+                  key={topic}
+                  type="button"
+                  onClick={() => onPatch({ q: active ? "" : topic })}
+                  className={cn(
+                    "rounded-full border px-2.5 py-1 text-[11px] font-medium transition-colors",
+                    active
+                      ? "border-[var(--accent-purple)] bg-[var(--accent-purple)] text-white"
+                      : "border-[var(--hairline)] bg-[var(--surface-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                  )}
+                >
+                  #{topic}
+                </button>
+              );
+            })}
+          </div>
+        </section>
+
+        {/* 0. AI Context Category (300+ Granular Multilingual Vision AI Categories + Auto-Discovered) */}
         {visionStatus && visionStatus.categories && visionStatus.categories.length > 0 && (
           <section>
-            <h3 className="mb-2.5 flex items-center gap-2 text-xs font-semibold tracking-wide text-[var(--text-secondary)] uppercase">
-              <Sparkles className="h-3.5 w-3.5 text-[var(--accent-purple)]" />
-              หมวดหมู่บริบทภาพ (จัดกลุ่มด้วย AI)
-            </h3>
+            <div className="mb-2 flex items-center justify-between gap-2">
+              <h3 className="flex items-center gap-2 text-xs font-semibold tracking-wide text-[var(--text-secondary)] uppercase">
+                <Sparkles className="h-3.5 w-3.5 text-[var(--accent-purple)]" />
+                หมวดหมู่บริบทภาพ AI
+              </h3>
+              <span className="tabular-nums rounded-full bg-[var(--accent-purple-soft)] px-2 py-0.5 text-[10px] font-semibold text-[var(--accent-purple-text)]">
+                {visionStatus.categories.length} หมวดหมู่
+              </span>
+            </div>
+
+            {/* Category search input */}
+            <div className="relative mb-2">
+              <Search className="pointer-events-none absolute top-1/2 left-3 h-3.5 w-3.5 -translate-y-1/2 text-[var(--text-muted)]" />
+              <input
+                type="text"
+                value={aiCatQuery}
+                onChange={(e) => {
+                  setAiCatQuery(e.target.value);
+                  if (e.target.value.trim()) setAiCatsExpanded(true);
+                }}
+                placeholder="ค้นหาหมวดหมู่ เช่น วิ่งแข่ง, ชุดไทย, เชียร์ลีดเดอร์, วงดนตรี..."
+                className="h-9 w-full rounded-xl border border-[var(--hairline)] bg-[var(--surface)] pr-3 pl-8 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--accent-purple)] focus:outline-none"
+              />
+            </div>
+
+            {/* Macro-group quick tabs */}
+            {aiCategoryGroups.groups.length > 1 && (
+              <div className="mb-2.5 flex gap-1.5 overflow-x-auto pb-1">
+                <button
+                  type="button"
+                  onClick={() => setAiGroupFilter("all")}
+                  className={cn(
+                    "shrink-0 rounded-full px-2.5 py-1 text-[11px] font-medium transition-colors",
+                    aiGroupFilter === "all"
+                      ? "bg-[var(--accent-purple)] text-white"
+                      : "bg-[var(--surface-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                  )}
+                >
+                  ทั้งหมด
+                </button>
+                {aiCategoryGroups.autoCount > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setAiGroupFilter("__auto__")}
+                    className={cn(
+                      "shrink-0 rounded-full px-2.5 py-1 text-[11px] font-medium transition-colors",
+                      aiGroupFilter === "__auto__"
+                        ? "bg-emerald-500 text-white"
+                        : "bg-emerald-500/12 text-emerald-400 hover:bg-emerald-500/20"
+                    )}
+                  >
+                    AI ค้นพบเพิ่ม ({aiCategoryGroups.autoCount})
+                  </button>
+                )}
+                {aiCategoryGroups.groups.map((g) => (
+                  <button
+                    key={g.name}
+                    type="button"
+                    onClick={() => setAiGroupFilter(g.name)}
+                    className={cn(
+                      "shrink-0 rounded-full px-2.5 py-1 text-[11px] font-medium transition-colors",
+                      aiGroupFilter === g.name
+                        ? "bg-[var(--accent-purple)] text-white"
+                        : "bg-[var(--surface-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                    )}
+                  >
+                    {g.name} ({g.count})
+                  </button>
+                ))}
+              </div>
+            )}
+
             <div className="flex flex-wrap gap-1.5">
-              {visionStatus.categories.map((c) => {
+              {(aiCatsExpanded || aiCatQuery.trim() !== "" ? filteredAICategories : filteredAICategories.slice(0, 14)).map((c) => {
                 const active = filters.aiCategory === c.category;
                 return (
                   <button
@@ -148,7 +394,9 @@ export function FilterPanel({
                       "tabular-nums inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-medium transition-colors",
                       active
                         ? "border-[var(--accent-purple)] bg-[var(--accent-purple)] text-white"
-                        : "border-[var(--hairline)] bg-[var(--surface)] text-[var(--text-primary)] hover:bg-[var(--surface-subtle)]"
+                        : c.is_auto_discovered
+                          ? "border-emerald-500/35 bg-emerald-500/8 text-[var(--text-primary)] hover:bg-emerald-500/15"
+                          : "border-[var(--hairline)] bg-[var(--surface)] text-[var(--text-primary)] hover:bg-[var(--surface-subtle)]"
                     )}
                   >
                     <span>{c.category}</span>
@@ -158,7 +406,24 @@ export function FilterPanel({
                   </button>
                 );
               })}
+              {filteredAICategories.length === 0 && (
+                <p className="py-2 text-xs text-[var(--text-muted)]">
+                  ไม่พบหมวดหมู่ที่ตรงกับ &ldquo;{aiCatQuery}&rdquo;
+                </p>
+              )}
             </div>
+
+            {filteredAICategories.length > 14 && !aiCatQuery.trim() && (
+              <button
+                type="button"
+                onClick={() => setAiCatsExpanded((v) => !v)}
+                className="mt-2 inline-flex items-center gap-1 text-xs font-semibold text-[var(--accent-purple)] hover:underline"
+              >
+                {aiCatsExpanded
+                  ? "ย่อรายการหมวดหมู่"
+                  : `ดูหมวดหมู่ทั้งหมด (${filteredAICategories.length} หมวดหมู่)`}
+              </button>
+            )}
           </section>
         )}
 

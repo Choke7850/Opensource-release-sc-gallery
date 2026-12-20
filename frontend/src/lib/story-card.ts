@@ -12,7 +12,6 @@
  *   GitHub: https://github.com/Choke7850
  * ==============================================================================
  */
-
 import type { PhotoCard } from "@/types/api";
 import { formatThaiDateTime } from "@/lib/date-bkk";
 import { generateQrMatrix } from "@/lib/qr-matrix";
@@ -103,7 +102,7 @@ export const STICKER_PRESETS: {
   { kind: "emoji", content: "\u2B50", label: "Star" },
   { kind: "badge", content: "MEMORIES", label: "MEMORIES", bg: "#7c3aed", color: "#ffffff" },
   { kind: "badge", content: "BEST DAY", label: "BEST DAY", bg: "#ec4899", color: "#ffffff" },
-  { kind: "badge", content: "SCHOOL 2569", label: "SCHOOL", bg: "#111827", color: "#fde047" },
+  { kind: "badge", content: "NONWIT 2569", label: "NONWIT", bg: "#111827", color: "#fde047" },
   { kind: "badge", content: "CORE MEMORY", label: "CORE", bg: "#ffffff", color: "#18181b" },
   { kind: "badge", content: "SPORT DAY", label: "SPORT DAY", bg: "#f97316", color: "#ffffff" },
   { kind: "badge", content: "VIBE CHECK", label: "VIBE", bg: "#06b6d4", color: "#09090b" },
@@ -314,7 +313,7 @@ export async function renderStoryCardCanvas(
   } catch {
     img = await loadImageViaCorsFetch(photo.thumb_url);
   }
-  const logo = await loadSameOriginImage("/logo.svg");
+  const logo = await loadSameOriginImage("/logo.png");
 
   const canvas = document.createElement("canvas");
   canvas.width = STORY_WIDTH;
@@ -338,7 +337,7 @@ export async function renderStoryCardCanvas(
   const isPortrait = img.naturalHeight >= img.naturalWidth;
 
   if (options.template === "glass") {
-    // 1. Blurred photo backdrop + signature solid School purple top bar
+    // 1. Blurred photo backdrop + signature solid SC purple top bar
     drawBlurredBackdrop(ctx, img, STORY_WIDTH, STORY_HEIGHT, 0.52);
 
     ctx.fillStyle = "#7c3aed";
@@ -348,7 +347,7 @@ export async function renderStoryCardCanvas(
     drawCircularLogo(ctx, logo, 68, 72, 74, "rgba(255,255,255,0.28)");
     ctx.fillStyle = "#ffffff";
     ctx.font = `700 30px ${fontStack}`;
-    ctx.fillText("SC GALLERY", 162, 105);
+    ctx.fillText("NONWIT SC GALLERY", 162, 105);
     ctx.fillStyle = "rgba(255,255,255,0.72)";
     ctx.font = `500 22px ${fontStack}`;
     ctx.fillText("สภานักเรียนโรงเรียนของคุณ (Your School)", 162, 138);
@@ -591,7 +590,7 @@ export async function renderStoryCardCanvas(
     drawCircularLogo(ctx, logo, infoX, dividerY + 26, 68, "rgba(0,0,0,0.12)");
     ctx.fillStyle = "#1d1d1f";
     ctx.font = `700 28px ${fontStack}`;
-    ctx.fillText("SC Photo Gallery", infoX + 86, dividerY + 56);
+    ctx.fillText("SC SC Photo Gallery", infoX + 86, dividerY + 56);
     ctx.fillStyle = "#595962";
     ctx.font = `500 22px ${fontStack}`;
     ctx.fillText("สภานักเรียนโรงเรียนของคุณ (Your School)  •  @your_organization_ig", infoX + 86, dividerY + 88);
@@ -645,7 +644,7 @@ export async function renderStoryCardCanvas(
     drawCircularLogo(ctx, logo, 64, 72, 68, "rgba(255,255,255,0.35)");
     ctx.fillStyle = "#ffffff";
     ctx.font = `700 28px ${fontStack}`;
-    ctx.fillText("SC GALLERY", 150, 104);
+    ctx.fillText("NONWIT SC GALLERY", 150, 104);
     ctx.fillStyle = "rgba(255,255,255,0.78)";
     ctx.font = `500 21px ${fontStack}`;
     ctx.fillText("gallery.example.org", 150, 134);
@@ -790,7 +789,7 @@ export async function renderStoryCardCanvas(
     drawCircularLogo(ctx, logo, padX, 74, 68, isDarkBg ? "rgba(255,255,255,0.28)" : "rgba(0,0,0,0.12)");
     ctx.fillStyle = textPrimary;
     ctx.font = `700 28px ${fontStack}`;
-    ctx.fillText("SC GALLERY", padX + 86, 104);
+    ctx.fillText("NONWIT SC GALLERY", padX + 86, 104);
     ctx.fillStyle = textSecondary;
     ctx.font = `500 21px ${fontStack}`;
     ctx.fillText("สภานักเรียนโรงเรียนของคุณ (Your School)", padX + 86, 134);
@@ -1014,7 +1013,7 @@ export async function canvasToStoryPngFile(
       1.0
     );
   });
-  const filename = `SCHOOL-STORY-${shortCode}.png`;
+  const filename = `NONWIT-STORY-${shortCode}.png`;
   const file = new File([blob], filename, { type: "image/png" });
   return { blob, file, filename };
 }

@@ -14,7 +14,6 @@
  *   GitHub: https://github.com/Choke7850
  * ==============================================================================
  */
-
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import {
@@ -35,15 +34,31 @@ import { formatBytes, cn } from "@/lib/utils";
 import { useAuth } from "@/hooks/use-auth";
 import { AdminSoftwareCard } from "@/components/layout/software-info";
 import { AdminOpenSourceBox } from "@/components/layout/opensource-showcase";
-import { isAdminRole, type AdminTelemetryOverview, type DashboardStats } from "@/types/api";
+import { LiveVisitorMonitor } from "@/components/admin/live-visitor-monitor";
+import { isAdminRole, isMonitorAccount, type AdminTelemetryOverview, type DashboardStats } from "@/types/api";
 
 export default function AdminDashboardPage() {
-  const { user } = useAuth();
+  const { user, refreshUser } = useAuth();
   const isAdmin = isAdminRole(user?.role);
   const isSuperAdmin = user?.role === "super_admin";
+  const monitorModeActive = isMonitorAccount(user);
+  const [togglingMonitor, setTogglingMonitor] = useState(false);
   const [stats, setStats] = useState<DashboardStats | null>(null);
   const [telemetry, setTelemetry] = useState<AdminTelemetryOverview | null>(null);
   const [loading, setLoading] = useState(true);
+
+  const handleDisableMonitor = async () => {
+    setTogglingMonitor(true);
+    try {
+      await apiFetch("/api/v1/admin/telemetry/monitor-mode", {
+        method: "PATCH",
+        body: JSON.stringify({ enabled: false }),
+      });
+      await refreshUser();
+    } finally {
+      setTogglingMonitor(false);
+    }
+  };
 
   const load = () => {
     setLoading(true);
@@ -54,7 +69,7 @@ export default function AdminDashboardPage() {
     ];
     if (isSuperAdmin) {
       jobs.push(
-        apiFetch<AdminTelemetryOverview>("/api/v1/admin/telemetry/overview?range=24h")
+        apiFetch<AdminTelemetryOverview>("/api/v1/admin/telemetry/overview?range=1h")
           .then((res) => setTelemetry(res.data))
           .catch(() => {})
       );
@@ -63,9 +78,19 @@ export default function AdminDashboardPage() {
   };
 
   useEffect(() => {
+    if (monitorModeActive) return;
     load();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isSuperAdmin]);
+  }, [isSuperAdmin, monitorModeActive]);
+
+  if (monitorModeActive) {
+    return (
+      <LiveVisitorMonitor
+        toggling={togglingMonitor}
+        onDisableMonitorMode={handleDisableMonitor}
+      />
+    );
+  }
 
   const diskPct = (used: number, total: number) =>
     total > 0 ? Math.min(100, Math.round((used / total) * 100)) : 0;
@@ -155,7 +180,7 @@ export default function AdminDashboardPage() {
                 className="rounded-2xl border border-[var(--hairline)] bg-[var(--surface)] p-5"
               >
                 <div className="flex items-center justify-between text-xs text-[var(--text-secondary)]">
-                  <span>คิว Worker (libvips)</span>
+                  <span>คิว Worker (GPU CUDA)</span>
                   <Cpu className="h-4 w-4 text-[var(--status-info)]" />
                 </div>
                 <p className="tabular-nums mt-2 text-3xl font-semibold text-[var(--text-primary)]">
@@ -219,58 +244,88 @@ export default function AdminDashboardPage() {
                 </Link>
               </div>
 
-              <div className="tabular-nums mt-4 grid grid-cols-2 gap-3 lg:grid-cols-4">
-                <div className="rounded-xl bg-[var(--surface-subtle)]/70 p-3">
-                  <div className="flex items-center justify-between text-[11px] text-[var(--text-secondary)]">
-                    <span>CPU เซิร์ฟเวอร์</span>
-                    <Cpu className="h-3.5 w-3.5 text-[var(--accent-purple-text)]" />
-                  </div>
-                  <p className="mt-1 text-lg font-semibold text-[var(--text-primary)]">
-                    {telemetry.live.host_cpu_pct.toFixed(1)}%
-                  </p>
-                  <p className="text-[10px] text-[var(--text-muted)]">
-                    API {telemetry.live.container_cpu_pct.toFixed(1)}% • Load {telemetry.live.load_avg_1.toFixed(2)}
-                  </p>
-                </div>
+              <div className="tabular-nums mt-4 grid grid-cols-2 gap-3 lg:grid-cols-5">
+                {(() => {
+                  const apiCpu = telemetry.live.container_cpu_pct ?? 0;
+                  const workerCpu = telemetry.live.worker?.cpu_pct ?? 0;
+                  const stackCpu = apiCpu + workerCpu;
+                  const apiRam = telemetry.live.container_ram_bytes ?? 0;
+                  const workerRam = telemetry.live.worker?.mem_used_bytes ?? 0;
+                  const stackRam = apiRam + workerRam;
+                  const ramLimit = telemetry.live.container_ram_max_bytes || telemetry.live.host_ram_total_bytes || 0;
+                  const stackRamPct = ramLimit > 0 ? (stackRam / ramLimit) * 100 : 0;
+                  const gpu = telemetry.live.worker;
+                  return (
+                    <>
+                      <div className="rounded-xl bg-[var(--surface-subtle)]/70 p-3">
+                        <div className="flex items-center justify-between text-[11px] text-[var(--text-secondary)]">
+                          <span>CPU คอนเทนเนอร์</span>
+                          <Cpu className="h-3.5 w-3.5 text-[var(--accent-purple-text)]" />
+                        </div>
+                        <p className="mt-1 text-lg font-semibold text-[var(--text-primary)]">
+                          {stackCpu.toFixed(1)}%
+                        </p>
+                        <p className="text-[10px] text-[var(--text-muted)]">
+                          API {apiCpu.toFixed(1)}% • Worker {workerCpu.toFixed(1)}%
+                        </p>
+                      </div>
 
-                <div className="rounded-xl bg-[var(--surface-subtle)]/70 p-3">
-                  <div className="flex items-center justify-between text-[11px] text-[var(--text-secondary)]">
-                    <span>RAM ใช้งาน</span>
-                    <MemoryStick className="h-3.5 w-3.5 text-[var(--status-info)]" />
-                  </div>
-                  <p className="mt-1 text-lg font-semibold text-[var(--text-primary)]">
-                    {telemetry.live.host_ram_pct.toFixed(1)}%
-                  </p>
-                  <p className="text-[10px] text-[var(--text-muted)]">
-                    {formatBytes(telemetry.live.host_ram_used_bytes)} / {formatBytes(telemetry.live.host_ram_total_bytes)}
-                  </p>
-                </div>
+                      <div className="rounded-xl bg-[var(--surface-subtle)]/70 p-3">
+                        <div className="flex items-center justify-between text-[11px] text-[var(--text-secondary)]">
+                          <span>RAM คอนเทนเนอร์</span>
+                          <MemoryStick className="h-3.5 w-3.5 text-[var(--status-info)]" />
+                        </div>
+                        <p className="mt-1 text-lg font-semibold text-[var(--text-primary)]">
+                          {formatBytes(stackRam)}
+                        </p>
+                        <p className="text-[10px] text-[var(--text-muted)]">
+                          API {formatBytes(apiRam)} • Worker {formatBytes(workerRam)} ({stackRamPct.toFixed(1)}%)
+                        </p>
+                      </div>
 
-                <div className="rounded-xl bg-[var(--surface-subtle)]/70 p-3">
-                  <div className="flex items-center justify-between text-[11px] text-[var(--text-secondary)]">
-                    <span>เน็ตเวิร์ก / ออนไลน์</span>
-                    <Network className="h-3.5 w-3.5 text-[var(--status-ok)]" />
-                  </div>
-                  <p className="mt-1 text-lg font-semibold text-[var(--text-primary)]">
-                    {telemetry.live.active_visitors} คน • {telemetry.live.requests_per_min}/น.
-                  </p>
-                  <p className="text-[10px] text-[var(--text-muted)]">
-                    RX {formatBytes(telemetry.live.net_rx_bps)}/s • TX {formatBytes(telemetry.live.net_tx_bps)}/s
-                  </p>
-                </div>
+                      <div className="rounded-xl bg-[var(--surface-subtle)]/70 p-3">
+                        <div className="flex items-center justify-between text-[11px] text-[var(--text-secondary)]">
+                          <span>GPU {gpu?.gpu_name ? gpu.gpu_name.replace("NVIDIA ", "") : "CUDA"}</span>
+                          <Activity className="h-3.5 w-3.5 text-emerald-400" />
+                        </div>
+                        <p className="mt-1 text-lg font-semibold text-[var(--text-primary)]">
+                          {gpu?.gpu_available ? `${gpu.gpu_util_pct.toFixed(0)}%` : "Standby"}
+                        </p>
+                        <p className="text-[10px] text-[var(--text-muted)]">
+                          {gpu?.gpu_available
+                            ? `VRAM ${gpu.gpu_mem_used_mb.toFixed(0)}/${gpu.gpu_mem_total_mb.toFixed(0)} MiB • ${gpu.gpu_temp_c.toFixed(0)}°C`
+                            : "NVML ไม่พร้อมใช้งาน"}
+                        </p>
+                      </div>
 
-                <div className="rounded-xl bg-[var(--surface-subtle)]/70 p-3">
-                  <div className="flex items-center justify-between text-[11px] text-[var(--text-secondary)]">
-                    <span>ปิง (P95 / DB / WAN)</span>
-                    <Gauge className="h-3.5 w-3.5 text-[var(--accent-rose)]" />
-                  </div>
-                  <p className="mt-1 text-lg font-semibold text-[var(--text-primary)]">
-                    {telemetry.live.api_p95_ms.toFixed(0)} ms
-                  </p>
-                  <p className="text-[10px] text-[var(--text-muted)]">
-                    DB {telemetry.live.db_ping_ms.toFixed(1)} ms • WAN {telemetry.live.wan_ping_ms.toFixed(0)} ms
-                  </p>
-                </div>
+                      <div className="rounded-xl bg-[var(--surface-subtle)]/70 p-3">
+                        <div className="flex items-center justify-between text-[11px] text-[var(--text-secondary)]">
+                          <span>เน็ตเวิร์ก / ออนไลน์</span>
+                          <Network className="h-3.5 w-3.5 text-[var(--status-ok)]" />
+                        </div>
+                        <p className="mt-1 text-lg font-semibold text-[var(--text-primary)]">
+                          {telemetry.live.active_visitors} คน • {telemetry.live.requests_per_min}/น.
+                        </p>
+                        <p className="text-[10px] text-[var(--text-muted)]">
+                          รับ {formatBytes(telemetry.live.net_rx_bps)}/s • ส่ง {formatBytes(telemetry.live.net_tx_bps)}/s
+                        </p>
+                      </div>
+
+                      <div className="rounded-xl bg-[var(--surface-subtle)]/70 p-3">
+                        <div className="flex items-center justify-between text-[11px] text-[var(--text-secondary)]">
+                          <span>ปิง (P95 / DB / WAN)</span>
+                          <Gauge className="h-3.5 w-3.5 text-[var(--accent-rose)]" />
+                        </div>
+                        <p className="mt-1 text-lg font-semibold text-[var(--text-primary)]">
+                          {telemetry.live.api_p95_ms.toFixed(0)} ms
+                        </p>
+                        <p className="text-[10px] text-[var(--text-muted)]">
+                          DB {telemetry.live.db_ping_ms.toFixed(1)} ms • WAN {telemetry.live.wan_ping_ms.toFixed(0)} ms
+                        </p>
+                      </div>
+                    </>
+                  );
+                })()}
               </div>
             </section>
           )}

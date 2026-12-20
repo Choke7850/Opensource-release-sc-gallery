@@ -14,7 +14,6 @@
  *   GitHub: https://github.com/Choke7850
  * ==============================================================================
  */
-
 import { useCallback, useEffect, useState } from "react";
 import {
   Bell,
@@ -22,14 +21,18 @@ import {
   CheckCircle2,
   LogIn,
   Mail,
+  Music,
   RotateCcw,
   ScanFace,
   Settings,
   ShieldAlert,
   SlidersHorizontal,
   Type,
+  Volume2,
+  VolumeX,
   X,
 } from "lucide-react";
+import { playLikeSound, playNotificationSound, playRewardFanfare, playSaveSound } from "@/lib/sound-engine";
 import { apiFetch, ApiError } from "@/lib/api-client";
 import { useAuth } from "@/hooks/use-auth";
 import { useToast } from "@/components/ui/toast-provider";
@@ -61,11 +64,11 @@ interface UserNotificationPreferences {
 }
 
 const DEFAULT_EMAIL_PREFS: UserNotificationPreferences = {
-  email_enabled: false,
+  email_enabled: true,
   email_uploads: true,
   email_announcements: true,
   email_account: true,
-  browser_enabled: false,
+  browser_enabled: true,
 };
 
 const POSITION_OPTIONS: { id: AiDockPosition; label: string }[] = [
@@ -431,6 +434,107 @@ export function UiSettingsModal({ open, onClose }: UiSettingsModalProps) {
                 </div>
               </div>
 
+              {/* Sound Effects & Reward Music Settings */}
+              <div className="space-y-3 rounded-2xl border border-[var(--hairline)] bg-[var(--surface-subtle)] p-4">
+                <div className="flex items-center justify-between gap-3">
+                  <div className="flex items-start gap-2.5">
+                    {prefs.soundEffects ? (
+                      <Volume2 className="mt-0.5 h-4 w-4 shrink-0 text-[var(--accent-purple)]" />
+                    ) : (
+                      <VolumeX className="mt-0.5 h-4 w-4 shrink-0 text-[var(--text-muted)]" />
+                    )}
+                    <div>
+                      <p className="font-semibold text-[var(--text-primary)]">
+                        เสียงเอฟเฟกต์ปุ่มกด (หัวใจ / บันทึก / แตะปุ่ม)
+                      </p>
+                      <p className="mt-0.5 text-[11px] text-[var(--text-secondary)]">
+                        เสียงป๊อกแป๊กและก๊อกแก๊กเมื่อกดถูกใจ บันทึกรายการโปรด หรือใช้งานปุ่มในแอป
+                      </p>
+                    </div>
+                  </div>
+                  <SwitchButton
+                    checked={prefs.soundEffects}
+                    onClick={() => {
+                      const next = !prefs.soundEffects;
+                      update({ soundEffects: next });
+                      if (next) playLikeSound(true);
+                    }}
+                    ariaLabel="เปิดหรือปิดเสียงเอฟเฟกต์ปุ่มกด"
+                  />
+                </div>
+
+                {prefs.soundEffects && (
+                  <>
+                    <div className="space-y-1.5 pt-1">
+                      <div className="flex items-center justify-between text-[11px]">
+                        <span className="text-[var(--text-secondary)]">ระดับเสียงเอฟเฟกต์</span>
+                        <span className="tabular-nums font-bold text-[var(--text-primary)]">
+                          {prefs.soundVolume}%
+                        </span>
+                      </div>
+                      <input
+                        type="range"
+                        min={10}
+                        max={100}
+                        step={5}
+                        value={prefs.soundVolume}
+                        onChange={(e) => update({ soundVolume: Number(e.target.value) })}
+                        className="h-1.5 w-full cursor-pointer accent-[var(--accent-purple)]"
+                      />
+                    </div>
+
+                    <div className="flex items-center justify-between gap-3 border-t border-[var(--hairline)] pt-2.5">
+                      <div className="flex items-center gap-2">
+                        <Music className="h-3.5 w-3.5 text-amber-400" />
+                        <span className="text-[11px] font-medium text-[var(--text-primary)]">
+                          ดนตรีเอฟเฟกต์ฉลองเมื่อปลดล็อกรางวัล
+                        </span>
+                      </div>
+                      <SwitchButton
+                        checked={prefs.rewardMusic}
+                        onClick={() => {
+                          const next = !prefs.rewardMusic;
+                          update({ rewardMusic: next });
+                          if (next) playRewardFanfare(true);
+                        }}
+                        ariaLabel="เปิดหรือปิดดนตรีฉลองรางวัล"
+                      />
+                    </div>
+
+                    <div className="flex flex-wrap gap-1.5 pt-1">
+                      <button
+                        type="button"
+                        onClick={() => playLikeSound(true)}
+                        className="rounded-full bg-[var(--surface)] px-3 py-1 text-[11px] font-medium text-[var(--text-primary)] ring-1 ring-[var(--hairline)] hover:bg-[var(--surface-hover)]"
+                      >
+                        💗 ทดสอบเสียงหัวใจ
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => playSaveSound(true)}
+                        className="rounded-full bg-[var(--surface)] px-3 py-1 text-[11px] font-medium text-[var(--text-primary)] ring-1 ring-[var(--hairline)] hover:bg-[var(--surface-hover)]"
+                      >
+                        🔖 ทดสอบเสียงบันทึก
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => playNotificationSound(false, true)}
+                        className="rounded-full bg-[var(--surface)] px-3 py-1 text-[11px] font-medium text-[var(--text-primary)] ring-1 ring-[var(--hairline)] hover:bg-[var(--surface-hover)]"
+                      >
+                        🔔 ทดสอบเสียงแจ้งเตือน
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => playRewardFanfare(true)}
+                        className="rounded-full bg-[var(--surface)] px-3 py-1 text-[11px] font-medium text-[var(--text-primary)] ring-1 ring-[var(--hairline)] hover:bg-[var(--surface-hover)]"
+                      >
+                        🏆 ทดสอบดนตรีรางวัล
+                      </button>
+                    </div>
+                  </>
+                )}
+              </div>
+
               {/* Quick Open AI + Reset */}
               <div className="flex items-center justify-between gap-2 border-t border-[var(--hairline)] pt-4">
                 <button
@@ -548,7 +652,7 @@ export function UiSettingsModal({ open, onClose }: UiSettingsModalProps) {
                       type="button"
                       onClick={() => {
                         const ok = sendNativeBrowserNotification(
-                          "ทดสอบการแจ้งเตือน — School SC Gallery",
+                          "ทดสอบการแจ้งเตือน — SC SC Gallery",
                           "การแจ้งเตือนผ่านเบราว์เซอร์พร้อมใช้งานแล้ว"
                         );
                         if (!ok) {

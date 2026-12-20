@@ -14,7 +14,6 @@
  *   GitHub: https://github.com/Choke7850
  * ==============================================================================
  */
-
 import { usePathname } from "next/navigation";
 import { ProgressiveBlur } from "@/components/ui/progressive-blur";
 
@@ -32,7 +31,7 @@ const EDGE_BLUR_LEVELS = [0.5, 1, 2, 4, 8, 14, 20, 26];
 
 export function ViewportEdgeBlur() {
   const pathname = usePathname();
-  if (pathname.startsWith("/admin")) {
+  if (pathname.startsWith("/admin") || pathname.startsWith("/submit")) {
     return null;
   }
 

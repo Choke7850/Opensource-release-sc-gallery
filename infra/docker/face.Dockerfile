@@ -1,16 +1,3 @@
-# ==============================================================================
-# SC Gallery Open-Source / Source-Available Edition
-# Copyright (c) 2026 Surayut Chanthabun (Choke / Choke7850) - ToolsCenter
-# License: PolyForm Noncommercial License 1.0.0 (Non-Commercial Use Only)
-# Repository: https://github.com/Choke7850/Opensource-release-sc-gallery
-# Commercial Licensing & Inquiries:
-#   Email: choke16614@gmail.com | toolscenter.co@gmail.com
-#   Web: https://www.toolscenter.co | https://www.toolscenter.site
-#   Fastwork: https://fastwork.com/user/tool
-#   Instagram: https://www.instagram.com/choke7850 | https://www.instagram.com/toolscenter.site
-#   GitHub: https://github.com/Choke7850
-# ==============================================================================
-
 FROM python:3.12-slim
 
 ENV DEBIAN_FRONTEND=noninteractive \
@@ -34,14 +21,14 @@ WORKDIR /app
 COPY face-service/requirements.txt /app/requirements.txt
 RUN pip install --upgrade pip && pip install -r /app/requirements.txt
 
-COPY face-service/app.py /app/app.py
+COPY face-service/app.py face-service/vision_taxonomy.py /app/
 RUN mkdir -p /home/scphoto/.insightface && chown -R scphoto:scphoto /app /home/scphoto
 
 USER scphoto
 
-EXPOSE 8086
+EXPOSE 16106
 
 HEALTHCHECK --interval=15s --timeout=5s --start-period=60s --retries=6 \
-    CMD curl -fsS http://127.0.0.1:8086/health || exit 1
+    CMD curl -fsS http://127.0.0.1:16106/health || exit 1
 
-CMD ["uvicorn", "app:app", "--host", "0.0.0.0", "--port", "8086", "--workers", "1"]
+CMD ["uvicorn", "app:app", "--host", "0.0.0.0", "--port", "16106", "--workers", "1"]

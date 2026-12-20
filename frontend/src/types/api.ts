@@ -12,7 +12,6 @@
  *   GitHub: https://github.com/Choke7850
  * ==============================================================================
  */
-
 export type UserRole = "student" | "photographer" | "admin" | "super_admin";
 
 export function isAdminRole(role?: UserRole): boolean {
@@ -21,6 +20,18 @@ export function isAdminRole(role?: UserRole): boolean {
 
 export function isStaffRole(role?: UserRole): boolean {
   return role === "photographer" || role === "admin" || role === "super_admin";
+}
+
+export function canUseMonitorMode(user?: User | null): boolean {
+  if (!user) return false;
+  if (user.is_monitor_account) return true;
+  return user.email.trim().toLowerCase() === "council@example.org";
+}
+
+/** True ONLY when the council monitor account currently has Monitor Mode switched ON. */
+export function isMonitorAccount(user?: User | null): boolean {
+  if (!user) return false;
+  return Boolean(user.monitor_mode_active);
 }
 
 export const ROLE_LABELS_TH: Record<UserRole, string> = {
@@ -35,7 +46,8 @@ export type SortOrder =
   | "recently_uploaded"
   | "most_downloaded"
   | "most_liked"
-  | "trending";
+  | "trending"
+  | "for_you";
 export type OrientationFilter = "" | "landscape" | "portrait" | "square";
 export type AnnouncementLevel = "info" | "warning" | "urgent";
 
@@ -57,8 +69,22 @@ export interface User {
   bio?: string;
   is_photographer?: boolean;
   is_locked_root_admin?: boolean;
+  is_monitor_account?: boolean;
+  monitor_mode_active?: boolean;
   last_login_at?: string;
   created_at: string;
+}
+
+export interface LiveVisitorMonitorSnapshot {
+  sampled_at: string;
+  server_time?: string;
+  active_visitors: number;
+  active_public_visitors: number;
+  active_admin_visitors: number;
+  total_online: number;
+  requests_per_min?: number;
+  congestion_level: "normal" | "busy" | "congested";
+  monitor_mode_enabled?: boolean;
 }
 
 export interface PublicConfig {
@@ -83,6 +109,9 @@ export interface EventSummary {
   priority?: number;
   is_published: boolean;
   photo_count: number;
+  total_likes?: number;
+  total_downloads?: number;
+  total_views?: number;
   alert_count?: number;
   created_at: string;
 }
@@ -435,7 +464,19 @@ export interface SystemLiveMetrics {
   hdd_originals: DiskUsage;
 }
 
-export type TelemetryRange = "1h" | "4h" | "12h" | "24h" | "3d" | "7d" | "14d" | "30d";
+export type TelemetryRange =
+  | "1m"
+  | "5m"
+  | "15m"
+  | "1h"
+  | "4h"
+  | "12h"
+  | "24h"
+  | "3d"
+  | "7d"
+  | "14d"
+  | "30d"
+  | "custom";
 
 export interface TrafficBucket {
   bucket_start: string;
@@ -475,6 +516,7 @@ export interface HealthSamplePoint {
   label?: string;
   cpu_pct: number;
   api_cpu_pct?: number;
+  api_mem_bytes?: number;
   load_avg_1m?: number;
   ram_pct: number;
   go_goroutines?: number;
@@ -632,6 +674,11 @@ export interface TopDownloadedPhoto {
 
 export interface AdminTelemetryOverview {
   range: TelemetryRange;
+  from_at?: string;
+  to_at?: string;
+  bucket_seconds?: number;
+  sample_points?: number;
+  is_custom_range?: boolean;
   live: SystemLiveMetrics;
   public_status: PublicTrafficStatus;
   settings: CongestionSettings;
@@ -740,12 +787,15 @@ export interface VisionTag {
 
 export interface VisionCategoryCount {
   category: string;
+  group?: string;
+  is_auto_discovered?: boolean;
   count: number;
 }
 
 export interface PublicVisionStatus {
   ready: boolean;
   indexed_photos: number;
+  total_categories?: number;
   categories: VisionCategoryCount[];
 }
 
@@ -754,11 +804,18 @@ export interface AdminVisionOverview {
   ready: boolean;
   model: string;
   device: string;
+  taxonomy_version?: string;
   taxonomy_size: number;
+  curated_count?: number;
+  dynamic_count?: number;
   indexed_photos: number;
   total_ready_photos: number;
   remaining_photos: number;
+  outdated_photos?: number;
   failed_photos: number;
+  active_category_count?: number;
+  auto_discovered_categories?: number;
+  reindex_running?: boolean;
   error_message?: string;
   categories: VisionCategoryCount[];
 }
@@ -771,6 +828,10 @@ export interface AdminVisionPhotoItem {
   event_title: string;
   album_title: string;
   primary_category: string;
+  category_group?: string;
+  is_auto_discovered?: boolean;
+  primary_confidence?: number;
+  taxonomy_version?: string;
   tags: VisionTag[];
   scene_summary: string;
   dominant_tone: string;

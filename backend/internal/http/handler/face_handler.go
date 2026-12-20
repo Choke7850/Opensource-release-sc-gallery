@@ -12,7 +12,6 @@
  *   GitHub: https://github.com/Choke7850
  * ==============================================================================
  */
-
 package handler
 
 import (
@@ -44,14 +43,10 @@ func (h *FaceHandler) Status(w http.ResponseWriter, r *http.Request) {
 		httpserver.WriteJSON(w, r, http.StatusOK, &domain.FaceServiceStatus{Available: false, PolicyVersion: domain.FacePolicyVersion})
 		return
 	}
-	var uid *uuid.UUID
-	isAdmin := false
-	if u := middleware.GetUser(r.Context()); u != nil {
-		id := u.ID
-		uid = &id
-		isAdmin = u.Role.Rank() >= domain.RoleAdmin.Rank()
-	}
-	status, err := h.faceSvc.GetStatus(r.Context(), uid)
+	u := middleware.GetUser(r.Context())
+	isAdmin := u != nil && u.Role.Rank() >= domain.RoleAdmin.Rank()
+
+	status, err := h.faceSvc.GetStatus(r.Context(), u)
 	if err != nil {
 		httpserver.WriteError(w, r, err)
 		return
@@ -104,10 +99,10 @@ func (h *FaceHandler) SearchBySelfie(w http.ResponseWriter, r *http.Request) {
 		httpserver.WriteError(w, r, domain.ErrUnauthorized)
 		return
 	}
-	// Cap total multipart request body and always clean up spilled temporary files
-	r.Body = http.MaxBytesReader(w, r.Body, 16<<20)
-	if err := r.ParseMultipartForm(16 << 20); err != nil {
-		httpserver.WriteError(w, r, domain.NewError(http.StatusRequestEntityTooLarge, "FILE_TOO_LARGE", "ขนาดภาพใบหน้าต้องไม่เกิน 15 MB หรือไม่สามารถอ่านไฟล์ได้", nil))
+	// Up to 3 angle photos (max 15 MB each, total cap 46 MB)
+	r.Body = http.MaxBytesReader(w, r.Body, 46<<20)
+	if err := r.ParseMultipartForm(46 << 20); err != nil {
+		httpserver.WriteError(w, r, domain.NewError(http.StatusRequestEntityTooLarge, "FILE_TOO_LARGE", "ขนาดภาพใบหน้ารวมต้องไม่เกิน 45 MB หรือไม่สามารถอ่านไฟล์ได้", nil))
 		return
 	}
 	defer func() {
@@ -115,32 +110,64 @@ func (h *FaceHandler) SearchBySelfie(w http.ResponseWriter, r *http.Request) {
 			_ = r.MultipartForm.RemoveAll()
 		}
 	}()
-	file, header, err := r.FormFile("file")
-	if err != nil {
-		httpserver.WriteError(w, r, domain.NewError(http.StatusBadRequest, "MISSING_FILE", "กรุณาเลือกรูปภาพใบหน้าก่อนค้นหา", nil))
-		return
-	}
-	defer file.Close()
 
-	data, err := io.ReadAll(io.LimitReader(file, 15<<20+1))
-	if err != nil || len(data) == 0 {
-		httpserver.WriteError(w, r, domain.NewError(http.StatusBadRequest, "EMPTY_FILE", "ไฟล์ภาพว่างเปล่าหรือไม่สามารถอ่านได้", nil))
-		return
+	var uploaded []service.UploadedFaceFile
+	if r.MultipartForm != nil {
+		// Support multi-angle fields ("files", "front", "left", "right") as well as legacy single "file"
+		for _, field := range []string{"files", "front", "left", "right", "file"} {
+			for _, fh := range r.MultipartForm.File[field] {
+				if len(uploaded) >= 3 {
+					break
+				}
+				f, err := fh.Open()
+				if err != nil {
+					continue
+				}
+				data, readErr := io.ReadAll(io.LimitReader(f, 15<<20+1))
+				_ = f.Close()
+				if readErr != nil || len(data) == 0 {
+					continue
+				}
+				if len(data) > 15<<20 {
+					httpserver.WriteError(w, r, domain.NewError(http.StatusRequestEntityTooLarge, "FILE_TOO_LARGE", "ขนาดภาพใบหน้าแต่ละรูปต้องไม่เกิน 15 MB", nil))
+					return
+				}
+				uploaded = append(uploaded, service.UploadedFaceFile{
+					Filename: fh.Filename,
+					Bytes:    data,
+				})
+			}
+		}
 	}
-	if len(data) > 15<<20 {
-		httpserver.WriteError(w, r, domain.NewError(http.StatusRequestEntityTooLarge, "FILE_TOO_LARGE", "ขนาดภาพใบหน้าต้องไม่เกิน 15 MB", nil))
+
+	if len(uploaded) == 0 {
+		httpserver.WriteError(w, r, domain.NewError(http.StatusBadRequest, "MISSING_FILE", "กรุณาเลือกรูปภาพใบหน้าอย่างน้อย 1 รูปก่อนค้นหา", nil))
 		return
 	}
 
-	saveProfile := strings.EqualFold(r.FormValue("save_profile"), "true") || r.FormValue("save_profile") == "1"
 	var threshold float32
 	if raw := strings.TrimSpace(r.FormValue("threshold")); raw != "" {
 		if f, err := strconv.ParseFloat(raw, 32); err == nil {
 			threshold = float32(f)
 		}
 	}
+	profileName := strings.TrimSpace(r.FormValue("profile_name"))
+	var profileID *uuid.UUID
+	if rawPID := strings.TrimSpace(r.FormValue("profile_id")); rawPID != "" {
+		if parsed, err := uuid.Parse(rawPID); err == nil {
+			profileID = &parsed
+		}
+	}
 
-	res, err := h.faceSvc.SearchBySelfie(r.Context(), user.ID, header.Filename, data, saveProfile, threshold, middleware.GetClientIP(r.Context()))
+	res, err := h.faceSvc.SearchBySelfieMulti(
+		r.Context(),
+		user,
+		uploaded,
+		profileName,
+		profileID,
+		threshold,
+		middleware.GetClientIP(r.Context()),
+	)
 	if err != nil {
 		httpserver.WriteError(w, r, err)
 		return
@@ -160,7 +187,13 @@ func (h *FaceHandler) MyPhotos(w http.ResponseWriter, r *http.Request) {
 			threshold = float32(f)
 		}
 	}
-	res, err := h.faceSvc.SearchBySavedProfile(r.Context(), user.ID, threshold)
+	var profileID *uuid.UUID
+	if rawPID := strings.TrimSpace(r.URL.Query().Get("profile_id")); rawPID != "" {
+		if parsed, err := uuid.Parse(rawPID); err == nil {
+			profileID = &parsed
+		}
+	}
+	res, err := h.faceSvc.SearchBySavedProfile(r.Context(), user, profileID, threshold)
 	if err != nil {
 		httpserver.WriteError(w, r, err)
 		return
@@ -182,6 +215,102 @@ func (h *FaceHandler) DeleteProfile(w http.ResponseWriter, r *http.Request) {
 		"deleted": true,
 		"message": "ลบข้อมูลใบหน้าและถอนความยินยอมเรียบร้อยแล้ว",
 	})
+}
+
+func (h *FaceHandler) ListNamedProfiles(w http.ResponseWriter, r *http.Request) {
+	user := middleware.GetUser(r.Context())
+	if user == nil {
+		httpserver.WriteError(w, r, domain.ErrUnauthorized)
+		return
+	}
+	items, err := h.faceSvc.ListNamedProfiles(r.Context(), user)
+	if err != nil {
+		httpserver.WriteError(w, r, err)
+		return
+	}
+	httpserver.WriteJSON(w, r, http.StatusOK, items)
+}
+
+func (h *FaceHandler) RenameNamedProfile(w http.ResponseWriter, r *http.Request) {
+	user := middleware.GetUser(r.Context())
+	if user == nil {
+		httpserver.WriteError(w, r, domain.ErrUnauthorized)
+		return
+	}
+	pid, err := uuid.Parse(chi.URLParam(r, "id"))
+	if err != nil {
+		httpserver.WriteError(w, r, domain.NewError(http.StatusBadRequest, "INVALID_PROFILE_ID", "รหัสโปรไฟล์ใบหน้าไม่ถูกต้อง", nil))
+		return
+	}
+	var body struct {
+		Label string `json:"label"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 4096)).Decode(&body); err != nil {
+		httpserver.WriteError(w, r, domain.NewError(http.StatusBadRequest, "INVALID_JSON", "ข้อมูลคำขอไม่ถูกต้อง", nil))
+		return
+	}
+	if err := h.faceSvc.RenameNamedProfile(r.Context(), user, pid, body.Label); err != nil {
+		httpserver.WriteError(w, r, err)
+		return
+	}
+	httpserver.WriteJSON(w, r, http.StatusOK, map[string]any{"updated": true})
+}
+
+func (h *FaceHandler) DeleteNamedProfile(w http.ResponseWriter, r *http.Request) {
+	user := middleware.GetUser(r.Context())
+	if user == nil {
+		httpserver.WriteError(w, r, domain.ErrUnauthorized)
+		return
+	}
+	pid, err := uuid.Parse(chi.URLParam(r, "id"))
+	if err != nil {
+		httpserver.WriteError(w, r, domain.NewError(http.StatusBadRequest, "INVALID_PROFILE_ID", "รหัสโปรไฟล์ใบหน้าไม่ถูกต้อง", nil))
+		return
+	}
+	if err := h.faceSvc.DeleteNamedProfile(r.Context(), user, pid); err != nil {
+		httpserver.WriteError(w, r, err)
+		return
+	}
+	httpserver.WriteJSON(w, r, http.StatusOK, map[string]any{"deleted": true})
+}
+
+func (h *FaceHandler) AdminGetDevMode(w http.ResponseWriter, r *http.Request) {
+	user := middleware.GetUser(r.Context())
+	if user == nil {
+		httpserver.WriteError(w, r, domain.ErrUnauthorized)
+		return
+	}
+	if !domain.CanManageFaceDevMode(user.Email) {
+		httpserver.WriteJSON(w, r, http.StatusOK, &domain.FaceDevModeSetting{Enabled: false, CanManage: false})
+		return
+	}
+	res, err := h.faceSvc.GetDevModeSetting(r.Context(), user.Email)
+	if err != nil {
+		httpserver.WriteError(w, r, err)
+		return
+	}
+	httpserver.WriteJSON(w, r, http.StatusOK, res)
+}
+
+func (h *FaceHandler) AdminSetDevMode(w http.ResponseWriter, r *http.Request) {
+	user := middleware.GetUser(r.Context())
+	if user == nil {
+		httpserver.WriteError(w, r, domain.ErrUnauthorized)
+		return
+	}
+	var body struct {
+		Enabled bool `json:"enabled"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 4096)).Decode(&body); err != nil {
+		httpserver.WriteError(w, r, domain.NewError(http.StatusBadRequest, "INVALID_JSON", "ข้อมูลคำขอไม่ถูกต้อง", nil))
+		return
+	}
+	res, err := h.faceSvc.SetDevModeSetting(r.Context(), user.Email, body.Enabled)
+	if err != nil {
+		httpserver.WriteError(w, r, err)
+		return
+	}
+	httpserver.WriteJSON(w, r, http.StatusOK, res)
 }
 
 func (h *FaceHandler) AdminUnban(w http.ResponseWriter, r *http.Request) {

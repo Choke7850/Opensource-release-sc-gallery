@@ -1,18 +1,3 @@
-/*
- * ==============================================================================
- * SC Gallery Open-Source / Source-Available Edition
- * Copyright (c) 2026 Surayut Chanthabun (Choke / Choke7850) - ToolsCenter
- * License: PolyForm Noncommercial License 1.0.0 (Non-Commercial Use Only)
- * Repository: https://github.com/Choke7850/Opensource-release-sc-gallery
- * Commercial Licensing & Inquiries:
- *   Email: choke16614@gmail.com | toolscenter.co@gmail.com
- *   Web: https://www.toolscenter.co | https://www.toolscenter.site
- *   Fastwork: https://fastwork.com/user/tool
- *   Instagram: https://www.instagram.com/choke7850 | https://www.instagram.com/toolscenter.site
- *   GitHub: https://github.com/Choke7850
- * ==============================================================================
- */
-
 /**
  * Smart English-Only Slug Generator for Events & Albums
  * - Strictly outputs lowercase ASCII English letters, digits, and single hyphens: ^[a-z0-9]+(?:-[a-z0-9]+)*$
@@ -206,7 +191,16 @@ const THAI_CHAR_MAP: Record<string, string> = {
   "ด": "d", "ต": "t", "ถ": "th", "ท": "th", "ธ": "th", "น": "n",
   "บ": "b", "ป": "p", "ผ": "ph", "ฝ": "f", "พ": "ph", "ฟ": "f", "ภ": "ph", "ม": "m",
   "ย": "y", "ร": "r", "ล": "l", "ว": "w", "ศ": "s", "ษ": "s", "ส": "s", "ห": "h", "ฬ": "l", "อ": "o", "ฮ": "h",
-  "ะ": "a", "\u0E31": "a", "า": "a", "ำ": "am", "\u0E34": "i", "\u0E35": "i", "\u0E36": "ue", "\u0E37": "ue", "\u0E38": "u", "\u0E39": "u",
+  "ะ": "a",
+  "\u0E31": "a",
+  "า": "a",
+  "ำ": "am",
+  "\u0E34": "i",
+  "\u0E35": "i",
+  "\u0E36": "ue",
+  "\u0E37": "ue",
+  "\u0E38": "u",
+  "\u0E39": "u",
   "เ": "e", "แ": "ae", "โ": "o", "ใ": "ai", "ไ": "ai", "ฤ": "rue",
   "๐": "0", "๑": "1", "๒": "2", "๓": "3", "๔": "4", "๕": "5", "๖": "6", "๗": "7", "๘": "8", "๙": "9",
 };

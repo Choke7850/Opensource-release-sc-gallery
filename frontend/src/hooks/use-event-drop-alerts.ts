@@ -14,7 +14,6 @@
  *   GitHub: https://github.com/Choke7850
  * ==============================================================================
  */
-
 import { useCallback, useEffect, useState } from "react";
 import { apiFetch } from "@/lib/api-client";
 import { useAuth } from "@/hooks/use-auth";
@@ -59,7 +58,7 @@ export function useEventDropAlerts(
       if (!user) {
         pushToast({
           title: "เข้าสู่ระบบเพื่อรับการแจ้งเตือนเมื่อลงรูป",
-          description: "ใช้อีเมลโรงเรียน (@school.example.edu) เพื่อรับแจ้งเตือนทั้งในเว็บและอีเมลทันทีที่ช่างภาพอัปโหลด",
+          description: "ใช้อีเมลโรงเรียน (@school.edu) เพื่อรับแจ้งเตือนทั้งในเว็บและอีเมลทันทีที่ช่างภาพอัปโหลด",
           tone: "info",
           actionLabel: "เข้าสู่ระบบ",
           onAction: () => loginWithGoogle(),

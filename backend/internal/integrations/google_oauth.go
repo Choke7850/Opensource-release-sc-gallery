@@ -12,7 +12,6 @@
  *   GitHub: https://github.com/Choke7850
  * ==============================================================================
  */
-
 package integrations
 
 import (
@@ -52,7 +51,7 @@ func NewGoogleOAuthClient(clientID, clientSecret string) *GoogleOAuthClient {
 }
 
 // BuildAuthURL builds the Google OAuth 2.0 + PKCE S256 redirect URL.
-// When hostedDomain is non-empty (e.g. "school.example.edu" on the public gallery), Google's Account Chooser
+// When hostedDomain is non-empty (e.g. "school.edu" on the public gallery), Google's Account Chooser
 // filters directly to that school domain; admin portal omits hd= so registered staff emails work.
 // Domain/allowlist enforcement is also performed strictly server-side on callback.
 func (g *GoogleOAuthClient) BuildAuthURL(redirectURI, state, nonce, codeChallenge, hostedDomain string) string {

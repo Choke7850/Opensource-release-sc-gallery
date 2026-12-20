@@ -12,7 +12,6 @@
  *   GitHub: https://github.com/Choke7850
  * ==============================================================================
  */
-
 package main
 
 import (
@@ -46,12 +45,21 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	pool, err := database.NewPool(ctx, cfg.DatabaseURL(), 30)
+	pool, err := database.NewPool(ctx, cfg.DatabaseURL(), 80)
 	if err != nil {
 		log.Error("failed connecting to postgresql", "error", err.Error())
 		os.Exit(1)
 	}
 	defer pool.Close()
+
+	// Dedicated isolated pool for async activity logs & telemetry writes so analytics never starve live gallery reads
+	logPool, err := database.NewPool(ctx, cfg.DatabaseURL(), 12)
+	if err != nil {
+		log.Warn("dedicated log pool unavailable; falling back to main pool", "error", err.Error())
+		logPool = pool
+	} else {
+		defer logPool.Close()
+	}
 
 	if err := database.RunMigrations(ctx, pool, log); err != nil {
 		log.Error("failed running database migrations", "error", err.Error())
@@ -68,8 +76,8 @@ func main() {
 	announcementRepo := repository.NewAnnouncementRepo(pool)
 	auditRepo := repository.NewAuditRepo(pool)
 	notificationRepo := repository.NewNotificationRepo(pool)
-	telemetryRepo := repository.NewTelemetryRepo(pool)
-	activityLogRepo := repository.NewActivityLogRepo(pool)
+	telemetryRepo := repository.NewTelemetryRepo(logPool)
+	activityLogRepo := repository.NewActivityLogRepo(logPool)
 	zipUploadRepo := repository.NewZIPUploadRepo(pool)
 	engagementRepo := repository.NewEngagementRepo(pool)
 	issueReportRepo := repository.NewIssueReportRepo(pool)
@@ -89,6 +97,7 @@ func main() {
 	notifSvc := service.NewNotificationService(cfg, mailer, notificationRepo, userRepo, eventAlbumRepo, log)
 	authSvc := service.NewAuthService(cfg, userRepo, sessionRepo, auditRepo, googleClient, notifSvc)
 	gallerySvc := service.NewGalleryDownloadService(cfg, photoRepo, tieredFS, teleSvc)
+	gallerySvc.SetHotCachePool(logPool)
 	opsSvc := service.NewUploadTakedownAdminService(
 		cfg, photoRepo, eventAlbumRepo, jobRepo, takedownRepo, auditRepo, tieredFS, cfPurger, webhook, notifSvc, log,
 	)
@@ -126,10 +135,12 @@ func main() {
 	reportH := handler.NewIssueReportHandler(authSvc, issueReportSvc)
 	visionH := handler.NewVisionHandler(visionSvc)
 	extSubH := handler.NewExternalSubmissionHandler(cfg, extSubSvc)
+	rewardsRepo := repository.NewRewardsRepo(pool)
+	rewardsH := handler.NewRewardsHandler(rewardsRepo)
 
 	srv := &http.Server{
 		Addr:              fmt.Sprintf(":%d", cfg.APIPort),
-		Handler:           router.New(cfg, log, authSvc, teleSvc, pubH, admH, faceH, reportH, visionH, extSubH),
+		Handler:           router.New(cfg, log, authSvc, teleSvc, pubH, admH, faceH, reportH, visionH, extSubH, rewardsH),
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       180 * time.Second,
 		WriteTimeout:      600 * time.Second,

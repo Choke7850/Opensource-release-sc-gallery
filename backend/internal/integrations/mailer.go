@@ -12,7 +12,6 @@
  *   GitHub: https://github.com/Choke7850
  * ==============================================================================
  */
-
 package integrations
 
 import (
@@ -26,6 +25,7 @@ import (
 	"net"
 	"net/mail"
 	"net/smtp"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -79,7 +79,7 @@ func NewSMTPMailer(host string, port int, username, password, fromName string, l
 		queue:    make(chan EmailMessage, 256),
 	}
 	if len(m.fromName) == 0 {
-		m.fromName = "SC Photo Gallery"
+		m.fromName = "SC SC Photo Gallery"
 	}
 	if m.Enabled() {
 		m.wg.Add(1)
@@ -180,7 +180,7 @@ func (m *SMTPMailer) sendOnce(visibleTo, envelopeRcpts []string, msg EmailMessag
 		return nil
 	}
 	raw := m.buildMIME(visibleTo, msg)
-	addr := fmt.Sprintf("%s:%d", m.host, m.port)
+	addr := net.JoinHostPort(m.host, strconv.Itoa(m.port))
 
 	dialer := &net.Dialer{Timeout: 15 * time.Second}
 	conn, err := dialer.Dial("tcp", addr)
@@ -388,7 +388,7 @@ func renderHTMLEmail(msg EmailMessage) string {
     <tr>
       <td style="padding:16px 26px;background:#fafafa;border-top:1px solid #ececf2;font-size:11px;line-height:1.6;color:#6b7280;">
         <div><strong>ระบบคลังภาพกิจกรรม สภานักเรียนโรงเรียนของคุณ (Your School)</strong> (พัฒนาโดย สภาฝ่าย IT)</div>
-        <div>อีเมลนี้ส่งโดยระบบอัตโนมัติ • ติดต่อสภาฝ่าย IT ได้ที่ <a href="https://www.instagram.com/your_it_support_ig" style="color:#7c3aed;text-decoration:none;">@your_it_support_ig</a> หรือ <a href="mailto:contact@example.org" style="color:#7c3aed;text-decoration:none;">contact@example.org</a></div>
+        <div>อีเมลนี้ส่งโดยระบบอัตโนมัติ • ติดต่อสภาฝ่าย IT ได้ที่ <a href="https://www.instagram.com/your_it_support_ig" style="color:#7c3aed;text-decoration:none;">@your_it_support_ig</a> หรือ <a href="mailto:council@example.org" style="color:#7c3aed;text-decoration:none;">council@example.org</a></div>
       </td>
     </tr>
   </table>

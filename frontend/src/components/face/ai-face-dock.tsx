@@ -14,7 +14,6 @@
  *   GitHub: https://github.com/Choke7850
  * ==============================================================================
  */
-
 import { useEffect, useRef, useState } from "react";
 import { usePathname } from "next/navigation";
 import { motion } from "motion/react";
@@ -154,8 +153,8 @@ export function AiFaceDock() {
     };
   }, []);
 
-  // Hide on admin routes
-  if (pathname?.startsWith("/admin")) {
+  // Hide on admin and external upload routes
+  if (pathname?.startsWith("/admin") || pathname?.startsWith("/submit")) {
     return null;
   }
 

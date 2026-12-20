@@ -12,7 +12,6 @@
  *   GitHub: https://github.com/Choke7850
  * ==============================================================================
  */
-
 package service
 
 import (
@@ -319,10 +318,20 @@ func (s *UploadTakedownAdminService) ChangePhotoVisibility(ctx context.Context, 
 	purged := false
 	switch vis {
 	case domain.VisibilityHidden, domain.VisibilityDeleted:
-		if err := s.fs.MoveToQuarantine(photo.ThumbPath, photo.PreviewPath); err != nil {
-			s.log.Error("quarantine move failed", "photo_id", photo.ID, "error", err.Error())
+		thumbQ := photo.ThumbPath
+		previewQ := photo.PreviewPath
+		if thumbQ != "" && s.photos.HasOtherPublicMediaRef(ctx, "thumb_path", thumbQ, photo.ID) {
+			thumbQ = ""
 		}
-		purged, _ = s.purgePhotoFromCDN(ctx, photo)
+		if previewQ != "" && s.photos.HasOtherPublicMediaRef(ctx, "preview_path", previewQ, photo.ID) {
+			previewQ = ""
+		}
+		if thumbQ != "" || previewQ != "" {
+			if err := s.fs.MoveToQuarantine(thumbQ, previewQ); err != nil {
+				s.log.Error("quarantine move failed", "photo_id", photo.ID, "error", err.Error())
+			}
+			purged, _ = s.purgePhotoFromCDN(ctx, &domain.PhotoRecord{ThumbPath: thumbQ, PreviewPath: previewQ})
+		}
 		s.evictPhotoCaches(photo.ID)
 	case domain.VisibilityPublic:
 		if err := s.fs.RestoreFromQuarantine(photo.ThumbPath, photo.PreviewPath); err != nil {
@@ -542,12 +551,25 @@ func (s *UploadTakedownAdminService) cleanupPhotoRefs(ctx context.Context, refs 
 	ids := make([]uuid.UUID, 0, len(refs))
 	for _, p := range refs {
 		ids = append(ids, p.ID)
-		s.fs.DeletePhotoFiles(p.ThumbPath, p.PreviewPath, p.OriginalPath, p.ID.String()+".upload")
-		if len(p.ThumbPath) > 0 {
-			urls = append(urls, imgBase+"/thumb/"+p.ThumbPath)
+		thumbDel := p.ThumbPath
+		previewDel := p.PreviewPath
+		origDel := p.OriginalPath
+		// Reference-counted cleanup: keep physical file intact if another album still shares it
+		if thumbDel != "" && s.photos.HasOtherMediaRef(ctx, "thumb_path", thumbDel) {
+			thumbDel = ""
 		}
-		if len(p.PreviewPath) > 0 {
-			urls = append(urls, imgBase+"/preview/"+p.PreviewPath)
+		if previewDel != "" && s.photos.HasOtherMediaRef(ctx, "preview_path", previewDel) {
+			previewDel = ""
+		}
+		if origDel != "" && s.photos.HasOtherMediaRef(ctx, "original_path", origDel) {
+			origDel = ""
+		}
+		s.fs.DeletePhotoFiles(thumbDel, previewDel, origDel, p.ID.String()+".upload")
+		if len(thumbDel) > 0 {
+			urls = append(urls, imgBase+"/thumb/"+thumbDel)
+		}
+		if len(previewDel) > 0 {
+			urls = append(urls, imgBase+"/preview/"+previewDel)
 		}
 	}
 	s.evictPhotoCaches(ids...)

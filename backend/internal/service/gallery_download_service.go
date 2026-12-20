@@ -18,12 +18,14 @@ import (
 	"archive/zip"
 	"context"
 	"crypto/rand"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -293,8 +295,54 @@ func (s *GalleryDownloadService) PrepareSingleDownload(ctx context.Context, idOr
 	}, nil
 }
 
-// StreamBulkZIP streams up to BulkZIPMaxPhotos originals directly from HDD using ZIP Store Mode (Level 0)
+// ErrZIPStreamAborted is returned when a bulk ZIP response fails after HTTP 200 headers were already sent.
+// Callers MUST NOT write a JSON error body into the response stream when this sentinel is returned.
+var ErrZIPStreamAborted = errors.New("bulk zip stream aborted mid-transfer")
+
+type resolvedZIPItem struct {
+	rec     domain.PhotoRecord
+	absPath string
+	inCache bool
+	size    int64
+}
+
+func (s *GalleryDownloadService) resolveReadableOriginalForZIP(relPath string) (string, bool, int64, error) {
+	absPath, inCache, err := s.fs.ResolveOriginalReadable(relPath)
+	if err == nil {
+		if fi, statErr := os.Stat(absPath); statErr == nil && !fi.IsDir() {
+			return absPath, inCache, fi.Size(), nil
+		}
+	}
+	if hddPath, hErr := s.fs.ResolveOriginal(relPath); hErr == nil {
+		if fi, statErr := os.Stat(hddPath); statErr == nil && !fi.IsDir() {
+			return hddPath, false, fi.Size(), nil
+		}
+	}
+	if err != nil {
+		return "", false, 0, err
+	}
+	return "", false, 0, os.ErrNotExist
+}
+
+func buildMissingFilesManifest(missingCodes []string) string {
+	var b strings.Builder
+	b.WriteString("SC Photo Gallery — รายงานไฟล์ที่ไม่สามารถรวมเข้าชุด ZIP ได้\r\n")
+	b.WriteString("=========================================================\r\n")
+	b.WriteString(fmt.Sprintf("จำนวนรูปที่ไม่พร้อมดาวน์โหลดในขณะนี้: %d รูป\r\n\r\n", len(missingCodes)))
+	for _, code := range missingCodes {
+		b.WriteString("- ")
+		b.WriteString(code)
+		b.WriteString("\r\n")
+	}
+	b.WriteString("\r\nกรุณาลองดาวน์โหลดรูปดังกล่าวใหม่อีกครั้ง หรือแจ้งผู้ดูแลระบบหากปัญหายังคงอยู่\r\n")
+	return b.String()
+}
+
+// StreamBulkZIP streams up to BulkZIPMaxPhotos originals directly from SSD/HDD using ZIP Store Mode (Level 0)
 // protected by a concurrency semaphore to prevent HDD I/O contention.
+// It pre-validates file availability before writing HTTP 200, writes a manifest entry if any files are skipped,
+// refuses to close a truncated archive on mid-stream write errors, and increments download counts ONLY for photos
+// that actually completed streaming.
 func (s *GalleryDownloadService) StreamBulkZIP(ctx context.Context, w http.ResponseWriter, ids []uuid.UUID, onValidated func([]uuid.UUID)) error {
 	if len(ids) < 1 {
 		return domain.NewError(http.StatusBadRequest, "ZIP_EMPTY", "กรุณาเลือกรูปอย่างน้อย 1 รูป", nil)
@@ -336,62 +384,96 @@ func (s *GalleryDownloadService) StreamBulkZIP(ctx context.Context, w http.Respo
 		return domain.ErrNotFound
 	}
 
-	downloadedIDs := make([]uuid.UUID, 0, len(records))
-	var expectedBytes int64
+	// Pre-flight check: verify readability of every requested original BEFORE sending HTTP 200 headers.
+	readyItems := make([]resolvedZIPItem, 0, len(records))
+	missingCodes := make([]string, 0)
 	for _, r := range records {
-		downloadedIDs = append(downloadedIDs, r.ID)
-		expectedBytes += r.FileSize
-		_, inCache, _ := s.fs.ResolveOriginalReadable(r.OriginalPath)
-		s.recordHotCacheAccess(r.OriginalPath, r.FileSize, inCache, 2.0)
+		absPath, inCache, sz, rErr := s.resolveReadableOriginalForZIP(r.OriginalPath)
+		if rErr != nil {
+			code := strings.ToUpper(strings.TrimSpace(r.ShortCode))
+			if code == "" {
+				code = r.ID.String()
+			}
+			missingCodes = append(missingCodes, code)
+			continue
+		}
+		readyItems = append(readyItems, resolvedZIPItem{
+			rec:     r,
+			absPath: absPath,
+			inCache: inCache,
+			size:    sz,
+		})
 	}
-	_ = s.photos.IncrementDownloadCount(ctx, downloadedIDs)
-	if onValidated != nil && len(downloadedIDs) > 0 {
-		onValidated(downloadedIDs)
+	if len(readyItems) == 0 {
+		return domain.NewError(
+			http.StatusServiceUnavailable,
+			"ZIP_FILES_UNAVAILABLE",
+			"ไม่พบไฟล์รูปภาพต้นฉบับที่พร้อมดาวน์โหลดในขณะนี้ กรุณาลองใหม่อีกครั้ง",
+			map[string]any{"missing_count": len(missingCodes)},
+		)
 	}
+
+	succeededIDs := make([]uuid.UUID, 0, len(readyItems))
+	var streamedBytes int64
 
 	var finishZIP func(int, int64)
 	if s.tele != nil {
 		finishZIP = s.tele.BeginZIPStream()
 		defer func() {
-			finishZIP(len(records), expectedBytes)
+			finishZIP(len(succeededIDs), streamedBytes)
 		}()
 	}
 
-	zipName := fmt.Sprintf("NONWIT-GALLERY-%s-%dphotos-%s.zip", time.Now().Format("20060102-1504"), len(records), randomDownloadSuffix(5))
+	zipName := fmt.Sprintf("SC-GALLERY-%s-%dphotos-%s.zip", time.Now().Format("20060102-1504"), len(readyItems), randomDownloadSuffix(5))
 	w.Header().Set("Content-Type", "application/zip")
 	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s"`, zipName))
 	w.Header().Set("Cache-Control", "no-store, private")
 	w.Header().Set("X-Accel-Buffering", "no")
+	w.Header().Set("X-ZIP-Total-Requested", strconv.Itoa(len(records)))
+	w.Header().Set("X-ZIP-Included-Count", strconv.Itoa(len(readyItems)))
+	if len(missingCodes) > 0 {
+		w.Header().Set("X-ZIP-Skipped-Count", strconv.Itoa(len(missingCodes)))
+		w.Header().Set("X-ZIP-Partial", "1")
+	}
 	w.WriteHeader(http.StatusOK)
 
 	rc := http.NewResponseController(w)
 	zw := zip.NewWriter(w)
 	buf := make([]byte, 256*1024)
-	usedNames := make(map[string]int, len(records))
+	usedNames := make(map[string]int, len(readyItems))
+	aborted := false
 
-	for _, rec := range records {
+	for _, item := range readyItems {
 		if ctx.Err() != nil {
+			aborted = true
 			break
 		}
+		rec := item.rec
 		// Per-file write deadline prevents Slowloris clients from holding zipSem indefinitely
 		_ = rc.SetWriteDeadline(time.Now().Add(45 * time.Second))
-		absPath, inCache, err := s.fs.ResolveOriginalReadable(rec.OriginalPath)
-		if err != nil {
-			continue
-		}
-		f, err := os.Open(absPath)
-		if err != nil && inCache && os.IsNotExist(err) {
+		f, err := os.Open(item.absPath)
+		if err != nil && item.inCache && os.IsNotExist(err) {
 			// Archiver moved the file from SSD cache to Exos HDD right before open; transparently open HDD copy
 			if hddPath, hErr := s.fs.ResolveOriginal(rec.OriginalPath); hErr == nil {
 				f, err = os.Open(hddPath)
 			}
 		}
 		if err != nil {
+			code := strings.ToUpper(strings.TrimSpace(rec.ShortCode))
+			if code == "" {
+				code = rec.ID.String()
+			}
+			missingCodes = append(missingCodes, code)
 			continue
 		}
 		fi, err := f.Stat()
 		if err != nil {
 			_ = f.Close()
+			code := strings.ToUpper(strings.TrimSpace(rec.ShortCode))
+			if code == "" {
+				code = rec.ID.String()
+			}
+			missingCodes = append(missingCodes, code)
 			continue
 		}
 
@@ -413,16 +495,53 @@ func (s *GalleryDownloadService) StreamBulkZIP(ctx context.Context, w http.Respo
 		ew, err := zw.CreateHeader(hdr)
 		if err != nil {
 			_ = f.Close()
+			aborted = true
 			break
 		}
-		if _, err := io.CopyBuffer(ew, f, buf); err != nil {
-			_ = f.Close()
-			break
-		}
+		written, copyErr := io.CopyBuffer(ew, f, buf)
 		_ = f.Close()
+		if copyErr != nil || written != fi.Size() {
+			// Mid-entry write/read failure: do NOT close ZIP footer cleanly so client detects truncation
+			aborted = true
+			break
+		}
+
+		succeededIDs = append(succeededIDs, rec.ID)
+		streamedBytes += written
+		s.recordHotCacheAccess(rec.OriginalPath, written, item.inCache, 2.0)
 	}
 
-	_ = zw.Close()
+	if !aborted {
+		// If any requested photo could not be included, embed a human-readable report inside the ZIP
+		if len(missingCodes) > 0 {
+			_ = rc.SetWriteDeadline(time.Now().Add(15 * time.Second))
+			reportText := buildMissingFilesManifest(missingCodes)
+			if rw, err := zw.CreateHeader(&zip.FileHeader{
+				Name:     "_MISSING_FILES_REPORT.txt",
+				Method:   zip.Store,
+				Modified: time.Now(),
+			}); err == nil {
+				_, _ = io.WriteString(rw, reportText)
+			}
+		}
+		if err := zw.Close(); err != nil {
+			aborted = true
+		}
+	}
+
+	// Count downloads & run engagement hooks ONLY for photos that actually completed streaming
+	if len(succeededIDs) > 0 {
+		postCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer cancel()
+		_ = s.photos.IncrementDownloadCount(postCtx, succeededIDs)
+		if onValidated != nil {
+			onValidated(succeededIDs)
+		}
+	}
+
+	if aborted {
+		return ErrZIPStreamAborted
+	}
 	return nil
 }
 
@@ -436,7 +555,7 @@ func buildCleanDownloadName(eventSlug, shortCode, originalPath string) string {
 	if ext == "" {
 		ext = ".jpg"
 	}
-	return fmt.Sprintf("NONWIT-%s-%s-%s%s", cleanEvent, strings.ToUpper(shortCode), randomDownloadSuffix(5), ext)
+	return fmt.Sprintf("SC-%s-%s-%s%s", cleanEvent, strings.ToUpper(shortCode), randomDownloadSuffix(5), ext)
 }
 
 func randomDownloadSuffix(n int) string {

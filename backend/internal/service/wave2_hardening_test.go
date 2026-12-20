@@ -21,6 +21,8 @@ import (
 	"encoding/hex"
 	"errors"
 	"io"
+	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
@@ -29,6 +31,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/Choke7850/sc-gallery-oss/internal/domain"
 	"github.com/Choke7850/sc-gallery-oss/internal/security"
+	"github.com/Choke7850/sc-gallery-oss/internal/storage"
 )
 
 func TestGenerateTicketCodeEntropyAndFormat(t *testing.T) {
@@ -169,5 +172,43 @@ func TestZIPCRC32CorruptionDetectedOnFullRead(t *testing.T) {
 	badHash := sha256.Sum256(corruptPayload)
 	if security.SecureEqual(hex.EncodeToString(goodHash[:]), hex.EncodeToString(badHash[:])) {
 		t.Fatalf("expected sha256 digests to differ after bit flip")
+	}
+}
+
+func TestBulkZIPPreFlightResolveAndMissingManifest(t *testing.T) {
+	ssd := t.TempDir()
+	hdd := t.TempDir()
+	fs := storage.NewTieredFS(ssd, hdd)
+	svc := &GalleryDownloadService{fs: fs}
+
+	// Put one original on HDD and leave another missing
+	relGood := "ab/cd/11111111-1111-1111-1111-111111111111.jpg"
+	hddPath, err := fs.ResolveOriginal(relGood)
+	if err != nil {
+		t.Fatalf("resolve original path: %v", err)
+	}
+	if err := os.MkdirAll(filepath.Dir(hddPath), 0o755); err != nil {
+		t.Fatalf("mkdir: %v", err)
+	}
+	if err := os.WriteFile(hddPath, []byte("VALID_JPEG_DATA"), 0o644); err != nil {
+		t.Fatalf("write: %v", err)
+	}
+
+	gotPath, inCache, sz, err := svc.resolveReadableOriginalForZIP(relGood)
+	if err != nil {
+		t.Fatalf("expected HDD file to resolve, got err: %v", err)
+	}
+	if inCache || sz != int64(len("VALID_JPEG_DATA")) || gotPath == "" {
+		t.Fatalf("unexpected resolve result: path=%q inCache=%v sz=%d", gotPath, inCache, sz)
+	}
+
+	relMissing := "ef/01/22222222-2222-2222-2222-222222222222.jpg"
+	if _, _, _, err := svc.resolveReadableOriginalForZIP(relMissing); err == nil {
+		t.Fatalf("expected missing file to return error in pre-flight check")
+	}
+
+	manifest := buildMissingFilesManifest([]string{"AB12CD34", "EF56GH78"})
+	if !strings.Contains(manifest, "AB12CD34") || !strings.Contains(manifest, "EF56GH78") || !strings.Contains(manifest, "2") {
+		t.Fatalf("expected manifest to list missing codes and count, got:\n%s", manifest)
 	}
 }

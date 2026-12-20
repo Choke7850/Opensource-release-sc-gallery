@@ -56,6 +56,14 @@ APP_ENV = os.environ.get("APP_ENV", "production").strip().lower()
 AI_INTERNAL_TOKEN = os.environ.get("AI_INTERNAL_TOKEN", "").strip()
 
 
+def _has_valid_internal_token(x_internal_ai_token: Optional[str]) -> bool:
+    if not AI_INTERNAL_TOKEN:
+        return APP_ENV in ("development", "dev", "test")
+    if not x_internal_ai_token:
+        return False
+    return hmac.compare_digest(x_internal_ai_token.encode("utf-8"), AI_INTERNAL_TOKEN.encode("utf-8"))
+
+
 def _verify_internal_token(x_internal_ai_token: Optional[str] = Header(default=None, alias="X-Internal-AI-Token")) -> None:
     if not AI_INTERNAL_TOKEN:
         # Fail-closed in production/staging so missing config NEVER disables internal AI auth silently
@@ -489,19 +497,25 @@ def _resolve_submission_path(rel_path: str) -> str:
 
 
 @app.get("/health")
-def health():
+def health(x_internal_ai_token: Optional[str] = Header(default=None, alias="X-Internal-AI-Token")):
     ready = _analyzer is not None
-    return {
+    # Unauthenticated liveness probe (for Docker HEALTHCHECK) returns ONLY minimal status/ready
+    # without exposing internal model names, GPU devices, or provider inventory.
+    base = {
         "status": "ok" if ready else "loading",
         "ready": ready,
-        "provider": _active_provider,
-        "model": MODEL_NAME,
-        "vision_ready": _vision_ready,
-        "vision_model": VISION_MODEL_NAME,
-        "vision_device": _vision_device,
-        "nsfw_ready": _nsfw_ready,
-        "nsfw_model": NSFW_MODEL_NAME,
     }
+    if _has_valid_internal_token(x_internal_ai_token):
+        base.update({
+            "provider": _active_provider,
+            "model": MODEL_NAME,
+            "vision_ready": _vision_ready,
+            "vision_model": VISION_MODEL_NAME,
+            "vision_device": _vision_device,
+            "nsfw_ready": _nsfw_ready,
+            "nsfw_model": NSFW_MODEL_NAME,
+        })
+    return base
 
 
 @app.get("/vision/health", dependencies=[Depends(_verify_internal_token)])

@@ -193,6 +193,7 @@ func (s *FaceService) checkHealth(ctx context.Context) (faceHealthPayload, bool)
 	if err != nil {
 		return out, false
 	}
+	s.applyAuthHeader(req)
 	resp, err := s.httpClient.Do(req)
 	if err != nil {
 		return out, false

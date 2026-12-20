@@ -15,9 +15,11 @@
 package handler
 
 import (
+	"context"
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -655,17 +657,25 @@ func (h *PublicAuthHandler) DownloadBulkZIP(w http.ResponseWriter, r *http.Reque
 		}
 	}
 
+	var streamedIDs []uuid.UUID
 	if err := h.gallerySvc.StreamBulkZIP(r.Context(), w, ids, func(downloadedIDs []uuid.UUID) {
+		streamedIDs = downloadedIDs
 		if h.engagement != nil && actorKey != "" {
-			_ = h.engagement.EnsureLikedBatch(r.Context(), downloadedIDs, actorKey, userID, user != nil && !isSilentMonitor)
+			postCtx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 5*time.Second)
+			defer cancel()
+			_ = h.engagement.EnsureLikedBatch(postCtx, downloadedIDs, actorKey, userID, user != nil && !isSilentMonitor)
 		}
 	}); err != nil {
+		// If the stream aborted after HTTP 200 headers were sent, do NOT append a JSON error into the ZIP stream.
+		if errors.Is(err, service.ErrZIPStreamAborted) {
+			return
+		}
 		httpserver.WriteError(w, r, err)
 		return
 	}
-	if user != nil && !isSilentMonitor && h.engagement != nil && len(ids) > 0 {
-		firstID := ids[0]
-		h.engagement.RecordActivity(r.Context(), user.ID, "download_zip", &firstID, "", fmt.Sprintf("ดาวน์โหลดชุด ZIP (%d รูป)", len(ids)))
+	if user != nil && !isSilentMonitor && h.engagement != nil && len(streamedIDs) > 0 {
+		firstID := streamedIDs[0]
+		h.engagement.RecordActivity(r.Context(), user.ID, "download_zip", &firstID, "", fmt.Sprintf("ดาวน์โหลดชุด ZIP (%d รูป)", len(streamedIDs)))
 	}
 }
 

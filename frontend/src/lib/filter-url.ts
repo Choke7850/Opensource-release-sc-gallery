@@ -117,7 +117,12 @@ export function buildURLQueryFromFilters(f: GalleryFilterState): string {
   return sp.toString();
 }
 
-export function buildAPIPhotoQuery(f: GalleryFilterState, cursor?: string, limit = 48): string {
+export function buildAPIPhotoQuery(
+  f: GalleryFilterState,
+  cursor?: string,
+  limit = 48,
+  includeClientAffinity = false
+): string {
   const sp = new URLSearchParams();
   if (f.event && f.event !== ALL_EVENTS_SENTINEL) sp.set("event", f.event);
   if (f.albums.length > 0) sp.set("albums", f.albums.join(","));
@@ -133,7 +138,9 @@ export function buildAPIPhotoQuery(f: GalleryFilterState, cursor?: string, limit
   if (f.q.trim()) sp.set("q", f.q.trim());
   if (f.aiCategory) sp.set("ai_category", f.aiCategory);
   if (f.sort) sp.set("sort", f.sort);
-  if (f.sort === "for_you" && typeof window !== "undefined") {
+  // Only append cookie-derived guest affinity during explicit client-side async fetches
+  // so SSR and initial hydration query keys ALWAYS match 100% (prevents React #418).
+  if (includeClientAffinity && f.sort === "for_you" && typeof window !== "undefined") {
     const aff = getGuestTopAffinityEvents();
     if (aff.length > 0) sp.set("aff_events", aff.join(","));
   }

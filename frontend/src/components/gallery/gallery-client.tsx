@@ -560,8 +560,8 @@ export function GalleryClient({ initialData }: { initialData?: GalleryClientInit
     setAppendedEventSlugs([]);
     setContinuationEventSlug(null);
 
-    const photoQS = buildAPIPhotoQuery(filters, undefined, 48);
-    const facetQS = buildAPIPhotoQuery(filters, undefined, 1);
+    const photoQS = buildAPIPhotoQuery(filters, undefined, 48, true);
+    const facetQS = buildAPIPhotoQuery(filters, undefined, 1, false);
 
     Promise.all([
       apiFetch<PhotoCard[]>(`/api/v1/photos?${photoQS}`, { signal: controller.signal }),
@@ -695,7 +695,7 @@ export function GalleryClient({ initialData }: { initialData?: GalleryClientInit
     const activeFilterForMore: GalleryFilterState = continuationEventSlug
       ? { ...EMPTY_FILTER_STATE, event: continuationEventSlug, sort: filters.sort }
       : filters;
-    const qs = buildAPIPhotoQuery(activeFilterForMore, nextCursor, 48);
+    const qs = buildAPIPhotoQuery(activeFilterForMore, nextCursor, 48, true);
     apiFetch<PhotoCard[]>(`/api/v1/photos?${qs}`)
       .then((res) => {
         const incoming = res.data ?? [];

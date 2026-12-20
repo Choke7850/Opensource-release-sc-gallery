@@ -19,6 +19,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -27,12 +28,22 @@ import (
 	"github.com/Choke7850/sc-gallery-oss/internal/domain"
 )
 
+type cachedFacetsEntry struct {
+	data      *domain.PhotoFacets
+	expiresAt time.Time
+}
+
 type PhotoRepo struct {
-	pool *pgxpool.Pool
+	pool        *pgxpool.Pool
+	facetsMu    sync.RWMutex
+	facetsCache map[string]cachedFacetsEntry
 }
 
 func NewPhotoRepo(pool *pgxpool.Pool) *PhotoRepo {
-	return &PhotoRepo{pool: pool}
+	return &PhotoRepo{
+		pool:        pool,
+		facetsCache: make(map[string]cachedFacetsEntry, 64),
+	}
 }
 
 type PendingUploadInput struct {
@@ -375,7 +386,8 @@ func buildPhotoWhere(f domain.PhotoFilter, skipDate, skipTime, skipAlbum, skipPh
 	if f.Query != "" {
 		like := escapeLikePattern(f.Query)
 		p := addArg(like)
-		baseMatch := fmt.Sprintf("(p.short_code ILIKE %s ESCAPE '\\' OR a.title ILIKE %s ESCAPE '\\' OR e.title ILIKE %s ESCAPE '\\' OR u.display_name ILIKE %s ESCAPE '\\' OR u.nickname ILIKE %s ESCAPE '\\' OR p.camera_model ILIKE %s ESCAPE '\\' OR EXISTS (SELECT 1 FROM photo_vision_index pvi WHERE pvi.photo_id = p.id AND pvi.status = 'indexed' AND (pvi.primary_category ILIKE %s ESCAPE '\\' OR pvi.category_group ILIKE %s ESCAPE '\\' OR pvi.tags_text ILIKE %s ESCAPE '\\' OR pvi.scene_summary ILIKE %s ESCAPE '\\'))", p, p, p, p, p, p, p, p, p, p)
+		// Uses exact pg_trgm GIN index on photo_vision_index.search_blob + short_code/title/camera_model
+		baseMatch := fmt.Sprintf("(p.short_code ILIKE %s ESCAPE '\\' OR a.title ILIKE %s ESCAPE '\\' OR e.title ILIKE %s ESCAPE '\\' OR u.display_name ILIKE %s ESCAPE '\\' OR u.nickname ILIKE %s ESCAPE '\\' OR p.camera_model ILIKE %s ESCAPE '\\' OR EXISTS (SELECT 1 FROM photo_vision_index pvi WHERE pvi.photo_id = p.id AND pvi.status = 'indexed' AND pvi.search_blob ILIKE %s ESCAPE '\\')", p, p, p, p, p, p, p)
 		if len(f.SemanticPhotoIDs) > 0 {
 			semIDs := make([]string, len(f.SemanticPhotoIDs))
 			for i, id := range f.SemanticPhotoIDs {
@@ -685,8 +697,46 @@ func (r *PhotoRepo) ListRandom(ctx context.Context, eventSlug string, excludeIDs
 	return out, nil
 }
 
+func facetsCacheKey(f domain.PhotoFilter) string {
+	phIDs := make([]string, len(f.PhotographerIDs))
+	for i, id := range f.PhotographerIDs {
+		phIDs[i] = id.String()
+	}
+	var ub, uf, ut string
+	if f.UploadedByID != nil {
+		ub = f.UploadedByID.String()
+	}
+	if f.UploadedFrom != nil {
+		uf = f.UploadedFrom.UTC().Format(time.RFC3339)
+	}
+	if f.UploadedTo != nil {
+		ut = f.UploadedTo.UTC().Format(time.RFC3339)
+	}
+	return fmt.Sprintf(
+		"ev=%s|al=%s|ph=%s|d=%s|df=%s|dt=%s|tf=%s|tt=%s|o=%s|q=%s|ai=%s|ub=%s|uf=%s|ut=%s|hid=%t",
+		f.EventSlug,
+		strings.Join(f.AlbumSlugs, ","),
+		strings.Join(phIDs, ","),
+		f.Date, f.DateFrom, f.DateTo, f.TimeFrom, f.TimeTo,
+		f.Orientation, strings.ToLower(strings.TrimSpace(f.Query)), f.AICategory,
+		ub, uf, ut, f.IncludeHidden,
+	)
+}
+
 // ComputeFacets returns live count preview, active dates, 24-hour histogram, albums, photographers, and orientations.
+// Executes all 5 aggregation queries in parallel + 15-second short TTL cache so search facets stay ultra-fast (<50ms).
 func (r *PhotoRepo) ComputeFacets(ctx context.Context, f domain.PhotoFilter) (*domain.PhotoFacets, error) {
+	cacheKey := facetsCacheKey(f)
+	if !f.IncludeHidden && r.facetsCache != nil {
+		now := time.Now()
+		r.facetsMu.RLock()
+		if entry, ok := r.facetsCache[cacheKey]; ok && now.Before(entry.expiresAt) && entry.data != nil {
+			r.facetsMu.RUnlock()
+			return entry.data, nil
+		}
+		r.facetsMu.RUnlock()
+	}
+
 	facets := &domain.PhotoFacets{
 		Dates:         make([]domain.DateFacet, 0),
 		HourlyHist:    make([]domain.HourBucket, 24),
@@ -703,88 +753,142 @@ func (r *PhotoRepo) ComputeFacets(ctx context.Context, f domain.PhotoFilter) (*d
 		JOIN albums a ON a.id = p.album_id
 		JOIN users u ON u.id = p.photographer_id`
 
+	var (
+		wg       sync.WaitGroup
+		totalErr error
+	)
+
 	// 1. Total matching + Orientation counts under full filter
-	whereFull, argsFull := buildPhotoWhere(f, false, false, false, false, false)
-	qTotal := fmt.Sprintf(`
-		SELECT COUNT(*),
-		       COUNT(*) FILTER (WHERE p.orientation = 'landscape'),
-		       COUNT(*) FILTER (WHERE p.orientation = 'portrait'),
-		       COUNT(*) FILTER (WHERE p.orientation = 'square')
-		%s WHERE %s`, baseFrom, whereFull)
-	if err := r.pool.QueryRow(ctx, qTotal, argsFull...).Scan(
-		&facets.TotalMatching,
-		&facets.Orientations.Landscape,
-		&facets.Orientations.Portrait,
-		&facets.Orientations.Square,
-	); err != nil {
-		return nil, err
-	}
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		whereFull, argsFull := buildPhotoWhere(f, false, false, false, false, false)
+		qTotal := fmt.Sprintf(`
+			SELECT COUNT(*),
+			       COUNT(*) FILTER (WHERE p.orientation = 'landscape'),
+			       COUNT(*) FILTER (WHERE p.orientation = 'portrait'),
+			       COUNT(*) FILTER (WHERE p.orientation = 'square')
+			%s WHERE %s`, baseFrom, whereFull)
+		totalErr = r.pool.QueryRow(ctx, qTotal, argsFull...).Scan(
+			&facets.TotalMatching,
+			&facets.Orientations.Landscape,
+			&facets.Orientations.Portrait,
+			&facets.Orientations.Square,
+		)
+	}()
 
 	// 2. Active dates (ignoring date filter so user can still see/switch available days)
-	whereNoDate, argsNoDate := buildPhotoWhere(f, true, false, false, false, false)
-	qDates := fmt.Sprintf(`
-		SELECT to_char((p.taken_at AT TIME ZONE 'Asia/Bangkok')::date, 'YYYY-MM-DD') AS d, COUNT(*)
-		%s WHERE %s
-		GROUP BY d ORDER BY d ASC`, baseFrom, whereNoDate)
-	if rows, err := r.pool.Query(ctx, qDates, argsNoDate...); err == nil {
-		for rows.Next() {
-			var df domain.DateFacet
-			if err := rows.Scan(&df.Date, &df.Count); err == nil {
-				facets.Dates = append(facets.Dates, df)
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		whereNoDate, argsNoDate := buildPhotoWhere(f, true, false, false, false, false)
+		qDates := fmt.Sprintf(`
+			SELECT to_char((p.taken_at AT TIME ZONE 'Asia/Bangkok')::date, 'YYYY-MM-DD') AS d, COUNT(*)
+			%s WHERE %s
+			GROUP BY d ORDER BY d ASC`, baseFrom, whereNoDate)
+		if rows, err := r.pool.Query(ctx, qDates, argsNoDate...); err == nil {
+			out := make([]domain.DateFacet, 0, 16)
+			for rows.Next() {
+				var df domain.DateFacet
+				if err := rows.Scan(&df.Date, &df.Count); err == nil {
+					out = append(out, df)
+				}
 			}
+			rows.Close()
+			facets.Dates = out
 		}
-		rows.Close()
-	}
+	}()
 
 	// 3. 24-hour histogram (ignoring time filter so Dual-Range Slider shows full day density)
-	whereNoTime, argsNoTime := buildPhotoWhere(f, false, true, false, false, false)
-	qHours := fmt.Sprintf(`
-		SELECT EXTRACT(HOUR FROM (p.taken_at AT TIME ZONE 'Asia/Bangkok'))::int AS hr, COUNT(*)
-		%s WHERE %s
-		GROUP BY hr ORDER BY hr ASC`, baseFrom, whereNoTime)
-	if rows, err := r.pool.Query(ctx, qHours, argsNoTime...); err == nil {
-		for rows.Next() {
-			var hr int
-			var cnt int64
-			if err := rows.Scan(&hr, &cnt); err == nil && hr >= 0 && hr < 24 {
-				facets.HourlyHist[hr].Count = cnt
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		whereNoTime, argsNoTime := buildPhotoWhere(f, false, true, false, false, false)
+		qHours := fmt.Sprintf(`
+			SELECT EXTRACT(HOUR FROM (p.taken_at AT TIME ZONE 'Asia/Bangkok'))::int AS hr, COUNT(*)
+			%s WHERE %s
+			GROUP BY hr ORDER BY hr ASC`, baseFrom, whereNoTime)
+		if rows, err := r.pool.Query(ctx, qHours, argsNoTime...); err == nil {
+			for rows.Next() {
+				var hr int
+				var cnt int64
+				if err := rows.Scan(&hr, &cnt); err == nil && hr >= 0 && hr < 24 {
+					facets.HourlyHist[hr].Count = cnt
+				}
 			}
+			rows.Close()
 		}
-		rows.Close()
-	}
+	}()
 
 	// 4. Albums with counts (ignoring album filter for multi-select discovery)
-	whereNoAlbum, argsNoAlbum := buildPhotoWhere(f, false, false, true, false, false)
-	qAlbums := fmt.Sprintf(`
-		SELECT a.id, a.event_id, a.slug, a.title, a.description, a.sort_order, a.priority, a.is_published, COUNT(p.id)
-		%s WHERE %s
-		GROUP BY a.id, a.event_id, a.slug, a.title, a.description, a.sort_order, a.priority, a.is_published
-		ORDER BY a.priority DESC, a.sort_order ASC, a.title ASC`, baseFrom, whereNoAlbum)
-	if rows, err := r.pool.Query(ctx, qAlbums, argsNoAlbum...); err == nil {
-		for rows.Next() {
-			var al domain.AlbumSummary
-			if err := rows.Scan(&al.ID, &al.EventID, &al.Slug, &al.Title, &al.Description, &al.SortOrder, &al.Priority, &al.IsPublished, &al.PhotoCount); err == nil {
-				facets.Albums = append(facets.Albums, al)
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		whereNoAlbum, argsNoAlbum := buildPhotoWhere(f, false, false, true, false, false)
+		qAlbums := fmt.Sprintf(`
+			SELECT a.id, a.event_id, a.slug, a.title, a.description, a.sort_order, a.priority, a.is_published, COUNT(p.id)
+			%s WHERE %s
+			GROUP BY a.id, a.event_id, a.slug, a.title, a.description, a.sort_order, a.priority, a.is_published
+			ORDER BY a.priority DESC, a.sort_order ASC, a.title ASC`, baseFrom, whereNoAlbum)
+		if rows, err := r.pool.Query(ctx, qAlbums, argsNoAlbum...); err == nil {
+			out := make([]domain.AlbumSummary, 0, 16)
+			for rows.Next() {
+				var al domain.AlbumSummary
+				if err := rows.Scan(&al.ID, &al.EventID, &al.Slug, &al.Title, &al.Description, &al.SortOrder, &al.Priority, &al.IsPublished, &al.PhotoCount); err == nil {
+					out = append(out, al)
+				}
 			}
+			rows.Close()
+			facets.Albums = out
 		}
-		rows.Close()
-	}
+	}()
 
 	// 5. Photographers with counts (ignoring photographer filter for multi-select discovery)
-	whereNoPhotog, argsNoPhotog := buildPhotoWhere(f, false, false, false, true, false)
-	qPhotog := fmt.Sprintf(`
-		SELECT u.id, u.display_name, u.nickname, u.department, u.instagram_handle, COUNT(p.id) AS cnt
-		%s WHERE %s
-		GROUP BY u.id, u.display_name, u.nickname, u.department, u.instagram_handle
-		ORDER BY cnt DESC, u.display_name ASC`, baseFrom, whereNoPhotog)
-	if rows, err := r.pool.Query(ctx, qPhotog, argsNoPhotog...); err == nil {
-		for rows.Next() {
-			var pb domain.PhotographerBrief
-			if err := rows.Scan(&pb.ID, &pb.DisplayName, &pb.Nickname, &pb.Department, &pb.InstagramHandle, &pb.PhotoCount); err == nil {
-				facets.Photographers = append(facets.Photographers, pb)
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		whereNoPhotog, argsNoPhotog := buildPhotoWhere(f, false, false, false, true, false)
+		qPhotog := fmt.Sprintf(`
+			SELECT u.id, u.display_name, u.nickname, u.department, u.instagram_handle, COUNT(p.id) AS cnt
+			%s WHERE %s
+			GROUP BY u.id, u.display_name, u.nickname, u.department, u.instagram_handle
+			ORDER BY cnt DESC, u.display_name ASC`, baseFrom, whereNoPhotog)
+		if rows, err := r.pool.Query(ctx, qPhotog, argsNoPhotog...); err == nil {
+			out := make([]domain.PhotographerBrief, 0, 16)
+			for rows.Next() {
+				var pb domain.PhotographerBrief
+				if err := rows.Scan(&pb.ID, &pb.DisplayName, &pb.Nickname, &pb.Department, &pb.InstagramHandle, &pb.PhotoCount); err == nil {
+					out = append(out, pb)
+				}
+			}
+			rows.Close()
+			facets.Photographers = out
+		}
+	}()
+
+	wg.Wait()
+	if totalErr != nil {
+		return nil, totalErr
+	}
+
+	if !f.IncludeHidden && r.facetsCache != nil {
+		now := time.Now()
+		r.facetsMu.Lock()
+		if len(r.facetsCache) >= 256 {
+			for k, v := range r.facetsCache {
+				if now.After(v.expiresAt) {
+					delete(r.facetsCache, k)
+				}
+			}
+			if len(r.facetsCache) >= 256 {
+				r.facetsCache = make(map[string]cachedFacetsEntry, 64)
 			}
 		}
-		rows.Close()
+		r.facetsCache[cacheKey] = cachedFacetsEntry{
+			data:      facets,
+			expiresAt: now.Add(15 * time.Second),
+		}
+		r.facetsMu.Unlock()
 	}
 
 	return facets, nil

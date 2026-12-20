@@ -1,4 +1,4 @@
-# `native/` — C++17 CUDA GPU Processor & Pure-C NVML Probe (`v3.0.1`)
+# `native/` — C++17 CUDA GPU Processor & Pure-C NVML Probe (`v3.0.1.4-beta`)
 
 Native low-level C/C++ binaries compiled into the `scphoto_worker` container to offload heavy image processing and hardware telemetry away from the CPU and Go garbage collector.
 

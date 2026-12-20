@@ -1,22 +1,10 @@
 "use client";
 
-/*
- * ==============================================================================
- * SC Gallery Open-Source / Source-Available Edition
- * Copyright (c) 2026 Surayut Chanthabun (Choke / Choke7850) - ToolsCenter
- * License: PolyForm Noncommercial License 1.0.0 (Non-Commercial Use Only)
- * Repository: https://github.com/Choke7850/Opensource-release-sc-gallery
- * Commercial Licensing & Inquiries:
- *   Email: choke16614@gmail.com | toolscenter.co@gmail.com
- *   Web: https://www.toolscenter.co | https://www.toolscenter.site
- *   Fastwork: https://fastwork.com/user/tool
- *   Instagram: https://www.instagram.com/choke7850 | https://www.instagram.com/toolscenter.site
- *   GitHub: https://github.com/Choke7850
- * ==============================================================================
- */
 import { useState } from "react";
 import Link from "next/link";
 import {
+  AlertTriangle,
+  BookOpen,
   Briefcase,
   CheckCircle2,
   ChevronDown,
@@ -24,6 +12,7 @@ import {
   Code2,
   ExternalLink,
   FileCode2,
+  FlaskConical,
   Globe,
   Mail,
   Scale,
@@ -81,16 +70,21 @@ export function OpenSourceLicenseContent({ isAdmin = false }: { isAdmin?: boolea
             <div>
               <div className="flex flex-wrap items-center gap-2">
                 <h1 className="text-lg font-semibold tracking-tight text-[var(--text-primary)] md:text-xl">
-                  SC Gallery — โครงการ Open-Source / Source-Available
+                  SC Gallery — ชุดเผยแพร่ซอร์สโค้ด (Source-Available Edition)
                 </h1>
                 <span className="tabular-nums inline-flex items-center gap-1 rounded-full bg-[var(--accent-purple-soft)] px-2.5 py-0.5 text-[11px] font-semibold text-[var(--accent-purple-text)]">
                   <Sparkles className="h-3 w-3" />
-                  Release {oss.releaseTag}
+                  {oss.releaseTag}
+                </span>
+                <span className="inline-flex items-center gap-1 rounded-full border border-amber-500/40 bg-amber-500/15 px-2.5 py-0.5 text-[11px] font-bold text-amber-400">
+                  <FlaskConical className="h-3 w-3" />
+                  BETA
                 </span>
               </div>
-              <p className="mt-1 text-xs leading-relaxed text-[var(--text-secondary)] md:text-sm">
-                ซอร์สโค้ดระบบคลังภาพกิจกรรมนี้เปิดเผยเพื่อการศึกษาและแบ่งปันให้โรงเรียน ชมรมถ่ายภาพ และองค์กรไม่แสวงหากำไรนำไปใช้งานต่อยอดได้ฟรี ภายใต้สัญญาอนุญาต{" "}
-                <strong className="text-[var(--text-primary)]">{oss.licenseName}</strong>
+              <p className="mt-1.5 text-xs leading-relaxed text-[var(--text-secondary)] md:text-sm">
+                ซอร์สโค้ดระบบคลังภาพกิจกรรมชุดเผยแพร่สาธารณะ (สถานะ <strong className="text-amber-400">Beta</strong>) เปิดเผยเพื่อการศึกษาและให้โรงเรียน สภานักเรียน ชมรมถ่ายภาพ และองค์กรไม่แสวงหากำไรนำไปใช้งานต่อยอดได้ฟรี ภายใต้สัญญาอนุญาต{" "}
+                <strong className="text-[var(--text-primary)]">{oss.licenseName}</strong> (รูปแบบ{" "}
+                <strong className="text-[var(--text-primary)]">Source-Available</strong> — ไม่ใช่ Open-Source แบบ OSI ที่เปิดให้ใช้เชิงพาณิชย์ได้เสรี)
               </p>
             </div>
           </div>
@@ -106,6 +100,16 @@ export function OpenSourceLicenseContent({ isAdmin = false }: { isAdmin?: boolea
             <GitHubIcon className="h-4 w-4" />
             <span>เปิดดูซอร์สโค้ดบน GitHub</span>
             <ExternalLink className="h-3.5 w-3.5 opacity-80" />
+          </a>
+          <a
+            href={`${oss.repoUrl}/blob/main/ARCHITECTURE.md`}
+            target="_blank"
+            rel="noreferrer"
+            className="inline-flex h-11 items-center gap-2 rounded-full border border-[var(--hairline)] bg-[var(--surface-subtle)] px-4 text-xs font-medium text-[var(--text-primary)] transition-colors hover:bg-[var(--surface-hover)]"
+          >
+            <BookOpen className="h-4 w-4 text-[var(--accent-purple)]" />
+            <span>อ่านคู่มือสถาปัตยกรรม (ARCHITECTURE.md)</span>
+            <ExternalLink className="h-3.5 w-3.5 text-[var(--text-muted)]" />
           </a>
           <a
             href={`${oss.repoUrl}/releases`}
@@ -127,6 +131,74 @@ export function OpenSourceLicenseContent({ isAdmin = false }: { isAdmin?: boolea
             <span>ดูไฟล์ LICENSE บน GitHub</span>
             <ExternalLink className="h-3.5 w-3.5 text-[var(--text-muted)]" />
           </a>
+        </div>
+      </section>
+
+      {/* Beta Version & Cross-Environment Warning Banner */}
+      <section className="rounded-2xl border border-amber-500/35 bg-amber-500/10 p-5 md:p-6">
+        <div className="flex items-start gap-3">
+          <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-amber-400" />
+          <div className="space-y-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <h2 className="text-sm font-bold text-amber-300">
+                คำเตือนสถานะเวอร์ชันเบต้า ({oss.releaseTag} — Beta Notice)
+              </h2>
+            </div>
+            <p className="text-xs leading-relaxed text-[var(--text-primary)]">
+              ชุดซอร์สโค้ดสาธารณะเวอร์ชันนี้ยังอยู่ในช่วง <strong>ทดสอบเบต้า (Beta)</strong> อาจยังพบข้อผิดพลาด (Bugs) พฤติกรรมที่ไม่คาดคิด หรือความขัดข้องระหว่างการติดตั้งและการทำงานจริงในสภาพแวดล้อมที่แตกต่างกันออกไป เช่น:
+            </p>
+            <ul className="list-disc space-y-1.5 pl-5 text-xs leading-relaxed text-[var(--text-secondary)]">
+              <li>
+                <strong>ความแตกต่างของระบบปฏิบัติการและฮาร์ดแวร์:</strong> เวอร์ชันของ Linux/Windows/macOS, Docker Engine/Compose, สิทธิ์ไฟล์ (UID/GID <code className="text-[var(--text-primary)]">10101</code>), ไดรเวอร์ NVIDIA CUDA / Container Toolkit (หรือโหมด CPU Fallback) รวมถึงโครงสร้างดิสก์ SSD/HDD ที่แต่ละเครื่องตั้งค่าไม่เหมือนกัน
+              </li>
+              <li>
+                <strong>เครือข่ายและ Reverse Proxy:</strong> การตั้งค่า Cloudflare Tunnel, SSL/TLS, Nginx Upstream, โดเมนย่อย (Public / Admin / Image CDN) และ Google OAuth Redirect URI ต้องปรับให้ตรงกับสภาพแวดล้อมปลายทางทั้งหมด
+              </li>
+              <li>
+                <strong>คำแนะนำก่อนใช้งานจริง:</strong> ควรทดสอบติดตั้งในสภาพแวดล้อมทดลอง (Staging) และสำรองฐานข้อมูล/ไฟล์ภาพอย่างสม่ำเสมอ ซอฟต์แวร์นี้เผยแพร่ตามสภาพจริง (<strong>&quot;AS IS&quot;</strong>) โดยไม่มีการรับประกันความเสียหายหรือความต่อเนื่องในการให้บริการ หากพบปัญหาสามารถแจ้งผ่าน GitHub Issues ได้ทันที
+              </li>
+            </ul>
+          </div>
+        </div>
+      </section>
+
+      {/* Explicit Legal Clarification: Source-Available vs OSI Open Source */}
+      <section className="rounded-2xl border border-[var(--accent-purple)]/30 bg-[var(--surface)] p-5 md:p-6">
+        <div className="flex items-start gap-3">
+          <Scale className="mt-0.5 h-5 w-5 shrink-0 text-[var(--accent-purple)]" />
+          <div className="space-y-2.5">
+            <h2 className="text-sm font-bold text-[var(--text-primary)]">
+              คำชี้แจงสำคัญทางกฎหมาย: ซอฟต์แวร์นี้เป็น &quot;Source-Available&quot; ไม่ใช่ Open-Source เต็มรูปแบบตามนิยาม OSI
+            </h2>
+            <p className="text-xs leading-relaxed text-[var(--text-secondary)]">
+              แม้จะเปิดเผยซอร์สโค้ดให้เข้าถึงและนำไปติดตั้งใช้งานได้สาธารณะบน GitHub แต่สัญญาอนุญาต{" "}
+              <strong className="text-[var(--text-primary)]">{oss.licenseName}</strong> มีข้อกำหนด{" "}
+              <strong className="text-[var(--accent-rose)]">จำกัดไม่ให้ใช้งานในเชิงพาณิชย์ (Non-Commercial Restriction)</strong>{" "}
+              ดังนั้นในทางกฎหมายและมาตรฐานสากลจึงจัดเป็นซอฟต์แวร์ประเภท{" "}
+              <strong className="text-[var(--text-primary)]">Source-Available (เปิดเผยโค้ดภายใต้เงื่อนไขจำกัด)</strong>{" "}
+              <em>ไม่ใช่</em> Open-Source ตามนิยามของ Open Source Initiative (OSI Definition ข้อ 6: ห้ามเลือกปฏิบัติต่อวัตถุประสงค์การใช้งานเชิงพาณิชย์) เช่นเดียวกับ MIT, Apache 2.0 หรือ GPL
+            </p>
+            <div className="grid grid-cols-1 gap-3 pt-1 text-xs leading-relaxed text-[var(--text-secondary)] md:grid-cols-3">
+              <div className="rounded-xl border border-emerald-500/20 bg-emerald-500/5 p-3.5">
+                <p className="font-semibold text-emerald-400">1. ทำอะไรได้บ้าง (Non-Commercial)</p>
+                <p className="mt-1">
+                  อ่านโค้ด ศึกษา วิจัย ดัดแปลง ส่ง Pull Request และติดตั้งใช้งานจริงฟรีสำหรับบุคคลทั่วไป โรงเรียน สภานักเรียน มหาวิทยาลัย ชมรม มูลนิธิ และองค์กรไม่แสวงหากำไร
+                </p>
+              </div>
+              <div className="rounded-xl border border-[var(--accent-rose)]/25 bg-[var(--accent-rose)]/5 p-3.5">
+                <p className="font-semibold text-[var(--accent-rose)]">2. สิ่งที่เข้าข่ายเชิงพาณิชย์ (ห้ามโดยไม่มีไลเซนส์)</p>
+                <p className="mt-1">
+                  ห้ามนำไปเปิดให้บริการเช่า/SaaS เก็บเงิน, ขายต่อซอร์สโค้ดหรือแพ็กเกจติดตั้ง, ใช้ในธุรกิจรับถ่ายภาพ/สตูดิโอ/เอเจนซีเพื่อส่งงานลูกค้าที่มีค่าตอบแทน หรือใช้ในบริษัทเอกชนเพื่อผลประโยชน์ทางธุรกิจ
+                </p>
+              </div>
+              <div className="rounded-xl border border-[var(--hairline)] bg-[var(--surface-subtle)] p-3.5">
+                <p className="font-semibold text-[var(--text-primary)]">3. ข้อผูกพันเมื่อนำไปใช้งาน</p>
+                <p className="mt-1">
+                  ต้องคงไฟล์ <code className="text-[var(--text-primary)]">LICENSE</code> และข้อความลิขสิทธิ์ (Copyright Header) เดิมไว้ทุกไฟล์ ห้ามแอบอ้างเป็นเจ้าของผลงาน และหากละเมิดเงื่อนไขสิทธิ์การใช้งานจะสิ้นสุดลงทันที
+                </p>
+              </div>
+            </div>
+          </div>
         </div>
       </section>
 
@@ -347,14 +419,17 @@ export function AdminOpenSourceBox() {
           <div className="space-y-1">
             <div className="flex flex-wrap items-center gap-2">
               <h2 className="text-sm font-semibold text-[var(--text-primary)]">
-                โครงการ Open-Source & สัญญาอนุญาต
+                ชุดเผยแพร่ซอร์สโค้ด (Source-Available) & สัญญาอนุญาต
               </h2>
+              <span className="inline-flex items-center gap-1 rounded-full border border-amber-500/40 bg-amber-500/15 px-2 py-0.5 text-[10px] font-bold text-amber-400">
+                {oss.releaseTag} • BETA
+              </span>
               <span className="rounded-full bg-[var(--accent-purple-soft)] px-2.5 py-0.5 text-[10px] font-semibold text-[var(--accent-purple-text)]">
                 {oss.licenseShort}
               </span>
             </div>
             <p className="text-xs leading-relaxed text-[var(--text-secondary)]">
-              ซอร์สโค้ดชุดเผยแพร่สาธารณะ (คัดกรองข้อมูลโรงเรียนออก 100%) เปิดให้สถาบันการศึกษาและองค์กรไม่แสวงหากำไรนำไปศึกษาและใช้งานฟรี ห้ามใช้ในเชิงพาณิชย์โดยไม่ได้รับอนุญาต • เจ้าของลิขสิทธิ์: <strong className="text-[var(--text-primary)]">{oss.authorName}</strong>
+              ชุดซอร์สโค้ดสาธารณะสถานะ <strong className="text-amber-400">Beta</strong> (คัดกรองข้อมูลโรงเรียนออก 100%) เผยแพร่แบบ <strong>Source-Available</strong> (ไม่ใช่ OSI Open-Source — ห้ามใช้ในเชิงพาณิชย์โดยไม่ได้รับอนุญาตเป็นลายลักษณ์อักษร) เปิดให้สถาบันการศึกษาและองค์กรไม่แสวงหากำไรนำไปศึกษาและใช้งานฟรี • เจ้าของลิขสิทธิ์: <strong className="text-[var(--text-primary)]">{oss.authorName}</strong>
             </p>
           </div>
         </div>

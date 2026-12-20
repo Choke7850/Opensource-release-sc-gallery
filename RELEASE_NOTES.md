@@ -1,38 +1,42 @@
-# Release Notes — SC Gallery `v3.0.1` (GPU CUDA C++ Pipeline, 300+ AI Categories, 3-Angle Face Search, Rewards Vault & IG Story, For-You Feed, 3D 7-Platform Guide & Next.js 15.5.31 Security Patch)
+# Release Notes — SC Gallery `v3.0.1.4-beta` (Public Beta — Data Integrity, Security Hardening, Guest Ticket Tracking, Bulk ZIP Integrity & Complete Architecture Handbook)
 
 **Release Date:** 2026-12-20  
-**Tag:** `v3.0.1`  
+**Tag:** `v3.0.1.4-beta` (**Public Beta**)  
+**Edition:** **Source-Available / Non-Commercial** *(Not OSI-approved Open Source — see Licensing section below)*  
 **Author & Sole Copyright Holder:** Surayut Chanthabun (Choke / Choke7850) — ToolsCenter  
 **License:** PolyForm Noncommercial License 1.0.0 ([LICENSE](https://github.com/Choke7850/Opensource-release-sc-gallery/blob/main/LICENSE))
 
----
-
-## Highlights in `v3.0.1`
-
-### 1. Native C++17 CUDA GPU Pipeline & Pure-C NVML Telemetry
-- Replaced CPU-bound image resizing with native C++17 + CUDA 12.6 + nvJPEG (`scphoto_gpu_proc`) and pure-C NVML probe (`scphoto-nvml-probe`, `<1 ms`), keeping Host CPU flat while displaying true SC-Photo Container cgroup CPU/RAM, live GPU utilization/VRAM/temperature, and RX/TX traffic across `/admin` and `/admin/health` (default `1h`).
-- Upgraded PostgreSQL to `max_connections = 300` with an isolated `logPool`, adaptive worker backpressure, silent-timeout detection, SSD 90-day log backups, and a smart 30/90-day SSD Hot Cache (`media_hot_cache`).
-- Switched deduplication to **per-album + Single-Copy Reference Counting** so one physical original on disk can safely appear across multiple albums/events.
-
-### 2. 300+ Granular Multilingual Vision AI & 3-Angle Face Search
-- Expanded Vision AI taxonomy from 9 to **315 concepts** (185 curated + 120 open-vocabulary AI auto-discovered categories + 10 mood/color tags) with GPU FP16 batch re-indexing across the entire gallery, sharper hybrid search, and an automatic privacy warning banner for classroom/student ID queries.
-- Upgraded AI Face Search to **1–3 angle upload** (front, left, right), main-page Face Filter chip + **circular face highlight overlay with match confidence %**, and a strictly isolated 2-email Super Admin Developer Mode toggle.
-
-### 3. My Rewards Vault (`/rewards`), TikTok Animations, Sound Engine & `For You` Feed
-- Built **24 tiered achievements** (`Bronze` → `Mythic`) tracking views (`100` → `50,000+` → full gallery), likes, saves, downloads, IG Story shares, and AI searches with sequential `#X` rank, rarity %, 15-day guest cookie persistence (auto-merged on login), **1080×1920 IG Story PNG card export**, celebratory audio fanfare, and `/admin/rewards` uploader awards leaderboard.
-- Added TikTok-style shockwave Heart & flowing Bookmark animations, Web Audio sound effects (with Settings volume/mute toggles), personalized **`✨ For You`** feed ranking, searchable multi-select Album & text filters, auto-like on download, and 100% macOS (`⌘`) / Windows (`Ctrl`) shortcut parity.
-
-### 4. Interactive 3D 7-Platform User Guide (`/guide`) & Redesigned `/admin/guide`
-- Built rotatable CSS 3D hardware models for every step across **iPhone, Android (One UI), iPad, Android Tablet, Windows, macOS, and LINE/IG/FB In-App Browsers**, plus a modern role-filtered Admin Operations Playbook, split `/admin/ai` & `/admin/ai-stats` pages, live red sidebar badges, and persistent On/Off Monitor Mode (`0 DB`).
-
-### 5. Security Hardening & Bug Fixes
-- Upgraded Next.js to **`15.5.31`** (December 15 security release patching 8 CVEs).
-- Added dedicated anti-cheat rate limiting & tighter delta clamps on `POST /api/v1/rewards/sync`, fixed IPv6-safe `net.JoinHostPort` in SMTP mailer, fixed duplicate `×` clear button in search inputs, and fixed rapid Thai keystroke loss during search typing.
+> **Beta & Multi-Environment Notice:** This public release is in **Beta**. Edge-case bugs or installation differences may occur across operating systems (Linux/Windows/macOS), Docker Engine versions, NVIDIA CUDA driver versions, filesystem permissions (`UID/GID 10101`), storage layouts, or reverse-proxy/tunnel setups. Always validate in staging and back up data before upgrading production.
 
 ---
 
-## Author & Commercial Licensing
-Free for personal, school, educational, and non-profit use. Commercial use requires a separate written license from the sole copyright holder:
+## What's New in `v3.0.1.4-beta`
+
+### 1. Storage Integrity, Worker Fencing & Zero-Loss Telemetry
+- **SHA-256 Verified HDD Archiver & Auto-Repair (`hdd_archiver.go`)**: Replaced `size > 0` checks with exact byte size + full streaming SHA-256 + DB `file_hash` + post-write disk readback verification before ever unlinking SSD originals. Corrupted or truncated HDD copies are automatically repaired from SSD.
+- **Worker Job Lease Fencing (`pg_queue.go`, `job_repo.go`, `photo_repo.go`)**: Enforced `(id, status='processing', locked_by, attempts)` fencing on heartbeats, retries, and ready/duplicate completions with immediate `ErrJobLeaseLost` cancellation and accurate `RecoverStuckJobs` reporting.
+- **Zero-Loss Telemetry & Activity Logs**: Added `MergeHourlyDelta` and `RetainFailedLogBatch` (bounded cap) so transient DB hiccups retain unsaved deltas/logs for the next flush instead of dropping data.
+
+### 2. Multi-Instance Security, OAuth, ZIP Integrity & AI Hardening (Migrations `000030`–`000031`)
+- **Fail-Closed `AI_INTERNAL_TOKEN` & Minimal `/health` (`face-service/app.py`)**: Unconfigured tokens now fail closed (`HTTP 503` in production, `403` on mismatch), and unauthenticated `/health` probes return strictly `{"status", "ready"}` without disclosing model names or GPU devices.
+- **One-Time OAuth State & Instant Session Invalidation (`auth_service.go`, `000031`)**: Server-side atomic state consumption (`oauth_consumed_states`) prevents OAuth callback replay across instances, while admin role/ban edits immediately evict session caches (`InvalidateUserSessions`) and revoke DB sessions (`RevokeUserSessions`).
+- **Atomic Chunked ZIP Upload & `StreamBulkZIP` Integrity**: Multi-instance atomic DB assembly lock (`WHERE status='uploading'`), streaming chunk SHA-256 + `.sha256` sidecars, and full-EOF entry CRC-32 checks (`zip.ErrChecksum`). On downloads, `StreamBulkZIP` now pre-validates file readability before HTTP `200`, embeds `_MISSING_FILES_REPORT.txt` + `X-ZIP-Partial` headers if any file is skipped, avoids closing a truncated ZIP on mid-stream disconnect, and increments download counts strictly for photos that completed streaming.
+- **20× Faster Exact Search (`000030`)**: Enabled PostgreSQL `pg_trgm` + 5 GIN trigram indexes + parallel cached `ComputeFacets`, cutting search latency from ~1,225 ms to ~45 ms cold (< 1 ms cached) with 100% identical accuracy.
+
+### 3. Issue Reporting, Guest Ticket Tracking & Auto Error Reporter
+- **48-Bit Ticket Codes + Retry** (`6 bytes` = 12 uppercase hex chars, 5× retry on `23505`).
+- **Guest Ticket Tracking (`POST /api/v1/reports/track` & `/report?tab=track`)**: One-time 12-char secret `tracking_token` (SHA-256 stored) with PII-free status view and uniform `404` anti-enumeration.
+- **DB-Backed Video Upload Sessions (`report_video_sessions`) & Code-Safe `technical_details`**: Video chunk uploads survive restarts and multi-instance scaling; users can paste stack traces/error logs without triggering the code-injection filter.
+- **Resilient `AutoErrorReporter`**: Records fingerprint only after `res.ok`, adds bounded 2× retry, summarizes overflow errors, and redacts JWTs, auth/cookie headers, internal `scphoto_*` hosts, and private IPs.
+
+### 4. Complete Engineering Handbook, Windows Build Parity & 19 Go Unit Tests
+- Rewrote [`ARCHITECTURE.md`](./ARCHITECTURE.md) with an exhaustive end-to-end breakdown of every subsystem, invariant, schema range (`000001`–`000031`), and Mermaid diagram.
+- Split platform disk-usage calls into `disk_usage_unix.go` (`!windows`) and `disk_usage_windows.go` (`windows`) so `go vet ./...` and all **19 Go unit tests** pass natively on both Linux and Windows.
+
+---
+
+## Source-Available Licensing (Not OSI Open Source) & Commercial Contact
+This software is licensed under the **[PolyForm Noncommercial License 1.0.0](./LICENSE)** (**Source-Available**, not OSI-approved Open Source due to commercial-use restrictions). Free for personal, school, educational, and non-profit use. Commercial use requires a separate written license from the sole copyright holder:
 
 - **Email:** `choke16614@gmail.com` | `toolscenter.co@gmail.com`
 - **Web:** [www.toolscenter.co](https://www.toolscenter.co) | [www.toolscenter.site](https://www.toolscenter.site)

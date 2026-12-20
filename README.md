@@ -1,8 +1,11 @@
 # SC Gallery — High-Performance School & Event Photo Gallery Platform
 
-> **Source-Available / Non-Commercial Edition (`v3.0.1`)**  
+> **Source-Available / Non-Commercial Edition (`v3.0.1.4-beta` — Public Beta)**  
 > **Copyright (c) 2026 Surayut Chanthabun (Choke / Choke7850) — ToolsCenter**  
-> **License:** [PolyForm Noncommercial License 1.0.0](./LICENSE) — Free for personal, school, educational, and non-profit use. Commercial use requires a separate written license from the author.
+> **License:** [PolyForm Noncommercial License 1.0.0](./LICENSE) — **Source-Available** *(not OSI-approved Open Source due to commercial-use restrictions)*. Free for personal, school, educational, and non-profit use. Commercial use requires a separate written license from the author.
+
+> **Beta Release & Multi-Environment Warning (`v3.0.1.4-beta`):**  
+> This public Source-Available edition is currently in **Beta**. Unexpected bugs, runtime edge cases, or installation/configuration issues may occur across differing operating systems (Linux / Windows / macOS), Docker versions, NVIDIA CUDA driver stacks, filesystem permissions (`UID/GID 10101`), storage topologies, or reverse-proxy setups. Always test in a staging environment and maintain independent backups before deploying to production. Provided strictly **"AS IS"** without warranty.
 
 ---
 
@@ -99,9 +102,9 @@ Every folder below contains its own detailed `README.md` documenting every file 
 | [`infra/`](./infra/README.md) | Container Dockerfiles, Nginx reverse-proxy templates, PostgreSQL tuning template, and sanitized operational scripts |
 
 See also:
-- [`ARCHITECTURE.md`](./ARCHITECTURE.md) — High-level system architecture & data flow diagrams
-- [`CHANGELOG.md`](./CHANGELOG.md) — Full version history (`v1.0.0` through `v3.0.1`)
-- [`RELEASE_NOTES.md`](./RELEASE_NOTES.md) — Public release highlights for `v3.0.1`
+- [`ARCHITECTURE.md`](./ARCHITECTURE.md) — Complete system architecture, algorithms, security invariants, storage/AI/queue design & diagrams
+- [`CHANGELOG.md`](./CHANGELOG.md) — Full version history (`v1.0.0` through `v3.0.1.4-beta`)
+- [`RELEASE_NOTES.md`](./RELEASE_NOTES.md) — Public Beta release highlights for `v3.0.1.4-beta`
 - [`SECURITY.md`](./SECURITY.md) — Security design, PDPA safeguards, and reporting policy
 
 ---
@@ -131,17 +134,19 @@ See also:
    ```bash
    docker compose up -d --build
    ```
-   Database migrations (`000001` through `000021`) run automatically on `api` startup.
+   Database migrations (`000001` through `000031`) run automatically on `api` startup.
 
 ---
 
-## License & Commercial Licensing
+## License Clarification — Source-Available (Not OSI Open Source) & Commercial Licensing
 
-This software is released under the **[PolyForm Noncommercial License 1.0.0](./LICENSE)**.
+This software is published under the **[PolyForm Noncommercial License 1.0.0](./LICENSE)**.
 
-- **Permitted (Free):** Personal study, research, schools, universities, student councils, clubs, and non-profit organizations.
-- **Prohibited without Written License:** Any commercial use, paid hosting/SaaS, resale, or deployment by for-profit businesses.
-- **Required Attribution:** All copyright notices and license headers across source files and documentation must remain intact.
+> **Important Legal Distinction:** Although the source code is publicly available on GitHub, this project is **Source-Available** — **NOT** OSI-approved "Open Source" (as defined by Open Source Definition §6, which prohibits commercial-use restrictions). Unlike MIT, Apache 2.0, or GPL, commercial use is strictly prohibited without a separate written commercial license from the sole copyright holder.
+
+- **Permitted (Free — Non-Commercial Only):** Personal study, research, code auditing, contributing fixes, and self-hosted deployment for **schools, student councils, universities, student clubs, foundations, and non-profit organizations**.
+- **Prohibited without Written Commercial License:** Any for-profit or commercial use, including SaaS hosting, paid photography/event studio delivery for paying clients, resale, bundling into commercial products, or internal deployment by for-profit businesses.
+- **Required Conditions:** All copyright notices, license headers, and the `LICENSE` file must remain intact. Violating the non-commercial terms terminates your license immediately. Provided strictly **"AS IS"** with no warranty.
 
 ---
 

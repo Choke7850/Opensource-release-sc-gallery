@@ -79,6 +79,7 @@ services:
       MEDIA_ROOT: /srv/scphoto/media
       ORIGINALS_ROOT: /srv/scphoto/originals/photos
       FACE_SERVICE_URL: http://scphoto_face:${SCPHOTO_FACE_PORT:?SCPHOTO_FACE_PORT must be set}
+      AI_INTERNAL_TOKEN: ${AI_INTERNAL_TOKEN:?AI_INTERNAL_TOKEN must be set}
     volumes:
       # [CONFIGURABLE] Point these bind mounts to your preferred storage paths
       - ${HOST_SSD_MEDIA_ROOT:?HOST_SSD_MEDIA_ROOT must be set}/staging:/srv/scphoto/media/staging:rw
@@ -137,6 +138,7 @@ services:
     container_name: scphoto_face
     restart: unless-stopped
     environment:
+      APP_ENV: ${APP_ENV:?APP_ENV must be set}
       TZ: ${APP_TIMEZONE:?APP_TIMEZONE must be set}
       PREVIEW_ROOT: /srv/scphoto/media/preview
       SUBMISSIONS_ROOT: /srv/scphoto/media/quarantine/submissions
@@ -144,7 +146,7 @@ services:
       FACE_MIN_DET_SCORE: ${FACE_MIN_DET_SCORE:?FACE_MIN_DET_SCORE must be set}
       VISION_MODEL_NAME: ${VISION_MODEL_NAME:?VISION_MODEL_NAME must be set}
       NSFW_MODEL_NAME: ${NSFW_MODEL_NAME:?NSFW_MODEL_NAME must be set}
-      AI_INTERNAL_TOKEN: ${AI_INTERNAL_TOKEN}
+      AI_INTERNAL_TOKEN: ${AI_INTERNAL_TOKEN:?AI_INTERNAL_TOKEN must be set}
       HF_HOME: /home/scphoto/.insightface/hf_cache
     volumes:
       - ${HOST_SSD_MEDIA_ROOT:?HOST_SSD_MEDIA_ROOT must be set}/preview:/srv/scphoto/media/preview:ro

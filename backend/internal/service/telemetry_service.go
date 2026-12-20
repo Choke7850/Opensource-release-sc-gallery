@@ -422,6 +422,34 @@ func (s *TelemetryService) BeginZIPStream() func(photoCount int, totalBytes int6
 	}
 }
 
+// MergeHourlyDelta combines a failed-flush delta back into dst so transient DB errors never drop stats.
+func MergeHourlyDelta(dst *repository.HourlyStatDelta, failed repository.HourlyStatDelta) {
+	if dst.BucketHour.IsZero() || (!failed.BucketHour.IsZero() && failed.BucketHour.Before(dst.BucketHour)) {
+		dst.BucketHour = failed.BucketHour
+	}
+	dst.RequestsDelta += failed.RequestsDelta
+	dst.PageViewsDelta += failed.PageViewsDelta
+	dst.SingleDownloads += failed.SingleDownloads
+	dst.ZIPDownloads += failed.ZIPDownloads
+	dst.ZIPPhotosDownloaded += failed.ZIPPhotosDownloaded
+	dst.DownloadBytes += failed.DownloadBytes
+	dst.Errors5xxDelta += failed.Errors5xxDelta
+	dst.LatencySumMs += failed.LatencySumMs
+	dst.LatencyCount += failed.LatencyCount
+	if failed.UniqueVisitorsCount > dst.UniqueVisitorsCount {
+		dst.UniqueVisitorsCount = failed.UniqueVisitorsCount
+	}
+	if failed.PeakActiveVisitors > dst.PeakActiveVisitors {
+		dst.PeakActiveVisitors = failed.PeakActiveVisitors
+	}
+	if failed.PeakInFlight > dst.PeakInFlight {
+		dst.PeakInFlight = failed.PeakInFlight
+	}
+	if failed.P95LatencyMs > dst.P95LatencyMs {
+		dst.P95LatencyMs = failed.P95LatencyMs
+	}
+}
+
 func (s *TelemetryService) flushHourlyDelta(ctx context.Context) {
 	s.mu.Lock()
 	delta := s.pendingDelta
@@ -451,7 +479,11 @@ func (s *TelemetryService) flushHourlyDelta(ctx context.Context) {
 		return
 	}
 	if err := s.repo.UpsertHourlyDelta(ctx, delta); err != nil {
-		s.log.Warn("failed flushing hourly traffic telemetry", "error", err.Error())
+		// Restore unsaved delta back into pendingDelta so transient DB blips cause zero stat loss!
+		s.mu.Lock()
+		MergeHourlyDelta(&s.pendingDelta, delta)
+		s.mu.Unlock()
+		s.log.Warn("failed flushing hourly traffic telemetry (retained for next retry)", "error", err.Error())
 	}
 }
 

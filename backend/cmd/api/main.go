@@ -130,7 +130,7 @@ func main() {
 	}()
 
 	pubH := handler.NewPublicAuthHandler(cfg, pool, authSvc, gallerySvc, opsSvc, teleSvc, eventAlbumRepo, photoRepo, userRepo, announcementRepo, takedownRepo, notificationRepo, engagementRepo)
-	admH := handler.NewAdminUploadHandler(cfg, opsSvc, gallerySvc, notifSvc, teleSvc, zipSvc, eventAlbumRepo, photoRepo, userRepo, takedownRepo, announcementRepo, jobRepo, auditRepo, notificationRepo)
+	admH := handler.NewAdminUploadHandler(cfg, authSvc, opsSvc, gallerySvc, notifSvc, teleSvc, zipSvc, eventAlbumRepo, photoRepo, userRepo, takedownRepo, announcementRepo, jobRepo, auditRepo, notificationRepo)
 	faceH := handler.NewFaceHandler(faceSvc)
 	reportH := handler.NewIssueReportHandler(authSvc, issueReportSvc)
 	visionH := handler.NewVisionHandler(visionSvc)

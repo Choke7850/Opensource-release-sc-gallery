@@ -107,10 +107,14 @@ func (p *WorkerPipeline) ProcessJob(ctx context.Context, job *domain.ImageJob) e
 		return p.failRetryable(ctx, job, "check duplicate hash in album: "+err.Error())
 	}
 	if dupInAlbum {
-		p.fs.RemoveStaging(job.StagingPath)
-		if err := p.photos.MarkDuplicateDeleted(ctx, job.PhotoID, job.ID); err != nil {
+		if err := p.photos.MarkDuplicateDeleted(ctx, job.PhotoID, job.ID, job.LockedBy, job.Attempts); err != nil {
+			if errors.Is(err, domain.ErrJobLeaseLost) {
+				p.log.Warn("aborted duplicate cleanup because job lease was lost", "photo_id", job.PhotoID, "job_id", job.ID)
+				return nil
+			}
 			return err
 		}
+		p.fs.RemoveStaging(job.StagingPath)
 		p.log.Info("skipped duplicate photo upload in same album", "photo_id", job.PhotoID, "album_id", albumID, "job_id", job.ID)
 		return nil
 	}
@@ -121,6 +125,8 @@ func (p *WorkerPipeline) ProcessJob(ctx context.Context, job *domain.ImageJob) e
 		if err := p.photos.MarkReadyWithJobDone(ctx, repository.ProcessedPhotoUpdate{
 			PhotoID:      job.PhotoID,
 			JobID:        job.ID,
+			LockedBy:     job.LockedBy,
+			Attempts:     job.Attempts,
 			FileHash:     canonical.FileHash,
 			MimeType:     canonical.MimeType,
 			OriginalPath: canonical.OriginalPath,
@@ -133,10 +139,16 @@ func (p *WorkerPipeline) ProcessJob(ctx context.Context, job *domain.ImageJob) e
 			LensModel:    canonical.LensModel,
 			TakenAt:      canonical.TakenAt,
 		}); err != nil {
+			if errors.Is(err, domain.ErrJobLeaseLost) {
+				p.log.Warn("aborted canonical link commit because job lease was lost", "photo_id", job.PhotoID, "job_id", job.ID)
+				return nil
+			}
 			var pgErr *pgconn.PgError
 			if errors.As(err, &pgErr) && pgErr.Code == "23505" {
-				p.fs.RemoveStaging(job.StagingPath)
-				return p.photos.MarkDuplicateDeleted(ctx, job.PhotoID, job.ID)
+				if dErr := p.photos.MarkDuplicateDeleted(ctx, job.PhotoID, job.ID, job.LockedBy, job.Attempts); dErr == nil {
+					p.fs.RemoveStaging(job.StagingPath)
+				}
+				return nil
 			}
 			return p.failRetryable(ctx, job, "commit canonical reused photo: "+err.Error())
 		}
@@ -194,10 +206,12 @@ func (p *WorkerPipeline) ProcessJob(ctx context.Context, job *domain.ImageJob) e
 		return p.failRetryable(ctx, job, "store original file: "+err.Error())
 	}
 
-	// Stage 5: Atomically mark photo ready and job done
+	// Stage 5: Atomically mark photo ready and job done (with lease ownership fencing!)
 	if err := p.photos.MarkReadyWithJobDone(ctx, repository.ProcessedPhotoUpdate{
 		PhotoID:      job.PhotoID,
 		JobID:        job.ID,
+		LockedBy:     job.LockedBy,
+		Attempts:     job.Attempts,
 		FileHash:     fileHash,
 		MimeType:     det.MIME,
 		OriginalPath: origRel,
@@ -213,11 +227,17 @@ func (p *WorkerPipeline) ProcessJob(ctx context.Context, job *domain.ImageJob) e
 		_ = os.Remove(thumbAbs)
 		_ = os.Remove(previewAbs)
 		_ = os.Remove(targetOrigAbs)
+		if errors.Is(err, domain.ErrJobLeaseLost) {
+			p.log.Warn("aborted ready commit because job lease was lost (preserving staging for new owner)", "photo_id", job.PhotoID, "job_id", job.ID)
+			return nil
+		}
 		var pgErr *pgconn.PgError
 		if errors.As(err, &pgErr) && pgErr.Code == "23505" {
-			_ = os.Remove(stagingAbs)
 			p.log.Info("skipped concurrent duplicate photo on commit", "photo_id", job.PhotoID, "job_id", job.ID)
-			return p.photos.MarkDuplicateDeleted(ctx, job.PhotoID, job.ID)
+			if dErr := p.photos.MarkDuplicateDeleted(ctx, job.PhotoID, job.ID, job.LockedBy, job.Attempts); dErr == nil {
+				_ = os.Remove(stagingAbs)
+			}
+			return nil
 		}
 		return p.failRetryable(ctx, job, "commit ready photo: "+err.Error())
 	}
@@ -240,12 +260,20 @@ func (p *WorkerPipeline) ProcessJob(ctx context.Context, job *domain.ImageJob) e
 
 func (p *WorkerPipeline) failPermanent(ctx context.Context, job *domain.ImageJob, msg string) error {
 	p.log.Warn("image job failed permanently", "job_id", job.ID, "photo_id", job.PhotoID, "reason", msg)
-	return p.jobs.MarkRetryOrFailed(ctx, job.ID, msg, true)
+	err := p.jobs.MarkRetryOrFailed(ctx, job.ID, job.LockedBy, job.Attempts, msg, true)
+	if errors.Is(err, domain.ErrJobLeaseLost) {
+		return nil
+	}
+	return err
 }
 
 func (p *WorkerPipeline) failRetryable(ctx context.Context, job *domain.ImageJob, msg string) error {
 	p.log.Warn("image job failed (retryable)", "job_id", job.ID, "photo_id", job.PhotoID, "attempt", job.Attempts, "reason", msg)
-	return p.jobs.MarkRetryOrFailed(ctx, job.ID, msg, false)
+	err := p.jobs.MarkRetryOrFailed(ctx, job.ID, job.LockedBy, job.Attempts, msg, false)
+	if errors.Is(err, domain.ErrJobLeaseLost) {
+		return nil
+	}
+	return err
 }
 
 func copyFileAtomic(src, dst string) error {

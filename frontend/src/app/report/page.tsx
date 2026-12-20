@@ -14,6 +14,7 @@
  *   GitHub: https://github.com/Choke7850
  * ==============================================================================
  */
+
 import { Suspense, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
@@ -22,12 +23,17 @@ import {
   ArrowLeft,
   Bug,
   CheckCircle2,
+  Clock,
+  Copy,
   Film,
   ImagePlus,
+  KeyRound,
   LogIn,
   Radar,
+  Search,
   Send,
   ShieldCheck,
+  Terminal,
   Trash2,
   Zap,
 } from "lucide-react";
@@ -37,8 +43,34 @@ import { ThemeToggleButton } from "@/components/ui/theme-toggle-button";
 import { PublicFooter } from "@/components/layout/software-info";
 import { apiFetch, ApiError, readCSRFCookie } from "@/lib/api-client";
 import { validateReasonFast } from "@/lib/content-filter";
-import type { IssueReport } from "@/types/api";
+import type { IssueReport, IssueReportStatus, IssueReportTrackingView } from "@/types/api";
 import { cn } from "@/lib/utils";
+
+const TRACK_STATUS_META: Record<
+  IssueReportStatus,
+  { label: string; desc: string; badgeClass: string }
+> = {
+  open: {
+    label: "รอดำเนินการ",
+    desc: "ระบบได้รับรายงานแล้ว กำลังรอทีมผู้ดูแลตรวจสอบ",
+    badgeClass: "bg-amber-500/15 text-amber-400 border-amber-500/30",
+  },
+  investigating: {
+    label: "กำลังตรวจสอบและแก้ไข",
+    desc: "ทีมผู้ดูแลระบบ กำลังตรวจสอบสาเหตุและดำเนินการแก้ไข",
+    badgeClass: "bg-sky-500/15 text-sky-400 border-sky-500/30",
+  },
+  resolved: {
+    label: "แก้ไขเรียบร้อยแล้ว",
+    desc: "ทีมงานได้ดำเนินการแก้ไขปัญหาเรียบร้อยแล้ว",
+    badgeClass: "bg-emerald-500/15 text-emerald-400 border-emerald-500/30",
+  },
+  dismissed: {
+    label: "ปิดเรื่อง",
+    desc: "ปิดเรื่องรายงานนี้เรียบร้อยแล้ว",
+    badgeClass: "bg-[var(--surface-subtle)] text-[var(--text-muted)] border-[var(--hairline)]",
+  },
+};
 
 const CATEGORIES = [
   { id: "bug", label: "บัคหน้าเว็บ / ปุ่มกดไม่ติด" },
@@ -96,15 +128,26 @@ function ReportPageContent() {
   const { user, loginWithGoogle } = useAuth();
   const { pushToast } = useToast();
 
+  const [activeTab, setActiveTab] = useState<"submit" | "track">(
+    searchParams.get("tab") === "track" ? "track" : "submit"
+  );
   const [urgency, setUrgency] = useState<"normal" | "urgent">(
     searchParams.get("urgent") === "1" ? "urgent" : "normal"
   );
   const [category, setCategory] = useState("bug");
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
+  const [technicalDetails, setTechnicalDetails] = useState("");
   const [attachmentNote, setAttachmentNote] = useState("");
   const [pageUrl, setPageUrl] = useState("");
   const [guestName, setGuestName] = useState("");
+
+  // Guest / Reporter Ticket Tracking state
+  const [trackTicketCode, setTrackTicketCode] = useState("");
+  const [trackToken, setTrackToken] = useState("");
+  const [trackingLoading, setTrackingLoading] = useState(false);
+  const [trackedView, setTrackedView] = useState<IssueReportTrackingView | null>(null);
+  const [trackError, setTrackError] = useState<string>("");
 
   const [images, setImages] = useState<File[]>([]);
   const [imagePreviews, setImagePreviews] = useState<string[]>([]);
@@ -422,6 +465,7 @@ function ReportPageContent() {
         fd.append("category", category);
         fd.append("title", title.trim());
         fd.append("description", description.trim());
+        if (technicalDetails.trim()) fd.append("technical_details", technicalDetails.trim());
         fd.append("attachment_note", attachmentNote.trim());
         fd.append("page_url", pageUrl.trim());
         if (videoSessionId) fd.append("video_session_id", videoSessionId);
@@ -439,6 +483,7 @@ function ReportPageContent() {
             category,
             title: title.trim(),
             description: description.trim(),
+            technical_details: technicalDetails.trim(),
             attachment_note: attachmentNote.trim(),
             page_url: pageUrl.trim(),
             guest_name: !user ? guestName.trim() : "",
@@ -454,7 +499,7 @@ function ReportPageContent() {
           urgency === "urgent"
             ? `ส่งรายงานปัญหาด่วนสำเร็จ (${res.data.ticket_code})`
             : `ส่งรายงานปัญหาเรียบร้อยแล้ว (${res.data.ticket_code})`,
-        description: "ทีมผู้ดูแลสภาฝ่าย IT ได้รับเรื่องแล้วและจะเร่งตรวจสอบให้เร็วที่สุด",
+        description: "ทีมผู้ดูแลผู้ดูแลระบบ ได้รับเรื่องแล้วและจะเร่งตรวจสอบให้เร็วที่สุด",
         tone: "success",
       });
     } catch (err) {
@@ -472,9 +517,53 @@ function ReportPageContent() {
     setSubmitted(null);
     setTitle("");
     setDescription("");
+    setTechnicalDetails("");
     setAttachmentNote("");
     setImages([]);
     setVideo(null);
+  };
+
+  const handleCopyCredentials = async (ticket: string, token?: string) => {
+    const text = token ? `Ticket: ${ticket}\nรหัสติดตามลับ: ${token}` : ticket;
+    try {
+      await navigator.clipboard.writeText(text);
+      pushToast({
+        title: "คัดลอกหมายเลขติดตามแล้ว",
+        description: token ? "เก็บทั้งหมายเลข Ticket และรหัสติดตามลับไว้สำหรับตรวจสถานะภายหลัง" : ticket,
+        tone: "success",
+      });
+    } catch {
+      pushToast({ title: "ไม่สามารถคัดลอกอัตโนมัติได้", description: text, tone: "info" });
+    }
+  };
+
+  const handleTrackSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (trackingLoading) return;
+    setTrackError("");
+    setTrackedView(null);
+    const tc = trackTicketCode.trim();
+    const tk = trackToken.trim();
+    if (!tc || !tk) {
+      setTrackError("กรุณากรอกหมายเลข Ticket และรหัสติดตามลับให้ครบถ้วน");
+      return;
+    }
+    setTrackingLoading(true);
+    try {
+      const res = await apiFetch<IssueReportTrackingView>("/api/v1/reports/track", {
+        method: "POST",
+        body: JSON.stringify({ ticket_code: tc, tracking_token: tk }),
+      });
+      setTrackedView(res.data);
+    } catch (err) {
+      const msg =
+        err instanceof ApiError
+          ? err.message
+          : "ไม่พบรายงานที่ตรงกับหมายเลข Ticket และรหัสติดตามนี้";
+      setTrackError(msg);
+    } finally {
+      setTrackingLoading(false);
+    }
   };
 
   return (
@@ -516,7 +605,7 @@ function ReportPageContent() {
                 รายงานปัญหาการใช้งานและแจ้งบัคเร่งด่วน
               </h1>
               <p className="text-xs leading-relaxed text-[var(--text-secondary)] md:text-sm">
-                พบหน้าเว็บค้าง โหลดรูปไม่ได้ ปุ่มกดไม่ติด หรืออยากให้ปรับปรุงส่วนไหน แจ้งทีมสภาฝ่าย IT
+                พบหน้าเว็บค้าง โหลดรูปไม่ได้ ปุ่มกดไม่ติด หรืออยากให้ปรับปรุงส่วนไหน แจ้งทีมผู้ดูแลระบบ
                 ได้ทันที ข้อความรายงานทั่วไปส่งได้โดยไม่ต้องเข้าสู่ระบบ และหากเข้าสู่ระบบแล้วสามารถแนบรูปภาพได้สูงสุด{" "}
                 <strong className="text-[var(--text-primary)]">5 รูป</strong> พร้อมวิดีโอได้{" "}
                 <strong className="text-[var(--text-primary)]">1 คลิป</strong>
@@ -543,24 +632,228 @@ function ReportPageContent() {
           </div>
         </section>
 
-        {submitted ? (
+        {/* Mode Switcher: Submit New Report vs Track Existing Ticket */}
+        <div className="flex items-center gap-2 rounded-2xl border border-[var(--hairline)] bg-[var(--surface)] p-1.5">
+          <button
+            type="button"
+            onClick={() => setActiveTab("submit")}
+            className={cn(
+              "flex flex-1 items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-xs font-semibold transition-all",
+              activeTab === "submit"
+                ? "bg-[var(--accent-purple)] text-white shadow-sm"
+                : "text-[var(--text-secondary)] hover:bg-[var(--surface-subtle)] hover:text-[var(--text-primary)]"
+            )}
+          >
+            <Bug className="h-4 w-4" />
+            <span>ส่งรายงานปัญหาใหม่</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab("track")}
+            className={cn(
+              "flex flex-1 items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-xs font-semibold transition-all",
+              activeTab === "track"
+                ? "bg-[var(--accent-purple)] text-white shadow-sm"
+                : "text-[var(--text-secondary)] hover:bg-[var(--surface-subtle)] hover:text-[var(--text-primary)]"
+            )}
+          >
+            <Search className="h-4 w-4" />
+            <span>ติดตามสถานะรายงาน (Track Ticket)</span>
+          </button>
+        </div>
+
+        {activeTab === "track" ? (
+          <section className="space-y-5 rounded-3xl border border-[var(--hairline)] bg-[var(--surface)] p-5 md:p-7">
+            <div className="space-y-1">
+              <h2 className="flex items-center gap-2 text-base font-bold text-[var(--text-primary)]">
+                <KeyRound className="h-4 w-4 text-[var(--accent-purple)]" />
+                <span>ตรวจสอบสถานะรายงานด้วย Ticket Code</span>
+              </h2>
+              <p className="text-xs text-[var(--text-secondary)]">
+                กรอกหมายเลข Ticket และรหัสยืนยันลับที่ได้รับหลังส่งรายงาน (รองรับทั้งผู้ที่ไม่ได้เข้าสู่ระบบและผู้ที่เข้าสู่ระบบ)
+              </p>
+            </div>
+
+            <form onSubmit={handleTrackSubmit} className="grid grid-cols-1 gap-3.5 md:grid-cols-[1fr_1fr_auto] md:items-end">
+              <div>
+                <label className="text-xs font-semibold text-[var(--text-primary)]">
+                  หมายเลข Ticket
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={trackTicketCode}
+                  onChange={(e) => setTrackTicketCode(e.target.value.toUpperCase())}
+                  placeholder="เช่น REP-A1B2C3D4E5F6"
+                  className="mt-1.5 h-11 w-full rounded-2xl border border-[var(--hairline)] bg-[var(--surface-subtle)]/70 px-3.5 font-mono text-xs uppercase text-[var(--text-primary)] placeholder:font-sans placeholder:normal-case placeholder:text-[var(--text-muted)] focus:border-[var(--accent-purple)] focus:outline-none"
+                />
+              </div>
+
+              <div>
+                <label className="text-xs font-semibold text-[var(--text-primary)]">
+                  รหัสยืนยันลับ (Tracking Token)
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={trackToken}
+                  onChange={(e) => setTrackToken(e.target.value.toUpperCase())}
+                  placeholder="เช่น ABCD-EFGH-2345"
+                  className="mt-1.5 h-11 w-full rounded-2xl border border-[var(--hairline)] bg-[var(--surface-subtle)]/70 px-3.5 font-mono text-xs uppercase text-[var(--text-primary)] placeholder:font-sans placeholder:normal-case placeholder:text-[var(--text-muted)] focus:border-[var(--accent-purple)] focus:outline-none"
+                />
+              </div>
+
+              <button
+                type="submit"
+                disabled={trackingLoading}
+                className="inline-flex h-11 items-center justify-center gap-2 rounded-full bg-[var(--accent-purple)] px-6 text-xs font-semibold text-white transition-colors hover:bg-[var(--accent-purple-hover)] disabled:opacity-50"
+              >
+                <Search className="h-4 w-4" />
+                <span>{trackingLoading ? "กำลังค้นหา..." : "ตรวจสอบสถานะ"}</span>
+              </button>
+            </form>
+
+            {trackError && (
+              <div className="flex items-center gap-2 rounded-2xl border border-[var(--accent-rose)]/35 bg-[var(--accent-rose-soft)]/50 px-4 py-3 text-xs font-medium text-[var(--accent-rose)]">
+                <AlertTriangle className="h-4 w-4 shrink-0" />
+                <span>{trackError}</span>
+              </div>
+            )}
+
+            {trackedView && (() => {
+              const st = TRACK_STATUS_META[trackedView.status] ?? TRACK_STATUS_META.open;
+              return (
+                <div className="space-y-4 rounded-2xl border border-[var(--hairline)] bg-[var(--surface-subtle)]/40 p-5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="tabular-nums rounded-full bg-[var(--surface)] px-3 py-1 font-mono text-xs font-bold text-[var(--text-primary)] ring-1 ring-[var(--hairline)]">
+                        #{trackedView.ticket_code}
+                      </span>
+                      <span className={cn("rounded-full border px-3 py-1 text-xs font-semibold", st.badgeClass)}>
+                        {st.label}
+                      </span>
+                      {trackedView.urgency === "urgent" && (
+                        <span className="inline-flex items-center gap-1 rounded-full bg-[var(--accent-rose-soft)] px-2.5 py-1 text-[11px] font-semibold text-[var(--accent-rose)]">
+                          <Zap className="h-3 w-3" />
+                          <span>เร่งด่วน</span>
+                        </span>
+                      )}
+                    </div>
+                    <span className="inline-flex items-center gap-1 text-[11px] text-[var(--text-muted)]">
+                      <Clock className="h-3.5 w-3.5" />
+                      <span>
+                        อัปเดตล่าสุด:{" "}
+                        {new Date(trackedView.updated_at).toLocaleString("th-TH", {
+                          dateStyle: "medium",
+                          timeStyle: "short",
+                        })}
+                      </span>
+                    </span>
+                  </div>
+
+                  <div>
+                    <h3 className="text-sm font-bold text-[var(--text-primary)]">
+                      {trackedView.title}
+                    </h3>
+                    <p className="mt-1 text-xs text-[var(--text-secondary)]">{st.desc}</p>
+                  </div>
+
+                  {trackedView.admin_note && (
+                    <div className="rounded-2xl border border-emerald-500/30 bg-emerald-500/10 p-3.5 text-xs">
+                      <p className="font-semibold text-emerald-400">
+                        ข้อความตอบกลับจากทีมผู้ดูแลผู้ดูแลระบบ:
+                      </p>
+                      <p className="mt-1 whitespace-pre-wrap text-[var(--text-primary)]">
+                        {trackedView.admin_note}
+                      </p>
+                    </div>
+                  )}
+
+                  <div className="flex flex-wrap items-center gap-4 text-[11px] text-[var(--text-muted)]">
+                    <span>
+                      ส่งเมื่อ:{" "}
+                      {new Date(trackedView.created_at).toLocaleString("th-TH", {
+                        dateStyle: "medium",
+                        timeStyle: "short",
+                      })}
+                    </span>
+                    {trackedView.attachment_count > 0 && (
+                      <span>หลักฐานที่แนบ: {trackedView.attachment_count} ไฟล์</span>
+                    )}
+                    {trackedView.resolved_at && (
+                      <span>
+                        ปิดเรื่องเมื่อ:{" "}
+                        {new Date(trackedView.resolved_at).toLocaleString("th-TH", {
+                          dateStyle: "medium",
+                          timeStyle: "short",
+                        })}
+                      </span>
+                    )}
+                  </div>
+                </div>
+              );
+            })()}
+          </section>
+        ) : submitted ? (
           <section className="rounded-3xl border border-emerald-500/30 bg-[var(--surface)] p-6 text-center md:p-10">
             <CheckCircle2 className="mx-auto h-12 w-12 text-emerald-500" />
             <h2 className="mt-3 text-lg font-bold text-[var(--text-primary)]">
               รับเรื่องรายงานปัญหาเรียบร้อยแล้ว
             </h2>
-            <p className="tabular-nums mt-1.5 inline-flex items-center rounded-full bg-[var(--accent-purple-soft)] px-3.5 py-1 text-xs font-bold text-[var(--accent-purple-text)]">
-              หมายเลขติดตามเรื่อง: {submitted.ticket_code}
-            </p>
+
+            <div className="mx-auto mt-4 max-w-md space-y-2.5 rounded-2xl border border-[var(--hairline)] bg-[var(--surface-subtle)]/60 p-4 text-left">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] text-[var(--text-secondary)]">หมายเลข Ticket:</span>
+                <span className="tabular-nums font-mono text-xs font-bold text-[var(--accent-purple-text)]">
+                  {submitted.ticket_code}
+                </span>
+              </div>
+              {submitted.tracking_token && (
+                <div className="flex items-center justify-between gap-2 border-t border-[var(--hairline)] pt-2.5">
+                  <span className="text-[11px] text-[var(--text-secondary)]">รหัสยืนยันลับ (แสดงครั้งเดียว):</span>
+                  <span className="tabular-nums font-mono text-xs font-bold text-emerald-400">
+                    {submitted.tracking_token}
+                  </span>
+                </div>
+              )}
+              {submitted.tracking_token && (
+                <p className="pt-1 text-[11px] leading-relaxed text-amber-400">
+                  กรุณาคัดลอกหรือบันทึก 2 รหัสนี้ไว้ เพื่อใช้ตรวจสอบสถานะการแก้ไขในแท็บ &quot;ติดตามสถานะรายงาน&quot; (รหัสยืนยันลับจะไม่แสดงซ้ำอีกเพื่อความปลอดภัย)
+                </p>
+              )}
+            </div>
+
             <p className="mx-auto mt-3 max-w-lg text-xs leading-relaxed text-[var(--text-secondary)]">
               {submitted.urgency === "urgent"
-                ? "รายงานด่วนของคุณถูกส่งแจ้งเตือนไปยังแอดมินสภาฝ่าย IT ทั้งในหน้าเว็บและอีเมลทันทีแล้ว"
+                ? "รายงานด่วนของคุณถูกส่งแจ้งเตือนไปยังแอดมินผู้ดูแลระบบ ทั้งในหน้าเว็บและอีเมลทันทีแล้ว"
                 : "รายงานของคุณถูกบันทึกลงในระบบหลังบ้านเรียบร้อยแล้ว ทีมผู้ดูแลจะตรวจสอบและแก้ไขให้โดยเร็ว"}
               {submitted.attachments && submitted.attachments.length > 0
                 ? ` (แนบหลักฐานทั้งหมด ${submitted.attachments.length} ไฟล์)`
                 : ""}
             </p>
             <div className="mt-6 flex flex-wrap items-center justify-center gap-2.5">
+              <button
+                type="button"
+                onClick={() => void handleCopyCredentials(submitted.ticket_code, submitted.tracking_token)}
+                className="inline-flex h-10 items-center gap-2 rounded-full bg-emerald-600 px-5 text-xs font-semibold text-white hover:bg-emerald-500"
+              >
+                <Copy className="h-4 w-4" />
+                <span>คัดลอก Ticket & รหัสติดตาม</span>
+              </button>
+              {submitted.tracking_token && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setTrackTicketCode(submitted.ticket_code);
+                    setTrackToken(submitted.tracking_token || "");
+                    setActiveTab("track");
+                  }}
+                  className="inline-flex h-10 items-center gap-2 rounded-full bg-[var(--accent-purple-soft)] px-5 text-xs font-semibold text-[var(--accent-purple-text)] hover:opacity-90"
+                >
+                  <Search className="h-4 w-4" />
+                  <span>ไปหน้าติดตามสถานะ</span>
+                </button>
+              )}
               <button
                 type="button"
                 onClick={resetForm}
@@ -738,10 +1031,31 @@ function ReportPageContent() {
                   <p className="mt-1.5 flex items-center gap-1.5 text-[11px] text-[var(--text-muted)]">
                     <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-emerald-500" />
                     <span>
-                      ระบบมีตัวกรองคำหยาบ สแปม และโค้ด/สคริปต์อัตโนมัติทั้งหน้าเว็บและหลังบ้าน (Dual-Layer Filter)
+                      ระบบมีตัวกรองคำหยาบ สแปม และโค้ด/สคริปต์อัตโนมัติทั้งหน้าเว็บและหลังบ้าน (Dual-Layer Filter) — หากต้องการวางข้อความ Error/Log ให้ใช้ช่องด้านล่าง
                     </span>
                   </p>
                 )}
+              </div>
+
+              {/* Optional Technical Diagnostics / Error Logs Field (bypasses code-syntax filter safely) */}
+              <div>
+                <div className="flex items-center justify-between gap-2">
+                  <label className="inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--text-primary)]">
+                    <Terminal className="h-3.5 w-3.5 text-[var(--accent-purple)]" />
+                    <span>รายละเอียดเชิงเทคนิค / ข้อความ Error / Console Log (ไม่บังคับ)</span>
+                  </label>
+                  <span className="tabular-nums text-[11px] text-[var(--text-muted)]">
+                    {technicalDetails.length} / 4,000 ตัวอักษร
+                  </span>
+                </div>
+                <textarea
+                  rows={3}
+                  maxLength={4000}
+                  value={technicalDetails}
+                  onChange={(e) => setTechnicalDetails(e.target.value)}
+                  placeholder="วางข้อความ Error, HTTP Status, Request ID หรือ Stack Trace ได้ที่นี่โดยไม่ติดตัวกรองโค้ด (เข้าถึงได้เฉพาะแอดมินผู้ดูแลระบบ)..."
+                  className="mt-1.5 w-full rounded-2xl border border-[var(--hairline)] bg-[var(--surface-subtle)]/70 p-3 font-mono text-[11px] leading-relaxed text-[var(--text-primary)] placeholder:font-sans placeholder:text-[var(--text-muted)] focus:border-[var(--accent-purple)] focus:outline-none"
+                />
               </div>
             </section>
 
@@ -946,7 +1260,7 @@ function ReportPageContent() {
             {/* Submit Bar */}
             <div className="flex flex-wrap items-center justify-between gap-3 rounded-3xl border border-[var(--hairline)] bg-[var(--surface)] p-4">
               <p className="text-[11px] text-[var(--text-secondary)]">
-                ไฟล์ภาพและวิดีโอที่แนบจะถูกเก็บรักษาเป็นความลับและเข้าถึงได้เฉพาะแอดมินสภาฝ่าย IT เท่านั้น
+                ไฟล์ภาพและวิดีโอที่แนบจะถูกเก็บรักษาเป็นความลับและเข้าถึงได้เฉพาะแอดมินผู้ดูแลระบบ เท่านั้น
               </p>
               <button
                 type="submit"

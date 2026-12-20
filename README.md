@@ -92,7 +92,7 @@ Every folder below contains its own detailed `README.md` documenting every file 
 
 | Directory | Purpose |
 | :--- | :--- |
-| [`backend/`](./backend/README.md) | Go 1.23 REST API, GPU-accelerated Worker binary + Sequential HDD Archiver, SSD 30/90-day Hot Cache, PostgreSQL migrations (`000001`–`000029`), RBAC, ZIP streaming, Rewards & For-You Engine, External Submissions Moderation, AI indexers, and 90-day SSD telemetry engine |
+| [`backend/`](./backend/README.md) | Go 1.23 REST API, GPU-accelerated Worker binary + SHA-256 Verified Sequential HDD Archiver, SSD 30/90-day Hot Cache, PostgreSQL migrations (`000001`–`000031`), RBAC + Instant Session Cache Invalidation, One-time OAuth State, Atomic ZIP Chunk SHA-256/CRC-32, Guest-Trackable Issue Reports, Rewards & For-You Engine, External Submissions Moderation, AI indexers, and 90-day SSD telemetry engine |
 | [`native/`](./native/README.md) | C++17 + CUDA 12.6 + nvJPEG GPU image processor (`scphoto_gpu_proc`) and zero-overhead pure-C NVML GPU telemetry probe (`scphoto-nvml-probe`) |
 | [`frontend/`](./frontend/README.md) | Next.js `15.5.31` App Router UI, Virtualized Gallery, TikTok Animations & Sound Engine, Mobile Lightbox, Rewards Vault (`/rewards`), 3D 7-Platform Guide (`/guide`), AI Face/Vision Search, Admin Suite (`/admin/rewards`, `/admin/ai-stats`, `/admin/health`) |
 | [`face-service/`](./face-service/README.md) | Internal Python FastAPI microservice running InsightFace (`buffalo_l`), Multilingual SigLIP Vision AI, and local ViT NSFW moderation (`Falconsai/nsfw_image_detection`) with optional CUDA acceleration |

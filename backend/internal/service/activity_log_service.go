@@ -262,24 +262,50 @@ func (s *ActivityLogService) RecordClientEvent(
 	s.Enqueue(entry)
 }
 
+const maxRetainedActivityLogs = 2000
+
+// RetainFailedLogBatch prepends a failed DB flush batch back ahead of current buffered logs,
+// keeping the newest maxRetainedActivityLogs entries so transient DB failures do not lose logs
+// while strictly bounding RAM usage during prolonged outages.
+func RetainFailedLogBatch(failed, current []domain.SystemActivityLog, maxCap int) []domain.SystemActivityLog {
+	if maxCap <= 0 {
+		maxCap = maxRetainedActivityLogs
+	}
+	combined := make([]domain.SystemActivityLog, 0, len(failed)+len(current))
+	combined = append(combined, failed...)
+	combined = append(combined, current...)
+	if len(combined) > maxCap {
+		combined = combined[len(combined)-maxCap:]
+	}
+	return combined
+}
+
 func (s *ActivityLogService) flushLoop() {
 	defer s.wg.Done()
 	ticker := time.NewTicker(2 * time.Second)
 	defer ticker.Stop()
 
 	buf := make([]domain.SystemActivityLog, 0, 150)
-	flush := func() {
+	flush := func() bool {
 		if len(buf) == 0 {
-			return
+			return true
 		}
-		batch := make([]domain.SystemActivityLog, len(buf))
-		copy(batch, buf)
-		buf = buf[:0]
+		batchSize := len(buf)
+		if batchSize > 150 {
+			batchSize = 150
+		}
+		batch := make([]domain.SystemActivityLog, batchSize)
+		copy(batch, buf[:batchSize])
+		buf = buf[batchSize:]
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		if err := s.repo.BatchInsert(ctx, batch); err != nil {
-			s.log.Warn("failed flushing system activity logs", "count", len(batch), "error", err.Error())
-		}
+		err := s.repo.BatchInsert(ctx, batch)
 		cancel()
+		if err != nil {
+			buf = RetainFailedLogBatch(batch, buf, maxRetainedActivityLogs)
+			s.log.Warn("failed flushing system activity logs (retained in memory for retry)", "count", len(batch), "buffered_total", len(buf), "error", err.Error())
+			return false
+		}
+		return true
 	}
 
 	for {
@@ -290,10 +316,16 @@ func (s *ActivityLogService) flushLoop() {
 				case item := <-s.ch:
 					buf = append(buf, item)
 					if len(buf) >= 150 {
-						flush()
+						if !flush() {
+							return
+						}
 					}
 				default:
-					flush()
+					for len(buf) > 0 {
+						if !flush() {
+							return
+						}
+					}
 					return
 				}
 			}

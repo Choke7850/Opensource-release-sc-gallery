@@ -14,6 +14,7 @@
  *   GitHub: https://github.com/Choke7850
  * ==============================================================================
  */
+
 import { Suspense, useCallback, useEffect, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import {
@@ -500,6 +501,19 @@ function AdminReportsContent() {
                         />
                       </div>
                     )}
+                  </div>
+                )}
+
+                {/* Technical Diagnostics / User-submitted Error Logs */}
+                {rep.technical_details && (
+                  <div className="mt-3">
+                    <p className="mb-1.5 inline-flex items-center gap-1.5 text-[11px] font-semibold text-sky-400">
+                      <Terminal className="h-3.5 w-3.5" />
+                      <span>รายละเอียดเชิงเทคนิค / ข้อความ Error จากผู้แจ้ง</span>
+                    </p>
+                    <pre className="max-h-56 overflow-auto rounded-2xl border border-[var(--hairline)] bg-black/75 p-3 font-mono text-[11px] leading-relaxed text-sky-200">
+                      {rep.technical_details}
+                    </pre>
                   </div>
                 )}
 

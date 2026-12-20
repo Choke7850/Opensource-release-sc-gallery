@@ -195,9 +195,11 @@ func (r *Runner) runSlot(ctx context.Context, slot int) {
 			continue
 		}
 
-		// Keep locked_at fresh during large 45MP image processing
-		hbCtx, stopHB := context.WithCancel(ctx)
-		go func(jobID int64) {
+		jobCtx, cancelJob := context.WithTimeout(ctx, 4*time.Minute)
+
+		// Keep locked_at fresh during large 45MP image processing; cancel jobCtx immediately if lease was lost!
+		hbCtx, stopHB := context.WithCancel(jobCtx)
+		go func(jobID int64, attempts int) {
 			t := time.NewTicker(45 * time.Second)
 			defer t.Stop()
 			for {
@@ -205,15 +207,19 @@ func (r *Runner) runSlot(ctx context.Context, slot int) {
 				case <-hbCtx.Done():
 					return
 				case <-t.C:
-					_ = r.jobs.Heartbeat(hbCtx, jobID, slotID)
+					owned, hbErr := r.jobs.Heartbeat(hbCtx, jobID, slotID, attempts)
+					if hbErr == nil && !owned {
+						r.log.Warn("worker_job_lease_lost_aborting", "job_id", jobID, "slot", slotID, "attempts", attempts)
+						cancelJob()
+						return
+					}
 				}
 			}
-		}(job.ID)
+		}(job.ID, job.Attempts)
 
-		jobCtx, cancelJob := context.WithTimeout(ctx, 4*time.Minute)
 		err = r.safeProcessJob(jobCtx, job)
-		cancelJob()
 		stopHB()
+		cancelJob()
 
 		if err != nil {
 			r.log.Error("job processor returned error", "job_id", job.ID, "error", err.Error())
@@ -227,7 +233,7 @@ func (r *Runner) safeProcessJob(ctx context.Context, job *domain.ImageJob) (err 
 	defer func() {
 		if rec := recover(); rec != nil {
 			r.log.Error("worker job panic recovered", "job_id", job.ID, "panic", fmt.Sprint(rec))
-			_ = r.jobs.MarkRetryOrFailed(context.Background(), job.ID, "unexpected image parser error", true)
+			_ = r.jobs.MarkRetryOrFailed(context.Background(), job.ID, job.LockedBy, job.Attempts, "unexpected image parser error", true)
 			err = fmt.Errorf("panic recovered during job %d", job.ID)
 		}
 	}()

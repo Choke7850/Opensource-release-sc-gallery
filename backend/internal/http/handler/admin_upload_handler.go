@@ -40,6 +40,7 @@ import (
 
 type AdminUploadHandler struct {
 	cfg           *config.Config
+	authSvc       *service.AuthService
 	opsSvc        *service.UploadTakedownAdminService
 	gallerySvc    *service.GalleryDownloadService
 	notifSvc      *service.NotificationService
@@ -111,6 +112,7 @@ func (h *AdminUploadHandler) allowStandardUploadBatch(userID uuid.UUID) (bool, i
 
 func NewAdminUploadHandler(
 	cfg *config.Config,
+	authSvc *service.AuthService,
 	opsSvc *service.UploadTakedownAdminService,
 	gallerySvc *service.GalleryDownloadService,
 	notifSvc *service.NotificationService,
@@ -127,6 +129,7 @@ func NewAdminUploadHandler(
 ) *AdminUploadHandler {
 	return &AdminUploadHandler{
 		cfg:           cfg,
+		authSvc:       authSvc,
 		opsSvc:        opsSvc,
 		gallerySvc:    gallerySvc,
 		notifSvc:      notifSvc,
@@ -904,6 +907,13 @@ func (h *AdminUploadHandler) UpdateUser(w http.ResponseWriter, r *http.Request) 
 		httpserver.WriteError(w, r, domain.ErrNotFound)
 		return
 	}
+	if h.authSvc != nil {
+		if body.IsActive != nil && !*body.IsActive {
+			_ = h.authSvc.RevokeUserSessions(r.Context(), u.ID)
+		} else if body.Role != nil || body.AllowExternalDomain != nil || body.IsActive != nil {
+			h.authSvc.InvalidateUserSessions(u.ID)
+		}
+	}
 	u.IsLockedRootAdmin = h.isImmutableRootAdmin(u.Email)
 	_ = h.audits.Insert(r.Context(), &admin.ID, admin.Email, "user.update", "user", u.ID.String(),
 		map[string]any{"role": u.Role, "is_active": u.IsActive, "instagram": u.InstagramHandle}, middleware.GetClientIP(r.Context()), middleware.GetRequestID(r.Context()))
@@ -1461,7 +1471,7 @@ func (h *AdminUploadHandler) UploadZIPChunk(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, service.MaxZIPChunkSize+1024*1024)
-	sess, err := h.zipSvc.UploadChunk(r.Context(), actor, sessionID, chunkIndex, r.Body)
+	sess, err := h.zipSvc.UploadChunk(r.Context(), actor, sessionID, chunkIndex, r.Body, r.Header.Get("X-Chunk-SHA256"))
 	if err != nil {
 		httpserver.WriteError(w, r, err)
 		return

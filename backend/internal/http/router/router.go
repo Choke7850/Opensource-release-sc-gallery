@@ -58,6 +58,7 @@ func New(
 	takedownRL := middleware.NewUserOrIPRateLimiter(rate.Limit(5.0/3600.0), 5)    // 5 req / hour
 	faceSearchRL := middleware.NewUserOrIPRateLimiter(rate.Limit(20.0/3600.0), 10) // 20 req / hour, burst 10 (DB quota enforces per-user limits)
 	errorReportRL := middleware.NewIPRateLimiter(rate.Limit(5.0/300.0), 5)     // 5 req / 5 min
+	trackReportRL := middleware.NewIPRateLimiter(rate.Limit(10.0/60.0), 10)    // 10 req / min for guest report status tracking
 	videoChunkRL := middleware.NewUserOrIPRateLimiter(rate.Limit(1.0), 24)     // 1 chunk/sec, burst 24
 	meRL := middleware.NewUserOrIPRateLimiter(rate.Limit(10.0), 25)            // 10 req/sec, burst 25
 	rewardsSyncRL := middleware.NewUserOrIPRateLimiter(rate.Limit(0.25), 4)    // anti-cheat: 1 sync / 4s, burst 4
@@ -107,8 +108,9 @@ func New(
 		// Smart Client Download Error Diagnostic Report (rate-limited + Same-Origin + CSRF when logged in)
 		v1.With(errorReportRL.Middleware, middleware.RequireSameOrigin(cfg), middleware.RequireCSRFIfAuthenticated(authSvc)).Post("/diagnostics/download-error", pubH.ReportDownloadError)
 
-		// Public System Issue Reports (text-only allows guest; images/video require login+CSRF inside handler) + Auto Error Monitor
+		// Public System Issue Reports (text-only allows guest; images/video require login+CSRF inside handler) + Auto Error Monitor + Guest Tracking
 		v1.With(takedownRL.Middleware, middleware.RequireSameOrigin(cfg)).Post("/reports", reportH.SubmitManual)
+		v1.With(trackReportRL.Middleware, middleware.RequireSameOrigin(cfg)).Post("/reports/track", reportH.TrackReport)
 		v1.With(errorReportRL.Middleware, middleware.RequireSameOrigin(cfg), middleware.RequireCSRFIfAuthenticated(authSvc)).Post("/reports/auto", reportH.SubmitAuto)
 		v1.Group(func(rv chi.Router) {
 			rv.Use(middleware.RequireRole(domain.RoleStudent))
@@ -122,7 +124,7 @@ func New(
 		v1.With(galleryRL.Middleware, middleware.RequireSameOrigin(cfg)).Post("/telemetry/event", pubH.RecordClientTelemetryEvent)
 		v1.With(galleryRL.Middleware, middleware.RequireSameOrigin(cfg)).Post("/telemetry/events", pubH.RecordClientTelemetryBatch)
 
-		// AI Face Search (NVIDIA CUDA GPU InsightFace — Strict PDPA & @school.edu Opt-in)
+		// AI Face Search (RTX A2000 InsightFace — Strict PDPA & @example.edu Opt-in)
 		v1.With(galleryRL.Middleware).Get("/face/status", faceH.Status)
 		// Multilingual Semantic Vision AI Public Category Discovery (no internal model/GPU specs)
 		v1.With(galleryRL.Middleware).Get("/vision/status", visionH.PublicStatus)

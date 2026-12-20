@@ -14,6 +14,7 @@
  *   GitHub: https://github.com/Choke7850
  * ==============================================================================
  */
+
 import { useEffect, useRef } from "react";
 import { useToast } from "@/components/ui/toast-provider";
 import { readCSRFCookie } from "@/lib/api-client";
@@ -25,9 +26,16 @@ const REDACT_QUERY_KEYS = new Set([
   "token",
   "access_token",
   "id_token",
+  "refresh_token",
+  "tracking_token",
   "secret",
   "csrf",
   "key",
+  "apikey",
+  "api_key",
+  "session",
+  "session_id",
+  "sid",
 ]);
 
 function sanitizeUrlForTelemetry(raw: string): string {
@@ -36,7 +44,14 @@ function sanitizeUrlForTelemetry(raw: string): string {
     u.hash = "";
     for (const k of Array.from(u.searchParams.keys())) {
       const lk = k.toLowerCase();
-      if (REDACT_QUERY_KEYS.has(lk) || lk.includes("token") || lk.includes("secret") || lk.includes("password")) {
+      if (
+        REDACT_QUERY_KEYS.has(lk) ||
+        lk.includes("token") ||
+        lk.includes("secret") ||
+        lk.includes("password") ||
+        lk.includes("session") ||
+        lk.includes("auth")
+      ) {
         u.searchParams.set(k, "[REDACTED]");
       }
     }
@@ -48,13 +63,26 @@ function sanitizeUrlForTelemetry(raw: string): string {
 
 function redactSensitiveText(text: string): string {
   return text
+    // Email addresses
     .replace(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g, "[EMAIL]")
-    .replace(/([?&](?:code|state|token|access_token|id_token|secret|csrf)=)[^&#\s]+/gi, "$1[REDACTED]");
+    // JWT tokens (header.payload.signature)
+    .replace(/\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b/g, "[JWT_REDACTED]")
+    // Authorization / Bearer / Cookie / CSRF / Internal token headers
+    .replace(/\b(Authorization|Cookie|Set-Cookie|X-CSRF-Token|X-Internal-AI-Token)\s*:\s*[^\r\n]+/gi, "$1: [REDACTED]")
+    .replace(/\bBearer\s+[A-Za-z0-9._~+/=-]{8,}/gi, "Bearer [REDACTED]")
+    // Session cookies and secret query params
+    .replace(/\b(scphoto_session|scphoto_csrf|session_id|jsessionid|phpsessid|sid|csrf_token)\s*=\s*[^;\s&#"']+/gi, "$1=[REDACTED]")
+    .replace(/([?&](?:code|state|nonce|token|access_token|id_token|refresh_token|tracking_token|secret|csrf|key|apikey|api_key|session|session_id|password)=)[^&#\s]+/gi, "$1[REDACTED]")
+    // Internal Docker / service hostnames & private IPv4 ranges
+    .replace(/\bscphoto_[a-z0-9_-]+(?::\d+)?\b/gi, "[INTERNAL_HOST]")
+    .replace(/\b(?:10\.\d{1,3}\.\d{1,3}\.\d{1,3}|172\.(?:1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3}|192\.168\.\d{1,3}\.\d{1,3}|127\.0\.0\.1)(?::\d+)?\b/g, "[PRIVATE_IP]");
 }
 
 const SESSION_REPORTED_KEY = "scphoto_auto_reported_fps_v1";
+const SESSION_SUMMARY_SENT_KEY = "scphoto_auto_summary_sent_v1";
 const CHUNK_RELOAD_KEY = "scphoto_chunk_reload_at_v1";
 const MAX_AUTO_REPORTS_PER_SESSION = 4;
+const RETRY_DELAYS_MS = [1500, 3500];
 
 function isChunkLoadError(message: string): boolean {
   const m = (message || "").toLowerCase();
@@ -152,8 +180,41 @@ function computeFingerprint(category: string, title: string, path: string): stri
 export function AutoErrorReporter() {
   const { pushToast } = useToast();
   const inFlightRef = useRef<Set<string>>(new Set());
+  const suppressedErrorsRef = useRef<string[]>([]);
 
   useEffect(() => {
+    const postReportWithRetry = async (bodyObj: Record<string, string>): Promise<Response | null> => {
+      const headers: Record<string, string> = { "Content-Type": "application/json" };
+      const csrf = readCSRFCookie();
+      if (csrf) headers["X-CSRF-Token"] = csrf;
+      const serialized = JSON.stringify(bodyObj);
+
+      for (let attempt = 0; attempt <= RETRY_DELAYS_MS.length; attempt++) {
+        if (typeof navigator !== "undefined" && !navigator.onLine) {
+          return null;
+        }
+        try {
+          const res = await fetch("/api/v1/reports/auto", {
+            method: "POST",
+            credentials: "include",
+            headers,
+            body: serialized,
+          });
+          if (res.ok) return res;
+          // Do not retry non-429 client errors (400/403/etc.)
+          if (res.status >= 400 && res.status < 500 && res.status !== 429) {
+            return res;
+          }
+        } catch {
+          // Transient network failure — retry with bounded backoff
+        }
+        if (attempt < RETRY_DELAYS_MS.length) {
+          await new Promise((r) => setTimeout(r, RETRY_DELAYS_MS[attempt]));
+        }
+      }
+      return null;
+    };
+
     const sendAutoReport = async (payload: {
       category: "auto_runtime" | "auto_api";
       title: string;
@@ -167,30 +228,55 @@ export function AutoErrorReporter() {
       const fp = computeFingerprint(payload.category, payload.title, window.location.pathname);
       const reported = loadReportedSet();
       if (reported.has(fp) || inFlightRef.current.has(fp)) return;
-      if (reported.size >= MAX_AUTO_REPORTS_PER_SESSION) return;
+
+      // Once session cap is reached, aggregate additional distinct errors into a single summary digest
+      // instead of silently dropping critical failures.
+      if (reported.size >= MAX_AUTO_REPORTS_PER_SESSION) {
+        const cleanSummaryLine = `[${payload.category}] ${redactSensitiveText(payload.title).slice(0, 120)}`;
+        if (!suppressedErrorsRef.current.includes(cleanSummaryLine)) {
+          suppressedErrorsRef.current.push(cleanSummaryLine);
+        }
+        try {
+          const summarySent = window.sessionStorage.getItem(SESSION_SUMMARY_SENT_KEY) === "1";
+          if (!summarySent && suppressedErrorsRef.current.length >= 2 && !inFlightRef.current.has("__summary__")) {
+            inFlightRef.current.add("__summary__");
+            const digest = suppressedErrorsRef.current.slice(0, 10).join("\n");
+            const summaryRes = await postReportWithRetry({
+              category: "auto_runtime",
+              title: `สรุปข้อผิดพลาดเพิ่มเติมในเซสชัน (${suppressedErrorsRef.current.length}+ รายการ)`,
+              description: `เกิดข้อผิดพลาดเพิ่มเติมหลังจากครบเพดานรายงานต่อเซสชัน (${MAX_AUTO_REPORTS_PER_SESSION} รายการ):\n${digest}`,
+              page_url: pageUrl,
+              error_fingerprint: `summary_${window.location.pathname}`,
+              error_stack: "",
+            });
+            if (summaryRes && summaryRes.ok) {
+              window.sessionStorage.setItem(SESSION_SUMMARY_SENT_KEY, "1");
+            }
+            inFlightRef.current.delete("__summary__");
+          }
+        } catch {
+          inFlightRef.current.delete("__summary__");
+        }
+        return;
+      }
 
       inFlightRef.current.add(fp);
-      reported.add(fp);
-      saveReportedSet(reported);
 
       try {
-        const headers: Record<string, string> = { "Content-Type": "application/json" };
-        const csrf = readCSRFCookie();
-        if (csrf) headers["X-CSRF-Token"] = csrf;
-        const res = await fetch("/api/v1/reports/auto", {
-          method: "POST",
-          credentials: "include",
-          headers,
-          body: JSON.stringify({
-            category: payload.category,
-            title: redactSensitiveText(payload.title).slice(0, 180),
-            description: redactSensitiveText(payload.description).slice(0, 2800),
-            page_url: pageUrl,
-            error_fingerprint: fp,
-            error_stack: redactSensitiveText(payload.stack || "").slice(0, 3800),
-          }),
+        const res = await postReportWithRetry({
+          category: payload.category,
+          title: redactSensitiveText(payload.title).slice(0, 180),
+          description: redactSensitiveText(payload.description).slice(0, 2800),
+          page_url: pageUrl,
+          error_fingerprint: fp,
+          error_stack: redactSensitiveText(payload.stack || "").slice(0, 3800),
         });
-        if (res.ok) {
+        // Persist fingerprint in sessionStorage ONLY after the server confirms receipt (res.ok)
+        if (res && res.ok) {
+          const latestReported = loadReportedSet();
+          latestReported.add(fp);
+          saveReportedSet(latestReported);
+
           let ticket = "";
           try {
             const json = await res.json();
@@ -200,7 +286,7 @@ export function AutoErrorReporter() {
           }
           pushToast({
             title: `ระบบตรวจพบข้อผิดพลาดอัตโนมัติ${ticket}`,
-            description: "ระบบได้ส่งรายงานข้อผิดพลาดให้ทีมผู้ดูแลสภาฝ่าย IT ตรวจสอบเรียบร้อยแล้ว",
+            description: "ระบบได้ส่งรายงานข้อผิดพลาดให้ทีมผู้ดูแลผู้ดูแลระบบ ตรวจสอบเรียบร้อยแล้ว",
             tone: "info",
           });
         }

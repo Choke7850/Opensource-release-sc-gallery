@@ -103,6 +103,8 @@ func (r *PhotoRepo) CreatePendingWithJob(ctx context.Context, in PendingUploadIn
 type ProcessedPhotoUpdate struct {
 	PhotoID      uuid.UUID
 	JobID        int64
+	LockedBy     string
+	Attempts     int
 	FileHash     []byte
 	MimeType     string
 	OriginalPath string
@@ -254,6 +256,21 @@ func (r *PhotoRepo) MarkReadyWithJobDone(ctx context.Context, u ProcessedPhotoUp
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 
+	// Lease-ownership fencing FIRST: prevent a stalled worker whose lease was recovered from overwriting a newer attempt.
+	const updJob = `
+		UPDATE image_jobs
+		SET status = 'done', last_error = '', locked_by = '', locked_at = NULL, finished_at = NOW()
+		WHERE id = $1
+		  AND status = 'processing'
+		  AND ($2 = '' OR (locked_by = $2 AND attempts = $3))`
+	tag, err := tx.Exec(ctx, updJob, u.JobID, u.LockedBy, u.Attempts)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return domain.ErrJobLeaseLost
+	}
+
 	const updPhoto = `
 		UPDATE photos SET
 			file_hash = $2,
@@ -277,27 +294,29 @@ func (r *PhotoRepo) MarkReadyWithJobDone(ctx context.Context, u ProcessedPhotoUp
 		return err
 	}
 
-	const updJob = `
-		UPDATE image_jobs
-		SET status = 'done', last_error = '', locked_at = NULL, finished_at = NOW()
-		WHERE id = $1`
-	if _, err := tx.Exec(ctx, updJob, u.JobID); err != nil {
-		return err
-	}
-
 	return tx.Commit(ctx)
 }
 
-func (r *PhotoRepo) MarkDuplicateDeleted(ctx context.Context, photoID uuid.UUID, jobID int64) error {
+func (r *PhotoRepo) MarkDuplicateDeleted(ctx context.Context, photoID uuid.UUID, jobID int64, lockedBy string, attempts int) error {
 	tx, err := r.pool.Begin(ctx)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
-	if _, err := tx.Exec(ctx, `UPDATE photos SET processing_status = 'failed', visibility = 'deleted', updated_at = NOW() WHERE id = $1`, photoID); err != nil {
+	tag, err := tx.Exec(ctx, `
+		UPDATE image_jobs
+		SET status = 'failed', last_error = 'duplicate image detected (SHA-256 match)', locked_by = '', locked_at = NULL, finished_at = NOW()
+		WHERE id = $1
+		  AND status = 'processing'
+		  AND ($2 = '' OR (locked_by = $2 AND attempts = $3))`,
+		jobID, lockedBy, attempts)
+	if err != nil {
 		return err
 	}
-	if _, err := tx.Exec(ctx, `UPDATE image_jobs SET status = 'failed', last_error = 'duplicate image detected (SHA-256 match)', locked_at = NULL, finished_at = NOW() WHERE id = $1`, jobID); err != nil {
+	if tag.RowsAffected() == 0 {
+		return domain.ErrJobLeaseLost
+	}
+	if _, err := tx.Exec(ctx, `UPDATE photos SET processing_status = 'failed', visibility = 'deleted', updated_at = NOW() WHERE id = $1`, photoID); err != nil {
 		return err
 	}
 	return tx.Commit(ctx)

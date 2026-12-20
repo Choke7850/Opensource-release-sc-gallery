@@ -195,6 +195,21 @@ func (r *ZIPUploadRepo) RecordChunkUploaded(ctx context.Context, id uuid.UUID, c
 	return updated, nil
 }
 
+// ClaimForAssembly atomically transitions a ZIP session from 'uploading' to 'assembling'.
+// Only one API instance succeeds (claimed=true), preventing duplicate extraction across horizontal replicas.
+func (r *ZIPUploadRepo) ClaimForAssembly(ctx context.Context, id uuid.UUID) (bool, error) {
+	tag, err := r.pool.Exec(ctx, `
+		UPDATE zip_upload_sessions
+		SET status = 'assembling',
+		    updated_at = NOW()
+		WHERE id = $1 AND status = 'uploading'
+	`, id)
+	if err != nil {
+		return false, err
+	}
+	return tag.RowsAffected() == 1, nil
+}
+
 func (r *ZIPUploadRepo) UpdateProgress(
 	ctx context.Context,
 	id uuid.UUID,

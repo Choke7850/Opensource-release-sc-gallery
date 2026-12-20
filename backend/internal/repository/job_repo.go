@@ -67,27 +67,41 @@ func (r *JobRepo) ClaimNext(ctx context.Context, workerID string) (*domain.Image
 	return &job, nil
 }
 
-func (r *JobRepo) Heartbeat(ctx context.Context, jobID int64, workerID string) error {
-	_, err := r.pool.Exec(ctx,
-		`UPDATE image_jobs SET locked_at = NOW() WHERE id = $1 AND locked_by = $2 AND status = 'processing'`,
-		jobID, workerID,
+// Heartbeat extends locked_at ONLY if this worker still owns the active processing lease.
+// Returns owned=false when another worker or the reaper has taken over the job.
+func (r *JobRepo) Heartbeat(ctx context.Context, jobID int64, workerID string, attempts int) (bool, error) {
+	tag, err := r.pool.Exec(ctx,
+		`UPDATE image_jobs SET locked_at = NOW() WHERE id = $1 AND locked_by = $2 AND attempts = $3 AND status = 'processing'`,
+		jobID, workerID, attempts,
 	)
-	return err
+	if err != nil {
+		return false, err
+	}
+	return tag.RowsAffected() > 0, nil
 }
 
-func (r *JobRepo) MarkRetryOrFailed(ctx context.Context, jobID int64, errMsg string, permanent bool) error {
+// MarkRetryOrFailed transitions a claimed job to failed or queued with lease-ownership fencing.
+// If the job was already recovered/reclaimed by another worker, returns domain.ErrJobLeaseLost without modifying state.
+func (r *JobRepo) MarkRetryOrFailed(ctx context.Context, jobID int64, lockedBy string, attempts int, errMsg string, permanent bool) error {
+	tx, err := r.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
 	if permanent {
-		tx, err := r.pool.Begin(ctx)
-		if err != nil {
-			return err
-		}
-		defer func() { _ = tx.Rollback(ctx) }()
 		var photoID string
-		if err := tx.QueryRow(ctx, `
+		err := tx.QueryRow(ctx, `
 			UPDATE image_jobs
-			SET status = 'failed', last_error = $2, locked_at = NULL, finished_at = NOW()
+			SET status = 'failed', last_error = $2, locked_by = '', locked_at = NULL, finished_at = NOW()
 			WHERE id = $1
-			RETURNING photo_id::text`, jobID, errMsg).Scan(&photoID); err != nil {
+			  AND status = 'processing'
+			  AND ($3 = '' OR (locked_by = $3 AND attempts = $4))
+			RETURNING photo_id::text`, jobID, errMsg, lockedBy, attempts).Scan(&photoID)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return domain.ErrJobLeaseLost
+		}
+		if err != nil {
 			return err
 		}
 		if _, err := tx.Exec(ctx, `UPDATE photos SET processing_status = 'failed', updated_at = NOW() WHERE id = $1::uuid`, photoID); err != nil {
@@ -100,23 +114,33 @@ func (r *JobRepo) MarkRetryOrFailed(ctx context.Context, jobID int64, errMsg str
 		UPDATE image_jobs
 		SET status = CASE WHEN attempts >= max_attempts THEN 'failed'::image_job_status ELSE 'queued'::image_job_status END,
 		    last_error = $2,
+		    locked_by = '',
 		    locked_at = NULL,
 		    next_run_at = CASE WHEN attempts >= max_attempts THEN next_run_at ELSE NOW() + (attempts * INTERVAL '20 seconds') END,
 		    finished_at = CASE WHEN attempts >= max_attempts THEN NOW() ELSE NULL END
 		WHERE id = $1
+		  AND status = 'processing'
+		  AND ($3 = '' OR (locked_by = $3 AND attempts = $4))
 		RETURNING status, photo_id::text`
 	var newStatus domain.JobStatus
 	var photoID string
-	if err := r.pool.QueryRow(ctx, q, jobID, errMsg).Scan(&newStatus, &photoID); err != nil {
+	err = tx.QueryRow(ctx, q, jobID, errMsg, lockedBy, attempts).Scan(&newStatus, &photoID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return domain.ErrJobLeaseLost
+	}
+	if err != nil {
 		return err
 	}
 	if newStatus == domain.JobFailed {
-		_, _ = r.pool.Exec(ctx, `UPDATE photos SET processing_status = 'failed', updated_at = NOW() WHERE id = $1::uuid`, photoID)
+		if _, err := tx.Exec(ctx, `UPDATE photos SET processing_status = 'failed', updated_at = NOW() WHERE id = $1::uuid`, photoID); err != nil {
+			return err
+		}
 	}
-	return nil
+	return tx.Commit(ctx)
 }
 
-// RecoverStuckJobs re-queues jobs stuck in processing longer than stuckTimeout (or fails them after max_attempts).
+// RecoverStuckJobs re-queues jobs stuck in processing longer than stuckTimeout (or fails them after max_attempts)
+// and returns the exact total number of recovered jobs (both re-queued and permanently failed).
 func (r *JobRepo) RecoverStuckJobs(ctx context.Context, stuckTimeout time.Duration) (int64, error) {
 	cutoff := time.Now().Add(-stuckTimeout)
 	const q = `
@@ -138,16 +162,20 @@ func (r *JobRepo) RecoverStuckJobs(ctx context.Context, stuckTimeout time.Durati
 			FROM stuck s
 			WHERE j.id = s.id
 			RETURNING j.photo_id, j.status
+		),
+		failed_photos AS (
+			UPDATE photos p
+			SET processing_status = 'failed', updated_at = NOW()
+			FROM updated_jobs uj
+			WHERE p.id = uj.photo_id AND uj.status = 'failed'
+			RETURNING p.id
 		)
-		UPDATE photos p
-		SET processing_status = 'failed', updated_at = NOW()
-		FROM updated_jobs uj
-		WHERE p.id = uj.photo_id AND uj.status = 'failed'`
-	tag, err := r.pool.Exec(ctx, q, cutoff)
-	if err != nil {
+		SELECT COUNT(*)::bigint FROM updated_jobs`
+	var recovered int64
+	if err := r.pool.QueryRow(ctx, q, cutoff).Scan(&recovered); err != nil {
 		return 0, err
 	}
-	return tag.RowsAffected(), nil
+	return recovered, nil
 }
 
 func (r *JobRepo) Counts(ctx context.Context) (domain.JobCounts, error) {

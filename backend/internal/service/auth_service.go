@@ -192,6 +192,15 @@ func (s *AuthService) CompleteGoogleCallback(ctx context.Context, signedCookie, 
 	if !security.SecureEqual(payload.State, returnedState) {
 		return nil, domain.NewError(http.StatusForbidden, "OAUTH_STATE_MISMATCH", "การตรวจสอบความปลอดภัย OAuth ไม่ผ่าน", nil)
 	}
+	// Server-side one-time OAuth state consumption prevents callback replay even across multiple API instances
+	stateDigest := hex.EncodeToString(security.HashToken(s.cfg.SessionHMACKey, payload.State))
+	firstUse, err := s.sessions.ConsumeOAuthStateOnce(ctx, stateDigest, time.Now().UTC().Add(15*time.Minute))
+	if err != nil {
+		return nil, err
+	}
+	if !firstUse {
+		return nil, domain.NewError(http.StatusForbidden, "OAUTH_STATE_REPLAYED", "คำขอเข้าสู่ระบบนี้ถูกใช้งานไปแล้ว กรุณากดเข้าสู่ระบบใหม่อีกครั้ง", nil)
+	}
 
 	info, err := s.google.ExchangeAndVerify(ctx, code, payload.RedirectURI, payload.Verifier, payload.Nonce)
 	if err != nil {
@@ -214,7 +223,7 @@ func (s *AuthService) CompleteGoogleCallback(ctx context.Context, signedCookie, 
 		return nil, err
 	}
 
-	// Look up student roster & linked council record when logging in with <student_id>@school.edu
+	// Look up student roster & linked council record when logging in with <student_id>@example.edu
 	var normStudentID string
 	var rosterStudent *domain.SchoolStudent
 	var councilByID *domain.User
@@ -232,12 +241,12 @@ func (s *AuthService) CompleteGoogleCallback(ctx context.Context, signedCookie, 
 
 	if !isAdminPortal {
 		// STRICT PUBLIC PORTAL POLICY (gallery.example.org):
-		// ONLY @school.edu school accounts are allowed on the public gallery.
+		// ONLY @example.edu school accounts are allowed on the public gallery.
 		if !isSchoolAccount {
 			_ = s.audits.Insert(ctx, nil, info.Email, "auth.login_denied_public_non_school", "user", info.Email,
 				map[string]any{"hd": info.HostedDomain}, ip, reqID)
 			return nil, domain.NewError(http.StatusForbidden, "PUBLIC_SCHOOL_EMAIL_ONLY",
-				"หน้าแกลเลอรี่หลักอนุญาตให้เข้าสู่ระบบด้วยอีเมลโรงเรียน (@school.edu) เท่านั้น", nil)
+				"หน้าแกลเลอรี่หลักอนุญาตให้เข้าสู่ระบบด้วยอีเมลโรงเรียน (@example.edu) เท่านั้น", nil)
 		}
 
 		allowed = true
@@ -276,7 +285,7 @@ func (s *AuthService) CompleteGoogleCallback(ctx context.Context, signedCookie, 
 			_ = s.audits.Insert(ctx, nil, info.Email, "auth.login_denied_admin_portal", "user", info.Email,
 				map[string]any{"hd": info.HostedDomain}, ip, reqID)
 			return nil, domain.NewError(http.StatusForbidden, "ADMIN_ACCESS_DENIED",
-				"บัญชีนี้ไม่มีสิทธิ์เข้าถึงระบบหลังบ้านสภานักเรียน กรุณาใช้อีเมลที่ลงทะเบียนไว้กับสภาฝ่าย IT", nil)
+				"บัญชีนี้ไม่มีสิทธิ์เข้าถึงระบบหลังบ้านสภานักเรียน กรุณาใช้อีเมลที่ลงทะเบียนไว้กับผู้ดูแลระบบ", nil)
 		}
 	}
 
@@ -289,7 +298,7 @@ func (s *AuthService) CompleteGoogleCallback(ctx context.Context, signedCookie, 
 		_ = s.audits.Insert(ctx, &existing.ID, info.Email, "auth.google_sub_mismatch", "user", existing.ID.String(),
 			map[string]any{"reason": "bound_subject_mismatch"}, ip, reqID)
 		return nil, domain.NewError(http.StatusForbidden, "ACCOUNT_IDENTITY_MISMATCH",
-			"ข้อมูลยืนยันตัวตน Google ของอีเมลนี้ไม่ตรงกับบัญชีเดิมในระบบ กรุณาติดต่อสภาฝ่าย IT เพื่อตรวจสอบ", nil)
+			"ข้อมูลยืนยันตัวตน Google ของอีเมลนี้ไม่ตรงกับบัญชีเดิมในระบบ กรุณาติดต่อผู้ดูแลระบบ เพื่อตรวจสอบ", nil)
 	}
 
 	// Build rich profile from council record + school student roster
@@ -428,6 +437,24 @@ func (s *AuthService) VerifyCSRF(sess *domain.Session, headerToken string) bool 
 	}
 	candidateHash := security.HashToken(s.cfg.CSRFHMACKey, headerToken)
 	return security.SecureEqualBytes(sess.CSRFSecretHash, candidateHash)
+}
+
+// InvalidateUserSessions immediately evicts all cached session snapshots for a user
+// (called when an admin updates a user's role or deactivates an account).
+func (s *AuthService) InvalidateUserSessions(userID uuid.UUID) {
+	s.cacheMu.Lock()
+	for k, v := range s.sessionCache {
+		if v.user.ID == userID || v.sess.UserID == userID {
+			delete(s.sessionCache, k)
+		}
+	}
+	s.cacheMu.Unlock()
+}
+
+// RevokeUserSessions revokes all active DB sessions for a user and immediately evicts in-memory cache entries.
+func (s *AuthService) RevokeUserSessions(ctx context.Context, userID uuid.UUID) error {
+	s.InvalidateUserSessions(userID)
+	return s.sessions.RevokeByUser(ctx, userID)
 }
 
 func (s *AuthService) Logout(ctx context.Context, sessionID uuid.UUID, actor *domain.User, ip, reqID string) error {

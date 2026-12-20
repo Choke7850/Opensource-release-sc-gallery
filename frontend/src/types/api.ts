@@ -12,6 +12,7 @@
  *   GitHub: https://github.com/Choke7850
  * ==============================================================================
  */
+
 export type UserRole = "student" | "photographer" | "admin" | "super_admin";
 
 export function isAdminRole(role?: UserRole): boolean {
@@ -24,8 +25,7 @@ export function isStaffRole(role?: UserRole): boolean {
 
 export function canUseMonitorMode(user?: User | null): boolean {
   if (!user) return false;
-  if (user.is_monitor_account) return true;
-  return user.email.trim().toLowerCase() === "council@example.org";
+  return Boolean(user.is_monitor_account);
 }
 
 /** True ONLY when the council monitor account currently has Monitor Mode switched ON. */
@@ -740,11 +740,13 @@ export interface IssueReportAttachment {
 export interface IssueReport {
   id: string;
   ticket_code: string;
+  tracking_token?: string;
   source: IssueReportSource;
   urgency: IssueReportUrgency;
   category: string;
   title: string;
   description: string;
+  technical_details?: string;
   attachment_note: string;
   page_url: string;
   error_fingerprint?: string;
@@ -763,6 +765,19 @@ export interface IssueReport {
   created_at: string;
   updated_at: string;
   attachments: IssueReportAttachment[];
+}
+
+export interface IssueReportTrackingView {
+  ticket_code: string;
+  urgency: IssueReportUrgency;
+  category: string;
+  title: string;
+  status: IssueReportStatus;
+  admin_note: string;
+  attachment_count: number;
+  resolved_at?: string;
+  created_at: string;
+  updated_at: string;
 }
 
 export interface IssueReportSummaryStats {

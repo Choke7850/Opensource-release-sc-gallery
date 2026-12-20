@@ -87,7 +87,27 @@ func (r *SessionRepo) Revoke(ctx context.Context, sessionID uuid.UUID) error {
 	return err
 }
 
+func (r *SessionRepo) RevokeByUser(ctx context.Context, userID uuid.UUID) error {
+	_, err := r.pool.Exec(ctx, `UPDATE sessions SET revoked_at = NOW() WHERE user_id = $1 AND revoked_at IS NULL`, userID)
+	return err
+}
+
+// ConsumeOAuthStateOnce atomically records an OAuth state digest as consumed (one-time use across all API instances).
+// Returns true if this is the first consumption, or false if the state was already replayed.
+func (r *SessionRepo) ConsumeOAuthStateOnce(ctx context.Context, stateHash string, expiresAt time.Time) (bool, error) {
+	tag, err := r.pool.Exec(ctx, `
+		INSERT INTO oauth_consumed_states (state_hash, expires_at)
+		VALUES ($1, $2)
+		ON CONFLICT (state_hash) DO NOTHING
+	`, stateHash, expiresAt)
+	if err != nil {
+		return false, err
+	}
+	return tag.RowsAffected() == 1, nil
+}
+
 func (r *SessionRepo) PurgeExpired(ctx context.Context) (int64, error) {
+	_, _ = r.pool.Exec(ctx, `DELETE FROM oauth_consumed_states WHERE expires_at < NOW()`)
 	tag, err := r.pool.Exec(ctx, `DELETE FROM sessions WHERE expires_at < NOW() - INTERVAL '7 days' OR (revoked_at IS NOT NULL AND revoked_at < NOW() - INTERVAL '7 days')`)
 	if err != nil {
 		return 0, err

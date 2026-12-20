@@ -1,6 +1,6 @@
 # `backend/migrations/`
 
-> **Overview:** Ordered, embedded SQL schema migrations (`000001` through `000018`) automatically applied on startup, covering users, sessions, events, albums, photos, jobs, takedowns, announcements, notifications, likes/favorites, event drop alerts, 90-day activity logs, and AI face embeddings.
+> **Overview:** Ordered, embedded SQL schema migrations (`000001` through `000031`) automatically applied on startup, covering users, sessions, one-time OAuth states, events, albums, photos, jobs, takedowns, guest-trackable issue reports & DB-backed video sessions, announcements, notifications, likes/favorites, event drop alerts, 90-day activity logs, AI face embeddings & 3-angle profiles, Vision AI 300+ taxonomy, external submissions, single-copy per-album dedup, SSD hot cache, Rewards / For-You engine, and exact `pg_trgm` GIN search indexes.
 
 ## Files & Detailed Responsibilities
 
@@ -27,6 +27,16 @@
 | [`000019_face_security_and_limits.up.sql`](./000019_face_security_and_limits.up.sql) | PostgreSQL schema/migration (50 lines). Modifies/creates: `user_face_security`, `user_face_change_logs`, `idx_user_face_change_logs_user_time`. |
 | [`000020_create_issue_reports.up.sql`](./000020_create_issue_reports.up.sql) | PostgreSQL schema/migration (68 lines). Modifies/creates: `issue_reports`, `idx_issue_reports_status_created`, `idx_issue_reports_source_urgency`, `idx_issue_reports_fingerprint_recent`, `issue_report_attachments`, `idx_issue_report_attachments_report_id`. |
 | [`000021_create_photo_vision_ai.up.sql`](./000021_create_photo_vision_ai.up.sql) | PostgreSQL schema/migration (39 lines). Modifies/creates: `photo_vision_index`, `idx_photo_vision_category`, `idx_photo_vision_status_updated`. |
+| [`000022_add_user_notification_preferences.up.sql`](./000022_add_user_notification_preferences.up.sql) | Adds per-user email & browser notification preference columns to `users`. |
+| [`000023_create_external_submissions.up.sql`](./000023_create_external_submissions.up.sql) | Creates `external_upload_links`, `external_submissions`, and external credit attribution columns on `photos`. |
+| [`000024_auto_like_downloads_and_monitor_cleanup.up.sql`](./000024_auto_like_downloads_and_monitor_cleanup.up.sql) | Backfills automatic likes on downloaded photos and adds persistent Monitor Mode controls. |
+| [`000025_phase1_per_album_dedup_views_and_defaults.up.sql`](./000025_phase1_per_album_dedup_views_and_defaults.up.sql) | Switches SHA-256 deduplication to per-album (`idx_photos_album_file_hash`) with single-copy canonical path indexes, adds `photos.view_count`, and defaults logged-in notifications ON. |
+| [`000026_smart_ssd_hot_cache.up.sql`](./000026_smart_ssd_hot_cache.up.sql) | Creates `media_hot_cache` tracking access heat, SSD/HDD residency, and 30/90-day eviction timestamps. |
+| [`000027_phase3_granular_ai_vision.up.sql`](./000027_phase3_granular_ai_vision.up.sql) | Extends `photo_vision_index` with `taxonomy_version`, `category_group`, `is_auto_discovered`, `primary_confidence`, and `ai_vision_categories`. |
+| [`000028_phase4_face_multi_angle_and_dev_mode.up.sql`](./000028_phase4_face_multi_angle_and_dev_mode.up.sql) | Adds 3-angle face enrollment columns (`angle_embeddings_json`, `angles_count`), `user_face_named_profiles`, and `face_dev_mode_enabled` setting. |
+| [`000029_phase6_rewards_and_for_you.up.sql`](./000029_phase6_rewards_and_for_you.up.sql) | Creates `user_activity_counters`, `user_reward_unlocks`, and `user_feed_affinity` with canonical backfill from `photo_likes` / `photo_favorites`. |
+| [`000030_trgm_search_indexes.up.sql`](./000030_trgm_search_indexes.up.sql) | Enables `pg_trgm`, adds stored `photo_vision_index.search_blob`, and creates 5 exact GIN trigram indexes (`idx_pvi_search_blob_trgm`, `idx_photos_short_code_trgm`, `idx_photos_camera_model_trgm`, `idx_albums_title_trgm`, `idx_events_title_trgm`). |
+| [`000031_hardening_tracking_oauth_and_zip.up.sql`](./000031_hardening_tracking_oauth_and_zip.up.sql) | Creates `oauth_consumed_states` for one-time server-side OAuth replay prevention, adds `tracking_token_hash` & `technical_details` to `issue_reports`, and creates persistent `report_video_sessions` for restart/multi-instance safe video chunk uploads. |
 | [`embed.go`](./embed.go) | Go source (24 lines). |
 
 ---

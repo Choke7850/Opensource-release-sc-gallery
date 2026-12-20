@@ -17,6 +17,9 @@ package service
 import (
 	"archive/zip"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -261,7 +264,7 @@ func (s *ZIPUploadService) InitSession(ctx context.Context, actor *domain.User, 
 	return &InitZIPResponse{Session: created, Resumed: false}, nil
 }
 
-func (s *ZIPUploadService) UploadChunk(ctx context.Context, actor *domain.User, sessionID uuid.UUID, index int, body io.Reader) (*domain.ZIPUploadSession, error) {
+func (s *ZIPUploadService) UploadChunk(ctx context.Context, actor *domain.User, sessionID uuid.UUID, index int, body io.Reader, expectedSHA256 ...string) (*domain.ZIPUploadSession, error) {
 	if actor == nil || actor.Role != domain.RoleSuperAdmin {
 		return nil, domain.NewError(http.StatusForbidden, "SUPER_ADMIN_ONLY", "เฉพาะแอดมินระดับสูงเท่านั้น", nil)
 	}
@@ -300,7 +303,8 @@ func (s *ZIPUploadService) UploadChunk(ctx context.Context, actor *domain.User, 
 		_ = os.Remove(tmpPath)
 	}
 
-	limited := io.LimitReader(body, expLen+1)
+	chunkHasher := sha256.New()
+	limited := io.TeeReader(io.LimitReader(body, expLen+1), chunkHasher)
 	written, copyErr := io.CopyBuffer(f, limited, make([]byte, 512*1024))
 	if copyErr != nil {
 		cleanupTmp()
@@ -310,6 +314,15 @@ func (s *ZIPUploadService) UploadChunk(ctx context.Context, actor *domain.User, 
 		cleanupTmp()
 		return nil, domain.NewError(http.StatusBadRequest, "CHUNK_SIZE_MISMATCH",
 			fmt.Sprintf("ขนาดชิ้นส่วน #%d ไม่ครบ (ได้รับ %d / คาดหวัง %d ไบต์)", index+1, written, expLen), nil)
+	}
+	actualHex := hex.EncodeToString(chunkHasher.Sum(nil))
+	if len(expectedSHA256) > 0 {
+		expHex := strings.ToLower(strings.TrimSpace(expectedSHA256[0]))
+		if expHex != "" && !security.SecureEqual(actualHex, expHex) {
+			cleanupTmp()
+			return nil, domain.NewError(http.StatusBadRequest, "CHUNK_HASH_MISMATCH",
+				fmt.Sprintf("แฮช SHA-256 ของชิ้นส่วน #%d ไม่ตรงกัน (ข้อมูลอาจเสียหายระหว่างส่ง)", index+1), nil)
+		}
 	}
 	if err := f.Sync(); err != nil {
 		cleanupTmp()
@@ -323,6 +336,8 @@ func (s *ZIPUploadService) UploadChunk(ctx context.Context, actor *domain.User, 
 		_ = os.Remove(tmpPath)
 		return nil, fmt.Errorf("rename zip chunk: %w", err)
 	}
+	// Persist per-chunk SHA-256 sidecar so assembly verifies every chunk before building archive.zip
+	_ = os.WriteFile(partPath+".sha256", []byte(actualHex), 0o640)
 
 	return s.repo.RecordChunkUploaded(ctx, sess.ID, index, written)
 }
@@ -365,20 +380,23 @@ func (s *ZIPUploadService) CompleteSession(ctx context.Context, actor *domain.Us
 			map[string]any{"missing_chunks": missing})
 	}
 
-	s.mu.Lock()
-	if s.activeOp[sess.ID] {
-		s.mu.Unlock()
-		return sess, nil
-	}
-	s.activeOp[sess.ID] = true
-	s.mu.Unlock()
-
-	if err := s.repo.UpdateProgress(ctx, sess.ID, domain.ZIPStatusAssembling, 0, 0, 0, 0, "", false); err != nil {
-		s.mu.Lock()
-		delete(s.activeOp, sess.ID)
-		s.mu.Unlock()
+	// Multi-instance safe atomic DB transition (UPDATE ... WHERE status = 'uploading')
+	claimed, err := s.repo.ClaimForAssembly(ctx, sess.ID)
+	if err != nil {
 		return nil, err
 	}
+	if !claimed {
+		// Another request or API replica already claimed this session for assembly
+		latest, _ := s.repo.FindByID(ctx, sess.ID)
+		if latest != nil {
+			return latest, nil
+		}
+		return sess, nil
+	}
+
+	s.mu.Lock()
+	s.activeOp[sess.ID] = true
+	s.mu.Unlock()
 	sess.Status = domain.ZIPStatusAssembling
 
 	// Clone actor snapshot for async extraction goroutine
@@ -435,14 +453,27 @@ func (s *ZIPUploadService) assembleAndExtractAsync(actor *domain.User, sess *dom
 			_ = s.repo.UpdateProgress(ctx, sess.ID, domain.ZIPStatusFailed, 0, 0, 0, 0, fmt.Sprintf("เปิดชิ้นส่วน #%d ไม่สำเร็จ", i+1), true)
 			return
 		}
-		_, copyErr := io.CopyBuffer(outFile, inFile, buf)
+		asmHasher := sha256.New()
+		_, copyErr := io.CopyBuffer(outFile, io.TeeReader(inFile, asmHasher), buf)
 		_ = inFile.Close()
 		if copyErr != nil {
 			_ = outFile.Close()
 			_ = s.repo.UpdateProgress(ctx, sess.ID, domain.ZIPStatusFailed, 0, 0, 0, 0, "เกิดข้อผิดพลาดระหว่างรวมชิ้นส่วน .ZIP", true)
 			return
 		}
+		// Verify chunk SHA-256 sidecar integrity during assembly
+		if rawSidecar, sErr := os.ReadFile(cp + ".sha256"); sErr == nil {
+			expSidecar := strings.TrimSpace(string(rawSidecar))
+			gotSidecar := hex.EncodeToString(asmHasher.Sum(nil))
+			if expSidecar != "" && !security.SecureEqual(gotSidecar, expSidecar) {
+				_ = outFile.Close()
+				_ = s.repo.UpdateProgress(ctx, sess.ID, domain.ZIPStatusFailed, 0, 0, 0, 0,
+					fmt.Sprintf("ตรวจพบข้อมูลชิ้นส่วน #%d เสียหาย (SHA-256 ไม่ตรงกัน) กรุณาอัปโหลดใหม่", i+1), true)
+				return
+			}
+		}
 		_ = os.Remove(cp)
+		_ = os.Remove(cp + ".sha256")
 	}
 	if err := outFile.Close(); err != nil {
 		_ = s.repo.UpdateProgress(ctx, sess.ID, domain.ZIPStatusFailed, 0, 0, 0, 0, "ไม่สามารถปิดไฟล์รวม .ZIP ได้", true)
@@ -525,14 +556,50 @@ func (s *ZIPUploadService) assembleAndExtractAsync(actor *domain.User, sess *dom
 		if remainingBudget < maxEntryRead {
 			maxEntryRead = remainingBudget
 		}
-		counting := &countingReader{r: io.LimitReader(rc, maxEntryRead)}
+		// Verify ZIP entry CRC-32 integrity by reading the entry completely to EOF into a verified temp file
+		// BEFORE enqueuing into the worker pipeline (archive/zip validates CRC-32 on EOF).
+		entryTmpPath := filepath.Join(dir, fmt.Sprintf("entry_%05d.tmp", idx))
+		entryOut, eErr := os.OpenFile(entryTmpPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o640)
+		if eErr != nil {
+			_ = rc.Close()
+			failed++
+			continue
+		}
+		writtenEntry, crcErr := io.CopyBuffer(entryOut, io.LimitReader(rc, maxEntryRead), buf)
+		// Drain 1 extra byte to trigger archive/zip CRC-32 verification at true EOF
+		var trail [1]byte
+		if crcErr == nil {
+			_, trailErr := rc.Read(trail[:])
+			if trailErr != nil && !errors.Is(trailErr, io.EOF) {
+				crcErr = trailErr
+			}
+		}
+		_ = rc.Close()
+		_ = entryOut.Close()
+		actualExtracted += uint64(writtenEntry)
+
+		if crcErr != nil {
+			_ = os.Remove(entryTmpPath)
+			if errors.Is(crcErr, zip.ErrChecksum) {
+				s.log.Warn("zip_entry_crc_checksum_failed", "session_id", sess.ID.String(), "entry", zf.Name)
+			}
+			failed++
+			continue
+		}
+
+		verifiedReader, rErr := os.Open(entryTmpPath)
+		if rErr != nil {
+			_ = os.Remove(entryTmpPath)
+			failed++
+			continue
+		}
 		baseName := filepath.Base(strings.ReplaceAll(zf.Name, "\\", "/"))
 		_, upErr := s.opsSvc.ReceivePhotoUpload(
 			ctx, actor, sess.EventID, sess.AlbumID, sess.PhotographerID,
-			baseName, counting, clientIP, reqID,
+			baseName, verifiedReader, clientIP, reqID,
 		)
-		_ = rc.Close()
-		actualExtracted += uint64(counting.n)
+		_ = verifiedReader.Close()
+		_ = os.Remove(entryTmpPath)
 
 		if upErr != nil {
 			if ae, ok := domain.AsAppError(upErr); ok && (ae.Code == "UNSUPPORTED_FILE_TYPE" || ae.Code == "UPLOAD_TOO_LARGE" || ae.Code == "INVALID_UPLOAD_FILE") {

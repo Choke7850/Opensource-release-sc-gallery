@@ -23,10 +23,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"syscall"
 
 	"github.com/google/uuid"
-	"github.com/Choke7850/sc-gallery-oss/internal/domain"
 	"github.com/Choke7850/sc-gallery-oss/internal/security"
 )
 
@@ -458,20 +456,4 @@ func (fs *TieredFS) RemoveSubmissionFiles(stagingRel, thumbRel string) {
 			_ = os.Remove(p)
 		}
 	}
-}
-
-// StatDiskUsage reports free/total/used bytes for a mounted Linux directory inside Docker.
-func StatDiskUsage(path string) domain.DiskUsage {
-	du := domain.DiskUsage{Path: path}
-	var st syscall.Statfs_t
-	if err := syscall.Statfs(path, &st); err != nil {
-		return du
-	}
-	bsize := uint64(st.Bsize)
-	du.TotalBytes = st.Blocks * bsize
-	du.FreeBytes = st.Bavail * bsize
-	if du.TotalBytes >= du.FreeBytes {
-		du.UsedBytes = du.TotalBytes - du.FreeBytes
-	}
-	return du
 }

@@ -36,22 +36,29 @@ func NewIssueReportRepo(pool *pgxpool.Pool) *IssueReportRepo {
 }
 
 type CreateIssueReportInput struct {
-	ID               uuid.UUID
-	TicketCode       string
-	Source           domain.IssueReportSource
-	Urgency          domain.IssueReportUrgency
-	Category         string
-	Title            string
-	Description      string
-	AttachmentNote   string
-	PageURL          string
-	ErrorFingerprint string
-	ErrorStack       string
-	ReporterUserID   *uuid.UUID
-	ReporterName     string
-	ReporterEmail    string
-	ReporterIP       string
-	UserAgent        string
+	ID                uuid.UUID
+	TicketCode        string
+	TrackingTokenHash string
+	Source            domain.IssueReportSource
+	Urgency           domain.IssueReportUrgency
+	Category          string
+	Title             string
+	Description       string
+	TechnicalDetails  string
+	AttachmentNote    string
+	PageURL           string
+	ErrorFingerprint  string
+	ErrorStack        string
+	ReporterUserID    *uuid.UUID
+	ReporterName      string
+	ReporterEmail     string
+	ReporterIP        string
+	UserAgent         string
+}
+
+type IssueReportTrackingRecord struct {
+	TrackingTokenHash string
+	View              domain.IssueReportTrackingView
 }
 
 type CreateAttachmentInput struct {
@@ -73,25 +80,25 @@ func (r *IssueReportRepo) Create(ctx context.Context, in CreateIssueReportInput,
 
 	const qRep = `
 		INSERT INTO issue_reports (
-			id, ticket_code, source, urgency, category, title, description, attachment_note,
+			id, ticket_code, tracking_token_hash, source, urgency, category, title, description, technical_details, attachment_note,
 			page_url, error_fingerprint, error_stack, status,
 			reporter_user_id, reporter_name, reporter_email, reporter_ip, user_agent
 		)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, 'open', $12, $13, $14, $15, $16)
-		RETURNING id, ticket_code, source, urgency, category, title, description, attachment_note,
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, 'open', $14, $15, $16, $17, $18)
+		RETURNING id, ticket_code, source, urgency, category, title, description, technical_details, attachment_note,
 		          page_url, error_fingerprint, error_stack, status,
 		          reporter_user_id, reporter_name, reporter_email, reporter_ip, user_agent,
 		          admin_note, resolved_by, resolved_at, occurrence_count, last_occurred_at, created_at, updated_at`
 
 	var rep domain.IssueReport
 	if err := tx.QueryRow(ctx, qRep,
-		in.ID, in.TicketCode, string(in.Source), string(in.Urgency), in.Category,
-		in.Title, in.Description, in.AttachmentNote,
+		in.ID, in.TicketCode, in.TrackingTokenHash, string(in.Source), string(in.Urgency), in.Category,
+		in.Title, in.Description, in.TechnicalDetails, in.AttachmentNote,
 		in.PageURL, in.ErrorFingerprint, in.ErrorStack,
 		in.ReporterUserID, in.ReporterName, in.ReporterEmail, in.ReporterIP, in.UserAgent,
 	).Scan(
 		&rep.ID, &rep.TicketCode, &rep.Source, &rep.Urgency, &rep.Category,
-		&rep.Title, &rep.Description, &rep.AttachmentNote,
+		&rep.Title, &rep.Description, &rep.TechnicalDetails, &rep.AttachmentNote,
 		&rep.PageURL, &rep.ErrorFingerprint, &rep.ErrorStack, &rep.Status,
 		&rep.ReporterUserID, &rep.ReporterName, &rep.ReporterEmail, &rep.ReporterIP, &rep.UserAgent,
 		&rep.AdminNote, &rep.ResolvedBy, &rep.ResolvedAt, &rep.OccurrenceCount, &rep.LastOccurredAt, &rep.CreatedAt, &rep.UpdatedAt,
@@ -148,7 +155,7 @@ func (r *IssueReportRepo) IncrementRecentAutoByFingerprint(ctx context.Context, 
 			ORDER BY last_occurred_at DESC
 			LIMIT 1
 		)
-		RETURNING id, ticket_code, source, urgency, category, title, description, attachment_note,
+		RETURNING id, ticket_code, source, urgency, category, title, description, technical_details, attachment_note,
 		          page_url, error_fingerprint, error_stack, status,
 		          reporter_user_id, reporter_name, reporter_email, reporter_ip, user_agent,
 		          admin_note, resolved_by, resolved_at, occurrence_count, last_occurred_at, created_at, updated_at`
@@ -156,7 +163,7 @@ func (r *IssueReportRepo) IncrementRecentAutoByFingerprint(ctx context.Context, 
 	var rep domain.IssueReport
 	err := r.pool.QueryRow(ctx, q, fingerprint).Scan(
 		&rep.ID, &rep.TicketCode, &rep.Source, &rep.Urgency, &rep.Category,
-		&rep.Title, &rep.Description, &rep.AttachmentNote,
+		&rep.Title, &rep.Description, &rep.TechnicalDetails, &rep.AttachmentNote,
 		&rep.PageURL, &rep.ErrorFingerprint, &rep.ErrorStack, &rep.Status,
 		&rep.ReporterUserID, &rep.ReporterName, &rep.ReporterEmail, &rep.ReporterIP, &rep.UserAgent,
 		&rep.AdminNote, &rep.ResolvedBy, &rep.ResolvedAt, &rep.OccurrenceCount, &rep.LastOccurredAt, &rep.CreatedAt, &rep.UpdatedAt,
@@ -222,7 +229,7 @@ func (r *IssueReportRepo) ListAdmin(ctx context.Context, status, source, urgency
 	args = append(args, limit)
 
 	query := fmt.Sprintf(`
-		SELECT id, ticket_code, source, urgency, category, title, description, attachment_note,
+		SELECT id, ticket_code, source, urgency, category, title, description, technical_details, attachment_note,
 		       page_url, error_fingerprint, error_stack, status,
 		       reporter_user_id, reporter_name, reporter_email, reporter_ip, user_agent,
 		       admin_note, resolved_by, resolved_at, occurrence_count, last_occurred_at, created_at, updated_at
@@ -248,7 +255,7 @@ func (r *IssueReportRepo) ListAdmin(ctx context.Context, status, source, urgency
 		var rep domain.IssueReport
 		if err := rows.Scan(
 			&rep.ID, &rep.TicketCode, &rep.Source, &rep.Urgency, &rep.Category,
-			&rep.Title, &rep.Description, &rep.AttachmentNote,
+			&rep.Title, &rep.Description, &rep.TechnicalDetails, &rep.AttachmentNote,
 			&rep.PageURL, &rep.ErrorFingerprint, &rep.ErrorStack, &rep.Status,
 			&rep.ReporterUserID, &rep.ReporterName, &rep.ReporterEmail, &rep.ReporterIP, &rep.UserAgent,
 			&rep.AdminNote, &rep.ResolvedBy, &rep.ResolvedAt, &rep.OccurrenceCount, &rep.LastOccurredAt, &rep.CreatedAt, &rep.UpdatedAt,
@@ -307,7 +314,7 @@ func (r *IssueReportRepo) UpdateAdminStatus(ctx context.Context, reportID uuid.U
 		    resolved_at = $5,
 		    updated_at = NOW()
 		WHERE id = $1
-		RETURNING id, ticket_code, source, urgency, category, title, description, attachment_note,
+		RETURNING id, ticket_code, source, urgency, category, title, description, technical_details, attachment_note,
 		          page_url, error_fingerprint, error_stack, status,
 		          reporter_user_id, reporter_name, reporter_email, reporter_ip, user_agent,
 		          admin_note, resolved_by, resolved_at, occurrence_count, last_occurred_at, created_at, updated_at`
@@ -315,7 +322,7 @@ func (r *IssueReportRepo) UpdateAdminStatus(ctx context.Context, reportID uuid.U
 	var rep domain.IssueReport
 	err := r.pool.QueryRow(ctx, q, reportID, string(status), strings.TrimSpace(adminNote), resolvedBy, resolvedAt).Scan(
 		&rep.ID, &rep.TicketCode, &rep.Source, &rep.Urgency, &rep.Category,
-		&rep.Title, &rep.Description, &rep.AttachmentNote,
+		&rep.Title, &rep.Description, &rep.TechnicalDetails, &rep.AttachmentNote,
 		&rep.PageURL, &rep.ErrorFingerprint, &rep.ErrorStack, &rep.Status,
 		&rep.ReporterUserID, &rep.ReporterName, &rep.ReporterEmail, &rep.ReporterIP, &rep.UserAgent,
 		&rep.AdminNote, &rep.ResolvedBy, &rep.ResolvedAt, &rep.OccurrenceCount, &rep.LastOccurredAt, &rep.CreatedAt, &rep.UpdatedAt,
@@ -346,4 +353,174 @@ func (r *IssueReportRepo) FindAttachment(ctx context.Context, reportID, attID uu
 		return nil, err
 	}
 	return &a, nil
+}
+
+// FindByTicketCodeForTracking returns the hashed guest tracking token and a PII-free status view.
+func (r *IssueReportRepo) FindByTicketCodeForTracking(ctx context.Context, ticketCode string) (*IssueReportTrackingRecord, error) {
+	const q = `
+		SELECT r.tracking_token_hash, r.ticket_code, r.urgency, r.category, r.title, r.status,
+		       r.admin_note, r.resolved_at, r.created_at, r.updated_at,
+		       (SELECT COUNT(*)::int FROM issue_report_attachments a WHERE a.report_id = r.id) AS att_count
+		FROM issue_reports r
+		WHERE r.ticket_code = $1 AND r.source = 'manual'
+		LIMIT 1`
+	var rec IssueReportTrackingRecord
+	err := r.pool.QueryRow(ctx, q, ticketCode).Scan(
+		&rec.TrackingTokenHash,
+		&rec.View.TicketCode,
+		&rec.View.Urgency,
+		&rec.View.Category,
+		&rec.View.Title,
+		&rec.View.Status,
+		&rec.View.AdminNote,
+		&rec.View.ResolvedAt,
+		&rec.View.CreatedAt,
+		&rec.View.UpdatedAt,
+		&rec.View.AttachmentCount,
+	)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &rec, nil
+}
+
+// --- Persistent DB-Backed Chunked Video Report Sessions ---
+
+func (r *IssueReportRepo) CreateVideoSession(ctx context.Context, s *domain.ReportVideoSession) error {
+	const q = `
+		INSERT INTO report_video_sessions (
+			id, user_id, original_name, total_size, total_chunks, chunk_size,
+			duration_sec, uploaded_chunks, completed, final_abs_path, detected_mime, detected_ext
+		)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, '{}', FALSE, '', $8, '')`
+	_, err := r.pool.Exec(ctx, q,
+		s.ID, s.UserID, s.OriginalName, s.TotalSize, s.TotalChunks, s.ChunkSize, s.DurationSec, s.DetectedMime,
+	)
+	return err
+}
+
+func (r *IssueReportRepo) FindVideoSession(ctx context.Context, id uuid.UUID) (*domain.ReportVideoSession, error) {
+	const q = `
+		SELECT id, user_id, original_name, total_size, total_chunks, chunk_size,
+		       duration_sec, uploaded_chunks, completed, final_abs_path, detected_mime, detected_ext,
+		       created_at, updated_at
+		FROM report_video_sessions
+		WHERE id = $1`
+	var s domain.ReportVideoSession
+	err := r.pool.QueryRow(ctx, q, id).Scan(
+		&s.ID, &s.UserID, &s.OriginalName, &s.TotalSize, &s.TotalChunks, &s.ChunkSize,
+		&s.DurationSec, &s.UploadedChunks, &s.Completed, &s.FinalAbsPath, &s.DetectedMime, &s.DetectedExt,
+		&s.CreatedAt, &s.UpdatedAt,
+	)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &s, nil
+}
+
+func (r *IssueReportRepo) CountVideoSessions(ctx context.Context, userID uuid.UUID) (globalCount int, userCount int, err error) {
+	const q = `
+		SELECT COUNT(*)::int,
+		       COUNT(*) FILTER (WHERE user_id = $1)::int
+		FROM report_video_sessions`
+	err = r.pool.QueryRow(ctx, q, userID).Scan(&globalCount, &userCount)
+	return globalCount, userCount, err
+}
+
+func (r *IssueReportRepo) RecordVideoChunkUploaded(ctx context.Context, id uuid.UUID, index int) error {
+	const q = `
+		UPDATE report_video_sessions
+		SET uploaded_chunks = CASE
+				WHEN NOT ($2 = ANY(uploaded_chunks)) THEN array_append(uploaded_chunks, $2)
+				ELSE uploaded_chunks
+			END,
+		    updated_at = NOW()
+		WHERE id = $1 AND completed = FALSE`
+	_, err := r.pool.Exec(ctx, q, id, index)
+	return err
+}
+
+func (r *IssueReportRepo) MarkVideoSessionCompleted(ctx context.Context, id uuid.UUID, finalPath, mimeType, ext string, totalSize int64) error {
+	const q = `
+		UPDATE report_video_sessions
+		SET completed = TRUE,
+		    final_abs_path = $2,
+		    detected_mime = $3,
+		    detected_ext = $4,
+		    total_size = $5,
+		    updated_at = NOW()
+		WHERE id = $1`
+	_, err := r.pool.Exec(ctx, q, id, finalPath, mimeType, ext, totalSize)
+	return err
+}
+
+// ConsumeReadyVideoSession atomically claims and removes a completed video session for the owning user.
+func (r *IssueReportRepo) ConsumeReadyVideoSession(ctx context.Context, id uuid.UUID, userID uuid.UUID) (*domain.ReportVideoSession, error) {
+	const q = `
+		DELETE FROM report_video_sessions
+		WHERE id = $1 AND user_id = $2 AND completed = TRUE
+		RETURNING id, user_id, original_name, total_size, total_chunks, chunk_size,
+		          duration_sec, uploaded_chunks, completed, final_abs_path, detected_mime, detected_ext,
+		          created_at, updated_at`
+	var s domain.ReportVideoSession
+	err := r.pool.QueryRow(ctx, q, id, userID).Scan(
+		&s.ID, &s.UserID, &s.OriginalName, &s.TotalSize, &s.TotalChunks, &s.ChunkSize,
+		&s.DurationSec, &s.UploadedChunks, &s.Completed, &s.FinalAbsPath, &s.DetectedMime, &s.DetectedExt,
+		&s.CreatedAt, &s.UpdatedAt,
+	)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &s, nil
+}
+
+func (r *IssueReportRepo) DeleteVideoSession(ctx context.Context, id uuid.UUID) error {
+	_, err := r.pool.Exec(ctx, `DELETE FROM report_video_sessions WHERE id = $1`, id)
+	return err
+}
+
+func (r *IssueReportRepo) PurgeExpiredVideoSessions(ctx context.Context, olderThan time.Time) ([]uuid.UUID, error) {
+	rows, err := r.pool.Query(ctx, `
+		DELETE FROM report_video_sessions
+		WHERE updated_at < $1
+		RETURNING id`, olderThan)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var ids []uuid.UUID
+	for rows.Next() {
+		var id uuid.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	return ids, rows.Err()
+}
+
+func (r *IssueReportRepo) ListActiveVideoSessionIDs(ctx context.Context) (map[uuid.UUID]struct{}, error) {
+	rows, err := r.pool.Query(ctx, `SELECT id FROM report_video_sessions`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make(map[uuid.UUID]struct{})
+	for rows.Next() {
+		var id uuid.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		out[id] = struct{}{}
+	}
+	return out, rows.Err()
 }

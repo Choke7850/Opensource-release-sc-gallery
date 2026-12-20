@@ -52,12 +52,16 @@ VISION_MODEL_NAME = os.environ.get("VISION_MODEL_NAME", "google/siglip-base-patc
 NSFW_MODEL_NAME = os.environ.get("NSFW_MODEL_NAME", "Falconsai/nsfw_image_detection")
 MAX_UPLOAD_BYTES = 15 * 1024 * 1024  # 15 MiB cap for selfie uploads
 MIN_DET_SCORE = float(os.environ.get("FACE_MIN_DET_SCORE", "0.52"))
+APP_ENV = os.environ.get("APP_ENV", "production").strip().lower()
 AI_INTERNAL_TOKEN = os.environ.get("AI_INTERNAL_TOKEN", "").strip()
 
 
 def _verify_internal_token(x_internal_ai_token: Optional[str] = Header(default=None, alias="X-Internal-AI-Token")) -> None:
     if not AI_INTERNAL_TOKEN:
-        return
+        # Fail-closed in production/staging so missing config NEVER disables internal AI auth silently
+        if APP_ENV in ("development", "dev", "test"):
+            return
+        raise HTTPException(status_code=503, detail="AI_INTERNAL_TOKEN is not configured")
     if not x_internal_ai_token or not hmac.compare_digest(x_internal_ai_token.encode("utf-8"), AI_INTERNAL_TOKEN.encode("utf-8")):
         raise HTTPException(status_code=403, detail="Forbidden")
 
@@ -726,7 +730,7 @@ def _load_preview_for_batch(item: VisionAnalyzeBatchItem):
 
 @app.post("/vision/analyze-batch", dependencies=[Depends(_verify_internal_token)])
 def vision_analyze_batch(req: VisionAnalyzeBatchRequest):
-    """High-throughput GPU FP16 batched SigLIP image analyzer (up to 32 photos per request, micro-batched at 16 to stay safely inside NVIDIA CUDA GPU 6GB VRAM)."""
+    """High-throughput GPU FP16 batched SigLIP image analyzer (up to 32 photos per request, micro-batched at 16 to stay safely inside RTX A2000 6GB VRAM)."""
     if not _vision_ready or _vision_model is None or _vision_processor is None or _vision_proto_matrix is None:
         raise HTTPException(status_code=503, detail="Vision AI model is still initializing")
     if not req.items:

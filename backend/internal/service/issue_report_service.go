@@ -20,9 +20,11 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
+	"math/big"
 	"mime/multipart"
 	"net/http"
 	"net/url"
@@ -33,6 +35,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/Choke7850/sc-gallery-oss/internal/config"
 	"github.com/Choke7850/sc-gallery-oss/internal/domain"
 	"github.com/Choke7850/sc-gallery-oss/internal/repository"
@@ -50,30 +53,14 @@ const (
 	MaxVideoSessionsGlobal    = 20
 )
 
-type videoUploadSession struct {
-	ID            uuid.UUID
-	UserID        uuid.UUID
-	Filename      string
-	MimeType      string
-	Ext           string
-	TotalSize     int64
-	DurationSec   float64
-	TotalChunks   int
-	UploadedSet   map[int]bool
-	Assembling    bool
-	Ready         bool
-	AssembledPath string
-	CreatedAt     time.Time
-}
-
 type IssueReportService struct {
 	cfg           *config.Config
 	repo          *repository.IssueReportRepo
 	audits        *repository.AuditRepo
 	notifs        *NotificationService
 	log           *slog.Logger
-	videoMu       sync.Mutex
-	videoSessions map[uuid.UUID]*videoUploadSession
+	assemblingMu  sync.Mutex
+	assemblingSet map[uuid.UUID]bool
 }
 
 func NewIssueReportService(
@@ -89,21 +76,37 @@ func NewIssueReportService(
 		audits:        audits,
 		notifs:        notifs,
 		log:           log,
-		videoSessions: make(map[uuid.UUID]*videoUploadSession),
+		assemblingSet: make(map[uuid.UUID]bool),
 	}
-	// Sweep orphaned video chunk directories left over from any previous restart
+	// Sweep orphaned video chunk directories that are no longer tracked in PostgreSQL
 	svc.sweepOrphanVideoChunkDirs()
 	go svc.runVideoCleanupLoop()
 	return svc
 }
 
 func (s *IssueReportService) sweepOrphanVideoChunkDirs() {
+	if s.repo == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+
+	cutoff := time.Now().UTC().Add(-2 * time.Hour)
+	if expiredIDs, err := s.repo.PurgeExpiredVideoSessions(ctx, cutoff); err == nil {
+		for _, id := range expiredIDs {
+			_ = os.RemoveAll(filepath.Join(s.videoChunkBaseDir(), id.String()))
+		}
+	}
+
+	activeIDs, err := s.repo.ListActiveVideoSessionIDs(ctx)
+	if err != nil {
+		return
+	}
 	base := s.videoChunkBaseDir()
 	entries, err := os.ReadDir(base)
 	if err != nil {
 		return
 	}
-	cutoff := time.Now().Add(-2 * time.Hour)
 	for _, ent := range entries {
 		if !ent.IsDir() {
 			continue
@@ -112,10 +115,8 @@ func (s *IssueReportService) sweepOrphanVideoChunkDirs() {
 		if err != nil {
 			continue
 		}
-		s.videoMu.Lock()
 		uid, parseErr := uuid.Parse(ent.Name())
-		_, active := s.videoSessions[uid]
-		s.videoMu.Unlock()
+		_, active := activeIDs[uid]
 		if parseErr != nil || (!active && info.ModTime().Before(cutoff)) {
 			_ = os.RemoveAll(filepath.Join(base, ent.Name()))
 		}
@@ -126,24 +127,22 @@ func (s *IssueReportService) runVideoCleanupLoop() {
 	ticker := time.NewTicker(30 * time.Minute)
 	defer ticker.Stop()
 	for range ticker.C {
-		s.videoMu.Lock()
-		s.purgeExpiredVideoSessionsLocked()
-		s.videoMu.Unlock()
 		s.sweepOrphanVideoChunkDirs()
 	}
 }
 
 type SubmitManualReportInput struct {
-	Urgency        string
-	Category       string
-	Title          string
-	Description    string
-	AttachmentNote string
-	PageURL        string
-	GuestName      string
-	VideoSessionID string
-	ImageFiles     []*multipart.FileHeader
-	VideoFile      *multipart.FileHeader
+	Urgency          string
+	Category         string
+	Title            string
+	Description      string
+	TechnicalDetails string
+	AttachmentNote   string
+	PageURL          string
+	GuestName        string
+	VideoSessionID   string
+	ImageFiles       []*multipart.FileHeader
+	VideoFile        *multipart.FileHeader
 }
 
 type SubmitAutoReportInput struct {
@@ -155,10 +154,80 @@ type SubmitAutoReportInput struct {
 	ErrorStack       string
 }
 
+// generateTicketCode creates a 48-bit (6-byte, 12 uppercase hex chars) collision-resistant ticket code.
 func generateTicketCode(prefix string) string {
-	b := make([]byte, 3)
+	b := make([]byte, 6)
 	_, _ = rand.Read(b)
 	return fmt.Sprintf("%s-%s", prefix, strings.ToUpper(hex.EncodeToString(b)))
+}
+
+const trackingTokenAlphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789" // 32 unambiguous chars (~60 bits for 12 chars)
+
+// GenerateTrackingToken creates a 12-character human-friendly secret token (~60 bits entropy)
+// formatted in groups of 4 (e.g., XXXX-XXXX-XXXX) for guest report status tracking.
+func GenerateTrackingToken() string {
+	max := big.NewInt(int64(len(trackingTokenAlphabet)))
+	raw := make([]byte, 12)
+	for i := 0; i < 12; i++ {
+		n, err := rand.Int(rand.Reader, max)
+		if err != nil {
+			raw[i] = trackingTokenAlphabet[0]
+			continue
+		}
+		raw[i] = trackingTokenAlphabet[n.Int64()]
+	}
+	return fmt.Sprintf("%s-%s-%s", string(raw[0:4]), string(raw[4:8]), string(raw[8:12]))
+}
+
+// HashTrackingToken normalizes a guest tracking token (case-insensitive, ignoring hyphens/spaces)
+// and returns its SHA-256 hex digest for storage and constant-time comparison.
+func HashTrackingToken(raw string) string {
+	cleaned := strings.ToUpper(strings.TrimSpace(raw))
+	cleaned = strings.ReplaceAll(cleaned, "-", "")
+	cleaned = strings.ReplaceAll(cleaned, " ", "")
+	if cleaned == "" {
+		return ""
+	}
+	sum := sha256.Sum256([]byte("scphoto-report-track-v1|" + cleaned))
+	return hex.EncodeToString(sum[:])
+}
+
+func isPgUniqueViolation(err error) bool {
+	var pgErr *pgconn.PgError
+	return errors.As(err, &pgErr) && pgErr.Code == "23505"
+}
+
+func sanitizeTechnicalDetails(raw string) string {
+	cleaned := strings.Map(func(r rune) rune {
+		if r == '\n' || r == '\r' || r == '\t' {
+			return r
+		}
+		if r < 0x20 || r == 0x7f {
+			return -1
+		}
+		return r
+	}, strings.TrimSpace(raw))
+	return truncateReportStr(cleaned, 4000)
+}
+
+func (s *IssueReportService) createReportWithTicketRetry(
+	ctx context.Context,
+	ticketPrefix string,
+	in repository.CreateIssueReportInput,
+	atts []repository.CreateAttachmentInput,
+) (*domain.IssueReport, error) {
+	const maxAttempts = 5
+	for attempt := 0; attempt < maxAttempts; attempt++ {
+		in.TicketCode = generateTicketCode(ticketPrefix)
+		rep, err := s.repo.Create(ctx, in, atts)
+		if err == nil {
+			return rep, nil
+		}
+		if !isPgUniqueViolation(err) || attempt == maxAttempts-1 {
+			return nil, err
+		}
+	}
+	return nil, fmt.Errorf("failed to generate unique ticket code after %d attempts", maxAttempts)
 }
 
 func sanitizeIssueCategory(cat string) string {
@@ -265,6 +334,7 @@ func (s *IssueReportService) SubmitManual(
 	// Layer-2 Backend Profanity, Spam, Gibberish & Code Injection Filter
 	title := strings.TrimSpace(in.Title)
 	desc := strings.TrimSpace(in.Description)
+	techDetails := sanitizeTechnicalDetails(in.TechnicalDetails)
 	attNote := strings.TrimSpace(in.AttachmentNote)
 	guestName := strings.TrimSpace(in.GuestName)
 	pageURL := s.sanitizeReportPageURL(in.PageURL)
@@ -274,6 +344,9 @@ func (s *IssueReportService) SubmitManual(
 	}
 	if len([]rune(desc)) > 4000 {
 		return nil, domain.NewError(http.StatusBadRequest, "DESCRIPTION_TOO_LONG", "รายละเอียดปัญหาต้องไม่เกิน 4,000 ตัวอักษร", nil)
+	}
+	if len([]rune(in.TechnicalDetails)) > 4000 {
+		return nil, domain.NewError(http.StatusBadRequest, "TECHNICAL_DETAILS_TOO_LONG", "รายละเอียดเชิงเทคนิค / ข้อความ Error ต้องไม่เกิน 4,000 ตัวอักษร", nil)
 	}
 	if len([]rune(attNote)) > 1500 {
 		return nil, domain.NewError(http.StatusBadRequest, "ATTACHMENT_NOTE_TOO_LONG", "คำอธิบายไฟล์แนบต้องไม่เกิน 1,500 ตัวอักษร", nil)
@@ -358,7 +431,7 @@ func (s *IssueReportService) SubmitManual(
 			savedFiles = append(savedFiles, absPath)
 			atts = append(atts, att)
 		} else if videoSessIDStr != "" {
-			att, absPath, err := s.consumeReadyVideoSession(actor, videoSessIDStr, reportID, reportDir)
+			att, absPath, err := s.consumeReadyVideoSession(ctx, actor, videoSessIDStr, reportID, reportDir)
 			if err != nil {
 				cleanupSaved()
 				return nil, err
@@ -386,26 +459,32 @@ func (s *IssueReportService) SubmitManual(
 		ticketPrefix = "URG"
 	}
 
-	rep, err := s.repo.Create(ctx, repository.CreateIssueReportInput{
-		ID:             reportID,
-		TicketCode:     generateTicketCode(ticketPrefix),
-		Source:         domain.IssueSourceManual,
-		Urgency:        urgency,
-		Category:       cat,
-		Title:          title,
-		Description:    desc,
-		AttachmentNote: attNote,
-		PageURL:        pageURL,
-		ReporterUserID: reporterID,
-		ReporterName:   reporterName,
-		ReporterEmail:  reporterEmail,
-		ReporterIP:     ip,
-		UserAgent:      truncateReportStr(ua, 240),
+	trackingToken := GenerateTrackingToken()
+	trackingTokenHash := HashTrackingToken(trackingToken)
+
+	rep, err := s.createReportWithTicketRetry(ctx, ticketPrefix, repository.CreateIssueReportInput{
+		ID:                reportID,
+		TrackingTokenHash: trackingTokenHash,
+		Source:            domain.IssueSourceManual,
+		Urgency:           urgency,
+		Category:          cat,
+		Title:             title,
+		Description:       desc,
+		TechnicalDetails:  techDetails,
+		AttachmentNote:    attNote,
+		PageURL:           pageURL,
+		ReporterUserID:    reporterID,
+		ReporterName:      reporterName,
+		ReporterEmail:     reporterEmail,
+		ReporterIP:        ip,
+		UserAgent:         truncateReportStr(ua, 240),
 	}, atts)
 	if err != nil {
 		cleanupSaved()
 		return nil, err
 	}
+	// Return the one-time tracking token ONLY in the submission response (never stored in plaintext)
+	rep.TrackingToken = trackingToken
 
 	if s.notifs != nil {
 		s.notifs.NotifyIssueReportSubmitted(rep)
@@ -553,9 +632,8 @@ func (s *IssueReportService) SubmitAuto(
 		cat = "auto_runtime"
 	}
 
-	rep, err := s.repo.Create(ctx, repository.CreateIssueReportInput{
+	rep, err := s.createReportWithTicketRetry(ctx, "AUTO", repository.CreateIssueReportInput{
 		ID:               uuid.New(),
-		TicketCode:       generateTicketCode("AUTO"),
 		Source:           domain.IssueSourceAuto,
 		Urgency:          domain.IssueUrgencyNormal,
 		Category:         cat,
@@ -578,6 +656,27 @@ func (s *IssueReportService) SubmitAuto(
 		s.notifs.NotifyIssueReportSubmitted(rep)
 	}
 	return rep, false, nil
+}
+
+// TrackReport lets guests and logged-in reporters check their manual ticket status
+// using the ticket code + one-time secret tracking token without exposing any PII.
+func (s *IssueReportService) TrackReport(ctx context.Context, ticketCode, trackingToken string) (*domain.IssueReportTrackingView, error) {
+	normTicket := strings.ToUpper(strings.TrimSpace(ticketCode))
+	normTicket = strings.TrimPrefix(normTicket, "#")
+	candidateHash := HashTrackingToken(trackingToken)
+	if normTicket == "" || len(normTicket) > 32 || candidateHash == "" {
+		return nil, domain.NewError(http.StatusBadRequest, "INVALID_TRACKING_INPUT", "กรุณากรอกหมายเลข Ticket และรหัสติดตามให้ครบถ้วน", nil)
+	}
+
+	rec, err := s.repo.FindByTicketCodeForTracking(ctx, normTicket)
+	if err != nil {
+		return nil, err
+	}
+	// Uniform 404 error whether ticket doesn't exist or token mismatches (prevents ticket enumeration)
+	if rec == nil || rec.TrackingTokenHash == "" || !security.SecureEqual(rec.TrackingTokenHash, candidateHash) {
+		return nil, domain.NewError(http.StatusNotFound, "REPORT_NOT_FOUND", "ไม่พบรายงานที่ตรงกับหมายเลข Ticket และรหัสติดตามนี้ กรุณาตรวจสอบความถูกต้องอีกครั้ง", nil)
+	}
+	return &rec.View, nil
 }
 
 func (s *IssueReportService) ListAdmin(ctx context.Context, status, source, urgency, search string, limit int) (*domain.IssueReportAdminList, error) {
@@ -672,17 +771,7 @@ func (s *IssueReportService) videoChunkBaseDir() string {
 	return filepath.Join(s.storageBaseDir(), "_video_chunks")
 }
 
-func (s *IssueReportService) purgeExpiredVideoSessionsLocked() {
-	cutoff := time.Now().UTC().Add(-2 * time.Hour)
-	for id, sess := range s.videoSessions {
-		if sess.CreatedAt.Before(cutoff) {
-			_ = os.RemoveAll(filepath.Join(s.videoChunkBaseDir(), id.String()))
-			delete(s.videoSessions, id)
-		}
-	}
-}
-
-func (s *IssueReportService) InitVideoUpload(actor *domain.User, filename, mimeType string, totalSize int64, durationSec float64) (*VideoUploadInitResponse, error) {
+func (s *IssueReportService) InitVideoUpload(ctx context.Context, actor *domain.User, filename, mimeType string, totalSize int64, durationSec float64) (*VideoUploadInitResponse, error) {
 	if actor == nil {
 		return nil, domain.NewError(http.StatusUnauthorized, "LOGIN_REQUIRED_FOR_MEDIA", "กรุณาเข้าสู่ระบบก่อนอัปโหลดวิดีโอ", nil)
 	}
@@ -702,6 +791,25 @@ func (s *IssueReportService) InitVideoUpload(actor *domain.User, filename, mimeT
 		return nil, domain.NewError(http.StatusBadRequest, "INVALID_CHUNK_COUNT", "จำนวนชิ้นส่วนไฟล์วิดีโอไม่ถูกต้อง", nil)
 	}
 
+	// Purge expired DB video sessions older than 2 hours before enforcing quotas
+	cutoff := time.Now().UTC().Add(-2 * time.Hour)
+	if expiredIDs, err := s.repo.PurgeExpiredVideoSessions(ctx, cutoff); err == nil {
+		for _, id := range expiredIDs {
+			_ = os.RemoveAll(filepath.Join(s.videoChunkBaseDir(), id.String()))
+		}
+	}
+
+	globalCount, userCount, err := s.repo.CountVideoSessions(ctx, actor.ID)
+	if err != nil {
+		return nil, err
+	}
+	if globalCount >= MaxVideoSessionsGlobal {
+		return nil, domain.NewError(http.StatusTooManyRequests, "VIDEO_UPLOAD_BUSY", "ระบบรับอัปโหลดวิดีโอกำลังหนาแน่น กรุณารอสักครู่แล้วลองใหม่", nil)
+	}
+	if userCount >= MaxVideoSessionsPerUser {
+		return nil, domain.NewError(http.StatusTooManyRequests, "VIDEO_SESSION_LIMIT", "คุณมีเซสชันอัปโหลดวิดีโอค้างอยู่เกินกำหนด กรุณาส่งรายงานเดิมให้เสร็จหรือรอสักครู่", nil)
+	}
+
 	sessID := uuid.New()
 	cleanName := filepath.Base(strings.TrimSpace(filename))
 	if cleanName == "" || cleanName == "." || cleanName == "/" {
@@ -709,39 +817,24 @@ func (s *IssueReportService) InitVideoUpload(actor *domain.User, filename, mimeT
 	}
 	cleanName = truncateReportStr(cleanName, 120)
 
-	s.videoMu.Lock()
-	s.purgeExpiredVideoSessionsLocked()
-	if len(s.videoSessions) >= MaxVideoSessionsGlobal {
-		s.videoMu.Unlock()
-		return nil, domain.NewError(http.StatusTooManyRequests, "VIDEO_UPLOAD_BUSY", "ระบบรับอัปโหลดวิดีโอกำลังหนาแน่น กรุณารอสักครู่แล้วลองใหม่", nil)
-	}
-	userCount := 0
-	for _, existing := range s.videoSessions {
-		if existing.UserID == actor.ID {
-			userCount++
-		}
-	}
-	if userCount >= MaxVideoSessionsPerUser {
-		s.videoMu.Unlock()
-		return nil, domain.NewError(http.StatusTooManyRequests, "VIDEO_SESSION_LIMIT", "คุณมีเซสชันอัปโหลดวิดีโอค้างอยู่เกินกำหนด กรุณาส่งรายงานเดิมให้เสร็จหรือรอสักครู่", nil)
-	}
 	sessDir := filepath.Join(s.videoChunkBaseDir(), sessID.String())
 	if err := os.MkdirAll(sessDir, 0o750); err != nil {
-		s.videoMu.Unlock()
 		return nil, fmt.Errorf("create video chunk dir: %w", err)
 	}
-	s.videoSessions[sessID] = &videoUploadSession{
-		ID:          sessID,
-		UserID:      actor.ID,
-		Filename:    cleanName,
-		MimeType:    cleanMime,
-		TotalSize:   totalSize,
-		DurationSec: durationSec,
-		TotalChunks: totalChunks,
-		UploadedSet: make(map[int]bool, totalChunks),
-		CreatedAt:   time.Now().UTC(),
+
+	if err := s.repo.CreateVideoSession(ctx, &domain.ReportVideoSession{
+		ID:           sessID,
+		UserID:       actor.ID,
+		OriginalName: cleanName,
+		TotalSize:    totalSize,
+		TotalChunks:  totalChunks,
+		ChunkSize:    ReportVideoChunkSize,
+		DurationSec:  durationSec,
+		DetectedMime: cleanMime,
+	}); err != nil {
+		_ = os.RemoveAll(sessDir)
+		return nil, err
 	}
-	s.videoMu.Unlock()
 
 	return &VideoUploadInitResponse{
 		SessionID:   sessID.String(),
@@ -750,32 +843,32 @@ func (s *IssueReportService) InitVideoUpload(actor *domain.User, filename, mimeT
 	}, nil
 }
 
-func (s *IssueReportService) UploadVideoChunk(actor *domain.User, sessionID uuid.UUID, index int, body io.Reader) error {
+func (s *IssueReportService) UploadVideoChunk(ctx context.Context, actor *domain.User, sessionID uuid.UUID, index int, body io.Reader) error {
 	if actor == nil {
 		return domain.ErrUnauthorized
 	}
 
-	s.videoMu.Lock()
-	sess, ok := s.videoSessions[sessionID]
-	if !ok {
-		s.videoMu.Unlock()
+	sess, err := s.repo.FindVideoSession(ctx, sessionID)
+	if err != nil {
+		return err
+	}
+	if sess == nil {
 		return domain.NewError(http.StatusNotFound, "VIDEO_SESSION_NOT_FOUND", "ไม่พบเซสชันอัปโหลดวิดีโอหรือหมดอายุแล้ว กรุณาลองใหม่", nil)
 	}
 	if sess.UserID != actor.ID {
-		s.videoMu.Unlock()
 		return domain.ErrForbidden
 	}
-	if sess.Ready || sess.Assembling {
-		s.videoMu.Unlock()
-		return domain.NewError(http.StatusConflict, "VIDEO_SESSION_ALREADY_COMPLETED", "วิดีโอนี้กำลังรวมไฟล์หรือรวมไฟล์เสร็จสิ้นแล้ว", nil)
+	if sess.Completed {
+		return domain.NewError(http.StatusConflict, "VIDEO_SESSION_ALREADY_COMPLETED", "วิดีโอนี้รวมไฟล์เสร็จสิ้นแล้ว", nil)
 	}
 	if index < 0 || index >= sess.TotalChunks {
-		s.videoMu.Unlock()
 		return domain.NewError(http.StatusBadRequest, "INVALID_CHUNK_INDEX", "ลำดับชิ้นส่วนวิดีโอไม่ถูกต้อง", nil)
 	}
-	s.videoMu.Unlock()
 
 	sessDir := filepath.Join(s.videoChunkBaseDir(), sessionID.String())
+	if err := os.MkdirAll(sessDir, 0o750); err != nil {
+		return fmt.Errorf("ensure video chunk dir: %w", err)
+	}
 	chunkPath := filepath.Join(sessDir, fmt.Sprintf("part_%04d", index))
 	f, err := os.CreateTemp(sessDir, fmt.Sprintf("part_%04d_*.tmp", index))
 	if err != nil {
@@ -801,59 +894,52 @@ func (s *IssueReportService) UploadVideoChunk(actor *domain.User, sessionID uuid
 		return fmt.Errorf("commit video chunk: %w", err)
 	}
 
-	s.videoMu.Lock()
-	if cur, exists := s.videoSessions[sessionID]; exists {
-		cur.UploadedSet[index] = true
-	}
-	s.videoMu.Unlock()
-	return nil
+	return s.repo.RecordVideoChunkUploaded(ctx, sessionID, index)
 }
 
-func (s *IssueReportService) CompleteVideoUpload(actor *domain.User, sessionID uuid.UUID) (*VideoUploadCompleteResponse, error) {
+func (s *IssueReportService) CompleteVideoUpload(ctx context.Context, actor *domain.User, sessionID uuid.UUID) (*VideoUploadCompleteResponse, error) {
 	if actor == nil {
 		return nil, domain.ErrUnauthorized
 	}
 
-	s.videoMu.Lock()
-	sess, ok := s.videoSessions[sessionID]
-	if !ok {
-		s.videoMu.Unlock()
+	sess, err := s.repo.FindVideoSession(ctx, sessionID)
+	if err != nil {
+		return nil, err
+	}
+	if sess == nil {
 		return nil, domain.NewError(http.StatusNotFound, "VIDEO_SESSION_NOT_FOUND", "ไม่พบเซสชันอัปโหลดวิดีโอ", nil)
 	}
 	if sess.UserID != actor.ID {
-		s.videoMu.Unlock()
 		return nil, domain.ErrForbidden
 	}
-	if sess.Ready {
-		resp := &VideoUploadCompleteResponse{
+	if sess.Completed {
+		return &VideoUploadCompleteResponse{
 			VideoSessionID: sessionID.String(),
-			Filename:       sess.Filename,
-			MimeType:       sess.MimeType,
+			Filename:       sess.OriginalName,
+			MimeType:       sess.DetectedMime,
 			SizeBytes:      sess.TotalSize,
-		}
-		s.videoMu.Unlock()
-		return resp, nil
+		}, nil
 	}
-	if sess.Assembling {
-		s.videoMu.Unlock()
-		return nil, domain.NewError(http.StatusConflict, "VIDEO_SESSION_ASSEMBLING", "กำลังรวมไฟล์วิดีโออยู่ กรุณารอสักครู่", nil)
-	}
-	totalChunks := sess.TotalChunks
-	filename := sess.Filename
-	if len(sess.UploadedSet) < totalChunks {
-		s.videoMu.Unlock()
+	if len(sess.UploadedChunks) < sess.TotalChunks {
 		return nil, domain.NewError(http.StatusBadRequest, "MISSING_VIDEO_CHUNKS", "ยังอัปโหลดชิ้นส่วนวิดีโอไม่ครบ กรุณาลองใหม่อีกครั้ง", nil)
 	}
-	sess.Assembling = true
-	s.videoMu.Unlock()
+
+	s.assemblingMu.Lock()
+	if s.assemblingSet[sessionID] {
+		s.assemblingMu.Unlock()
+		return nil, domain.NewError(http.StatusConflict, "VIDEO_SESSION_ASSEMBLING", "กำลังรวมไฟล์วิดีโออยู่ กรุณารอสักครู่", nil)
+	}
+	s.assemblingSet[sessionID] = true
+	s.assemblingMu.Unlock()
 
 	defer func() {
-		s.videoMu.Lock()
-		if cur, exists := s.videoSessions[sessionID]; exists {
-			cur.Assembling = false
-		}
-		s.videoMu.Unlock()
+		s.assemblingMu.Lock()
+		delete(s.assemblingSet, sessionID)
+		s.assemblingMu.Unlock()
 	}()
+
+	totalChunks := sess.TotalChunks
+	filename := sess.OriginalName
 
 	sessDir := filepath.Join(s.videoChunkBaseDir(), sessionID.String())
 	assembledPath := filepath.Join(sessDir, "assembled.bin")
@@ -902,9 +988,7 @@ func (s *IssueReportService) CompleteVideoUpload(actor *domain.User, sessionID u
 	ext, detectedMime, valid := detectSafeVideoExt(headBuf)
 	if !valid {
 		_ = os.RemoveAll(sessDir)
-		s.videoMu.Lock()
-		delete(s.videoSessions, sessionID)
-		s.videoMu.Unlock()
+		_ = s.repo.DeleteVideoSession(ctx, sessionID)
 		return nil, domain.NewError(http.StatusBadRequest, "UNSUPPORTED_VIDEO", "เนื้อหาไฟล์ไม่ใช่วิดีโอ MP4, WebM หรือ MOV ที่ถูกต้อง", nil)
 	}
 
@@ -913,15 +997,9 @@ func (s *IssueReportService) CompleteVideoUpload(actor *domain.User, sessionID u
 		_ = os.Remove(filepath.Join(sessDir, fmt.Sprintf("part_%04d", i)))
 	}
 
-	s.videoMu.Lock()
-	if cur, exists := s.videoSessions[sessionID]; exists {
-		cur.Ready = true
-		cur.Ext = ext
-		cur.MimeType = detectedMime
-		cur.TotalSize = totalWritten
-		cur.AssembledPath = assembledPath
+	if err := s.repo.MarkVideoSessionCompleted(ctx, sessionID, assembledPath, detectedMime, ext, totalWritten); err != nil {
+		return nil, err
 	}
-	s.videoMu.Unlock()
 
 	return &VideoUploadCompleteResponse{
 		VideoSessionID: sessionID.String(),
@@ -932,6 +1010,7 @@ func (s *IssueReportService) CompleteVideoUpload(actor *domain.User, sessionID u
 }
 
 func (s *IssueReportService) consumeReadyVideoSession(
+	ctx context.Context,
 	actor *domain.User,
 	videoSessIDStr string,
 	reportID uuid.UUID,
@@ -942,20 +1021,20 @@ func (s *IssueReportService) consumeReadyVideoSession(
 		return repository.CreateAttachmentInput{}, "", domain.NewError(http.StatusBadRequest, "INVALID_VIDEO_SESSION", "รหัสเซสชันวิดีโอไม่ถูกต้อง", nil)
 	}
 
-	s.videoMu.Lock()
-	sess, ok := s.videoSessions[sessID]
-	if !ok || !sess.Ready || sess.UserID != actor.ID {
-		s.videoMu.Unlock()
+	// Atomic PostgreSQL claim-and-consume across all API instances
+	sess, err := s.repo.ConsumeReadyVideoSession(ctx, sessID, actor.ID)
+	if err != nil {
+		return repository.CreateAttachmentInput{}, "", err
+	}
+	if sess == nil || sess.FinalAbsPath == "" {
 		return repository.CreateAttachmentInput{}, "", domain.NewError(http.StatusBadRequest, "VIDEO_SESSION_NOT_READY", "ไฟล์วิดีโอยังอัปโหลดไม่เสร็จหรือหมดอายุแล้ว กรุณาลองอัปโหลดใหม่", nil)
 	}
-	delete(s.videoSessions, sessID)
-	s.videoMu.Unlock()
 
 	attID := uuid.New()
-	relPath := filepath.Join(reportID.String(), attID.String()+sess.Ext)
-	absPath := filepath.Join(reportDir, attID.String()+sess.Ext)
+	relPath := filepath.Join(reportID.String(), attID.String()+sess.DetectedExt)
+	absPath := filepath.Join(reportDir, attID.String()+sess.DetectedExt)
 
-	if err := os.Rename(sess.AssembledPath, absPath); err != nil {
+	if err := os.Rename(sess.FinalAbsPath, absPath); err != nil {
 		return repository.CreateAttachmentInput{}, "", fmt.Errorf("move assembled video: %w", err)
 	}
 	_ = os.RemoveAll(filepath.Join(s.videoChunkBaseDir(), sessID.String()))
@@ -964,8 +1043,8 @@ func (s *IssueReportService) consumeReadyVideoSession(
 		ID:        attID,
 		ReportID:  reportID,
 		MediaType: "video",
-		Filename:  sess.Filename,
-		MimeType:  sess.MimeType,
+		Filename:  sess.OriginalName,
+		MimeType:  sess.DetectedMime,
 		SizeBytes: sess.TotalSize,
 		RelPath:   filepath.ToSlash(relPath),
 	}, absPath, nil

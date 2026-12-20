@@ -806,18 +806,18 @@ export function PublicHeader({
               </div>
 
               {/* Scrollable Drawer Body */}
-              <div className="flex-1 space-y-4 overflow-y-auto px-4 py-4 pb-[calc(1.5rem+env(safe-area-inset-bottom))]">
+              <div className="flex-1 space-y-3.5 overflow-y-auto px-3.5 py-3.5 pb-[calc(1.5rem+env(safe-area-inset-bottom))]">
                 {/* 1. Account / Prominent Login Hero Card */}
                 {user ? (
-                  <div className="flex items-start gap-3 rounded-2xl border border-[var(--hairline)] bg-[var(--surface)]/85 p-3.5">
+                  <div className="flex items-start gap-3 rounded-2xl border border-[var(--hairline)] bg-[var(--surface)]/85 p-3">
                     {user.avatar_url ? (
                       <img
                         src={user.avatar_url}
                         alt={user.display_name}
-                        className="h-11 w-11 shrink-0 rounded-full object-cover ring-2 ring-[var(--accent-purple)]/40"
+                        className="h-10 w-10 shrink-0 rounded-full object-cover ring-2 ring-[var(--accent-purple)]/40"
                       />
                     ) : (
-                      <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-[var(--accent-purple)] text-sm font-bold text-white">
+                      <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[var(--accent-purple)] text-sm font-bold text-white">
                         {user.display_name.slice(0, 1).toUpperCase()}
                       </span>
                     )}
@@ -836,24 +836,24 @@ export function PublicHeader({
                         </p>
                       )}
                       <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
-                        <span className="rounded-full bg-[var(--accent-purple-soft)] px-2 py-0.5 text-[10px] font-semibold text-[var(--accent-purple-text)]">
+                        <span className="shrink-0 whitespace-nowrap rounded-full bg-[var(--accent-purple-soft)] px-2 py-0.5 text-[10px] font-semibold text-[var(--accent-purple-text)]">
                           {ROLE_LABELS_TH[user.role]}
                         </span>
-                        <span className="inline-flex items-center gap-1 text-[10px] text-[var(--status-ok)]">
-                          <CheckCircle2 className="h-3 w-3" />
+                        <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap text-[10px] text-[var(--status-ok)]">
+                          <CheckCircle2 className="h-3 w-3 shrink-0" />
                           ยืนยันแล้ว
                         </span>
                       </div>
                     </div>
                   </div>
                 ) : (
-                  <div className="rounded-2xl border border-[var(--accent-purple)]/40 bg-gradient-to-br from-[var(--accent-purple)]/18 via-[var(--surface)] to-indigo-500/12 p-4">
+                  <div className="rounded-2xl border border-[var(--accent-purple)]/40 bg-gradient-to-br from-[var(--accent-purple)]/18 via-[var(--surface)] to-indigo-500/12 p-3.5">
                     <div className="flex items-center gap-2 text-xs font-bold text-[var(--text-primary)]">
-                      <Sparkles className="h-4 w-4 text-[var(--accent-purple)]" />
-                      <span>เข้าสู่ระบบเพื่อปลดล็อกฟีเจอร์เต็มรูปแบบ</span>
+                      <Sparkles className="h-4 w-4 shrink-0 text-[var(--accent-purple)]" />
+                      <span className="truncate">เข้าสู่ระบบเพื่อปลดล็อกครบทุกฟีเจอร์</span>
                     </div>
                     <p className="mt-1 text-[11px] leading-relaxed text-[var(--text-secondary)]">
-                      ใช้ AI หารูปตัวเอง 3 มุม, บันทึกรายการโปรด, รับป้ายรางวัลถาวร และดู SC Wrapped ด้วยอีเมลโรงเรียน (@school.edu)
+                      ใช้ AI หารูปตัวเอง 3 มุม บันทึกรายการโปรด รับป้ายรางวัลถาวร และดู SC Wrapped
                     </p>
                     <button
                       type="button"
@@ -862,10 +862,10 @@ export function PublicHeader({
                         setDrawerOpen(false);
                         loginWithGoogle();
                       }}
-                      className="mt-3 flex h-11 w-full items-center justify-center gap-2 rounded-full bg-[var(--accent-purple)] text-xs font-bold text-white shadow-lg shadow-purple-500/25 transition-transform hover:bg-[var(--accent-purple-hover)] active:scale-[0.98]"
+                      className="mt-3 flex h-10 w-full items-center justify-center gap-2 whitespace-nowrap rounded-full bg-[var(--accent-purple)] px-4 text-xs font-bold text-white shadow-lg shadow-purple-500/25 transition-transform hover:bg-[var(--accent-purple-hover)] active:scale-[0.98]"
                     >
-                      <LogIn className="h-4 w-4" />
-                      <span>เข้าสู่ระบบด้วยอีเมลโรงเรียน (@school.edu)</span>
+                      <LogIn className="h-4 w-4 shrink-0" />
+                      <span>เข้าสู่ระบบ (@school.edu)</span>
                     </button>
                   </div>
                 )}
@@ -875,7 +875,7 @@ export function PublicHeader({
                   <p className="px-1 text-[10px] font-bold uppercase tracking-wider text-[var(--text-muted)]">
                     เครื่องมือควบคุมแกลเลอรี่
                   </p>
-                  <div className="grid grid-cols-3 gap-2">
+                  <div className="grid grid-cols-3 gap-1.5">
                     <button
                       type="button"
                       onClick={() => {
@@ -884,14 +884,14 @@ export function PublicHeader({
                         onOpenFilters();
                       }}
                       className={cn(
-                        "flex flex-col items-center justify-center gap-1 rounded-2xl border p-2.5 text-[11px] font-semibold transition-transform active:scale-95",
+                        "flex flex-col items-center justify-center gap-1 rounded-2xl border px-1.5 py-2.5 text-[11px] font-semibold transition-transform active:scale-95",
                         activeFilterCount > 0
                           ? "border-[var(--accent-purple)] bg-[var(--accent-purple)] text-white"
                           : "border-[var(--hairline)] bg-[var(--surface)]/80 text-[var(--text-primary)]"
                       )}
                     >
-                      <SlidersHorizontal className="h-4 w-4" />
-                      <span>ตัวกรอง{activeFilterCount > 0 ? ` (${activeFilterCount})` : ""}</span>
+                      <SlidersHorizontal className="h-4 w-4 shrink-0" />
+                      <span className="whitespace-nowrap">ตัวกรอง{activeFilterCount > 0 ? ` (${activeFilterCount})` : ""}</span>
                     </button>
 
                     <button
@@ -902,14 +902,14 @@ export function PublicHeader({
                         onToggleSelectMode();
                       }}
                       className={cn(
-                        "flex flex-col items-center justify-center gap-1 rounded-2xl border p-2.5 text-[11px] font-semibold transition-transform active:scale-95",
+                        "flex flex-col items-center justify-center gap-1 rounded-2xl border px-1.5 py-2.5 text-[11px] font-semibold transition-transform active:scale-95",
                         selectMode
                           ? "border-[var(--accent-purple)] bg-[var(--accent-purple)] text-white"
                           : "border-[var(--hairline)] bg-[var(--surface)]/80 text-[var(--text-primary)]"
                       )}
                     >
-                      <CheckSquare className="h-4 w-4" />
-                      <span>{selectMode ? "กำลังเลือก" : "โหลด ZIP"}</span>
+                      <CheckSquare className="h-4 w-4 shrink-0" />
+                      <span className="whitespace-nowrap">{selectMode ? "กำลังเลือก" : "โหลด ZIP"}</span>
                     </button>
 
                     <button
@@ -919,10 +919,10 @@ export function PublicHeader({
                         setDrawerOpen(false);
                         onOpenDisplaySettings();
                       }}
-                      className="flex flex-col items-center justify-center gap-1 rounded-2xl border border-[var(--hairline)] bg-[var(--surface)]/80 p-2.5 text-[11px] font-semibold text-[var(--text-primary)] transition-transform active:scale-95"
+                      className="flex flex-col items-center justify-center gap-1 rounded-2xl border border-[var(--hairline)] bg-[var(--surface)]/80 px-1.5 py-2.5 text-[11px] font-semibold text-[var(--text-primary)] transition-transform active:scale-95"
                     >
-                      <LayoutGrid className="h-4 w-4 text-[var(--accent-purple)]" />
-                      <span className="tabular-nums">ขนาด {gridScale}%</span>
+                      <LayoutGrid className="h-4 w-4 shrink-0 text-[var(--accent-purple)]" />
+                      <span className="tabular-nums whitespace-nowrap">ขนาด {gridScale}%</span>
                     </button>
                   </div>
                 </div>
@@ -930,23 +930,23 @@ export function PublicHeader({
                 {/* 3. Open Features (Available Instantly — No Login Required!) */}
                 <div className="space-y-1">
                   <p className="px-1 text-[10px] font-bold uppercase tracking-wider text-[var(--text-muted)]">
-                    เมนูหลัก (ใช้งานได้ทันทีไม่ต้องล็อกอิน)
+                    เมนูหลัก (ใช้งานได้ไม่ต้องล็อกอิน)
                   </p>
-                  <div className="space-y-1 rounded-2xl border border-[var(--hairline)] bg-[var(--surface)]/75 p-1.5">
+                  <div className="space-y-0.5 rounded-2xl border border-[var(--hairline)] bg-[var(--surface)]/75 p-1.5">
                     <Link
                       href="/rewards"
                       onClick={() => {
                         playTapSound();
                         setDrawerOpen(false);
                       }}
-                      className="flex items-center justify-between rounded-xl px-3 py-2.5 text-xs font-semibold text-amber-400 transition-colors hover:bg-amber-500/15"
+                      className="flex items-center justify-between gap-2 rounded-xl px-2.5 py-2.5 text-left text-xs font-semibold text-amber-400 transition-colors hover:bg-amber-500/15"
                     >
-                      <span className="flex items-center gap-2.5">
-                        <Trophy className="h-4 w-4 text-amber-400" />
-                        <span>รางวัลของฉัน &amp; ป้ายความสำเร็จ</span>
+                      <span className="flex min-w-0 items-center gap-2.5">
+                        <Trophy className="h-4 w-4 shrink-0 text-amber-400" />
+                        <span className="truncate">รางวัลของฉัน</span>
                       </span>
-                      <span className="rounded-full bg-gradient-to-r from-amber-500 to-rose-500 px-2 py-0.5 text-[9px] font-bold text-white">
-                        {user ? "24+" : "คุกกี้ 15 วัน"}
+                      <span className="shrink-0 whitespace-nowrap rounded-full bg-gradient-to-r from-amber-500 to-rose-500 px-2 py-0.5 text-[10px] font-bold text-white">
+                        {user ? "24+" : "15 วัน"}
                       </span>
                     </Link>
 
@@ -957,14 +957,14 @@ export function PublicHeader({
                         setDrawerOpen(false);
                         openAiFaceModal();
                       }}
-                      className="flex w-full items-center justify-between rounded-xl px-3 py-2.5 text-xs font-semibold text-[var(--accent-purple-text)] transition-colors hover:bg-[var(--accent-purple-soft)]"
+                      className="flex w-full items-center justify-between gap-2 rounded-xl px-2.5 py-2.5 text-left text-xs font-semibold text-[var(--accent-purple-text)] transition-colors hover:bg-[var(--accent-purple-soft)]"
                     >
-                      <span className="flex items-center gap-2.5">
-                        <ScanFace className="h-4 w-4 text-[var(--accent-purple)]" />
-                        <span>ค้นหารูปตัวเองด้วย AI (3 มุม)</span>
+                      <span className="flex min-w-0 items-center gap-2.5">
+                        <ScanFace className="h-4 w-4 shrink-0 text-[var(--accent-purple)]" />
+                        <span className="truncate">ค้นหารูปตัวเองด้วย AI</span>
                       </span>
-                      <span className="rounded-full bg-gradient-to-r from-[var(--accent-purple)] to-indigo-500 px-2 py-0.5 text-[9px] font-bold text-white">
-                        AI
+                      <span className="shrink-0 whitespace-nowrap rounded-full bg-gradient-to-r from-[var(--accent-purple)] to-indigo-500 px-2 py-0.5 text-[10px] font-bold text-white">
+                        3 มุม
                       </span>
                     </button>
 
@@ -974,10 +974,10 @@ export function PublicHeader({
                         playTapSound();
                         setDrawerOpen(false);
                       }}
-                      className="flex items-center gap-2.5 rounded-xl px-3 py-2.5 text-xs font-medium text-[var(--text-primary)] transition-colors hover:bg-[var(--surface-subtle)]"
+                      className="flex items-center gap-2.5 rounded-xl px-2.5 py-2.5 text-left text-xs font-medium text-[var(--text-primary)] transition-colors hover:bg-[var(--surface-subtle)]"
                     >
-                      <Calendar className="h-4 w-4 text-sky-400" />
-                      <span>รวมกิจกรรมทั้งหมด</span>
+                      <Calendar className="h-4 w-4 shrink-0 text-sky-400" />
+                      <span className="truncate">รวมกิจกรรมทั้งหมด</span>
                     </Link>
 
                     <Link
@@ -986,13 +986,13 @@ export function PublicHeader({
                         playTapSound();
                         setDrawerOpen(false);
                       }}
-                      className="flex items-center justify-between rounded-xl px-3 py-2.5 text-xs font-medium text-[var(--text-primary)] transition-colors hover:bg-[var(--surface-subtle)]"
+                      className="flex items-center justify-between gap-2 rounded-xl px-2.5 py-2.5 text-left text-xs font-medium text-[var(--text-primary)] transition-colors hover:bg-[var(--surface-subtle)]"
                     >
-                      <span className="flex items-center gap-2.5">
-                        <BookOpen className="h-4 w-4 text-[var(--accent-purple)]" />
-                        <span>คู่มือการใช้งาน 3D &amp; คีย์ลัด</span>
+                      <span className="flex min-w-0 items-center gap-2.5">
+                        <BookOpen className="h-4 w-4 shrink-0 text-[var(--accent-purple)]" />
+                        <span className="truncate">คู่มือ 3D &amp; คีย์ลัด</span>
                       </span>
-                      <span className="rounded-full bg-[var(--accent-purple-soft)] px-1.5 py-0.5 text-[9px] font-bold text-[var(--accent-purple-text)]">
+                      <span className="shrink-0 whitespace-nowrap rounded-full bg-[var(--accent-purple-soft)] px-2 py-0.5 text-[10px] font-bold text-[var(--accent-purple-text)]">
                         7 อุปกรณ์
                       </span>
                     </Link>
@@ -1004,10 +1004,10 @@ export function PublicHeader({
                         setDrawerOpen(false);
                         openUiSettingsModal();
                       }}
-                      className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2.5 text-xs font-medium text-[var(--text-primary)] transition-colors hover:bg-[var(--surface-subtle)]"
+                      className="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2.5 text-left text-xs font-medium text-[var(--text-primary)] transition-colors hover:bg-[var(--surface-subtle)]"
                     >
-                      <SlidersHorizontal className="h-4 w-4 text-[var(--text-secondary)]" />
-                      <span>การตั้งค่า (เสียงเอฟเฟกต์ &amp; การแจ้งเตือน)</span>
+                      <SlidersHorizontal className="h-4 w-4 shrink-0 text-[var(--text-secondary)]" />
+                      <span className="truncate">การตั้งค่า &amp; เสียงเอฟเฟกต์</span>
                     </button>
 
                     <Link
@@ -1016,10 +1016,10 @@ export function PublicHeader({
                         playTapSound();
                         setDrawerOpen(false);
                       }}
-                      className="flex items-center gap-2.5 rounded-xl px-3 py-2.5 text-xs font-medium text-[var(--text-primary)] transition-colors hover:bg-[var(--surface-subtle)]"
+                      className="flex items-center gap-2.5 rounded-xl px-2.5 py-2.5 text-left text-xs font-medium text-[var(--text-primary)] transition-colors hover:bg-[var(--surface-subtle)]"
                     >
-                      <Bug className="h-4 w-4 text-[var(--accent-rose)]" />
-                      <span>รายงานปัญหาระบบ / แจ้งด่วน</span>
+                      <Bug className="h-4 w-4 shrink-0 text-[var(--accent-rose)]" />
+                      <span className="truncate">รายงานปัญหา / แจ้งด่วน</span>
                     </Link>
                   </div>
                 </div>
@@ -1030,20 +1030,20 @@ export function PublicHeader({
                     <p className="px-1 text-[10px] font-bold uppercase tracking-wider text-[var(--text-muted)]">
                       พื้นที่ส่วนตัวของฉัน
                     </p>
-                    <div className="space-y-1 rounded-2xl border border-[var(--hairline)] bg-[var(--surface)]/75 p-1.5">
+                    <div className="space-y-0.5 rounded-2xl border border-[var(--hairline)] bg-[var(--surface)]/75 p-1.5">
                       <Link
                         href="/wrapped"
                         onClick={() => {
                           playTapSound();
                           setDrawerOpen(false);
                         }}
-                        className="flex items-center justify-between rounded-xl px-3 py-2.5 text-xs font-semibold text-[var(--accent-purple-text)] transition-colors hover:bg-[var(--accent-purple-soft)]"
+                        className="flex items-center justify-between gap-2 rounded-xl px-2.5 py-2.5 text-left text-xs font-semibold text-[var(--accent-purple-text)] transition-colors hover:bg-[var(--accent-purple-soft)]"
                       >
-                        <span className="flex items-center gap-2.5">
-                          <Award className="h-4 w-4 text-[var(--accent-purple)]" />
-                          <span>SC Wrapped ของฉัน</span>
+                        <span className="flex min-w-0 items-center gap-2.5">
+                          <Award className="h-4 w-4 shrink-0 text-[var(--accent-purple)]" />
+                          <span className="truncate">SC Wrapped ของฉัน</span>
                         </span>
-                        <span className="rounded-full bg-[var(--accent-purple)] px-1.5 py-0.5 text-[9px] font-bold text-white">
+                        <span className="shrink-0 whitespace-nowrap rounded-full bg-[var(--accent-purple)] px-2 py-0.5 text-[10px] font-bold text-white">
                           ใหม่
                         </span>
                       </Link>
@@ -1053,10 +1053,10 @@ export function PublicHeader({
                           playTapSound();
                           setDrawerOpen(false);
                         }}
-                        className="flex items-center gap-2.5 rounded-xl px-3 py-2.5 text-xs font-medium text-[var(--text-primary)] transition-colors hover:bg-[var(--surface-subtle)]"
+                        className="flex items-center gap-2.5 rounded-xl px-2.5 py-2.5 text-left text-xs font-medium text-[var(--text-primary)] transition-colors hover:bg-[var(--surface-subtle)]"
                       >
-                        <Bookmark className="h-4 w-4 text-amber-500" />
-                        <span>รายการโปรด &amp; ประวัติของฉัน</span>
+                        <Bookmark className="h-4 w-4 shrink-0 text-amber-500" />
+                        <span className="truncate">รายการโปรด &amp; ประวัติของฉัน</span>
                       </Link>
                       <Link
                         href="/my-reports"
@@ -1064,10 +1064,10 @@ export function PublicHeader({
                           playTapSound();
                           setDrawerOpen(false);
                         }}
-                        className="flex items-center gap-2.5 rounded-xl px-3 py-2.5 text-xs font-medium text-[var(--text-primary)] transition-colors hover:bg-[var(--surface-subtle)]"
+                        className="flex items-center gap-2.5 rounded-xl px-2.5 py-2.5 text-left text-xs font-medium text-[var(--text-primary)] transition-colors hover:bg-[var(--surface-subtle)]"
                       >
-                        <Flag className="h-4 w-4 text-[var(--text-secondary)]" />
-                        <span>คำร้องขอลบรูปของฉัน (PDPA)</span>
+                        <Flag className="h-4 w-4 shrink-0 text-[var(--text-secondary)]" />
+                        <span className="truncate">คำร้องขอลบรูปของฉัน</span>
                       </Link>
                     </div>
                   </div>
@@ -1078,17 +1078,17 @@ export function PublicHeader({
                   <p className="px-1 text-[10px] font-bold uppercase tracking-wider text-[var(--text-muted)]">
                     ข้อมูลระบบ &amp; ความเป็นส่วนตัว
                   </p>
-                  <div className="space-y-1 rounded-2xl border border-[var(--hairline)] bg-[var(--surface)]/75 p-1.5">
+                  <div className="space-y-0.5 rounded-2xl border border-[var(--hairline)] bg-[var(--surface)]/75 p-1.5">
                     <Link
                       href="/privacy"
                       onClick={() => {
                         playTapSound();
                         setDrawerOpen(false);
                       }}
-                      className="flex items-center gap-2.5 rounded-xl px-3 py-2.5 text-xs font-medium text-[var(--text-primary)] transition-colors hover:bg-[var(--surface-subtle)]"
+                      className="flex items-center gap-2.5 rounded-xl px-2.5 py-2.5 text-left text-xs font-medium text-[var(--text-primary)] transition-colors hover:bg-[var(--surface-subtle)]"
                     >
-                      <ShieldCheck className="h-4 w-4 text-emerald-400" />
-                      <span>นโยบายความเป็นส่วนตัว (PDPA)</span>
+                      <ShieldCheck className="h-4 w-4 shrink-0 text-emerald-400" />
+                      <span className="truncate">นโยบายความเป็นส่วนตัว (PDPA)</span>
                     </Link>
                     <Link
                       href="/license"
@@ -1096,13 +1096,13 @@ export function PublicHeader({
                         playTapSound();
                         setDrawerOpen(false);
                       }}
-                      className="flex items-center justify-between rounded-xl px-3 py-2.5 text-xs font-medium text-[var(--text-primary)] transition-colors hover:bg-[var(--surface-subtle)]"
+                      className="flex items-center justify-between gap-2 rounded-xl px-2.5 py-2.5 text-left text-xs font-medium text-[var(--text-primary)] transition-colors hover:bg-[var(--surface-subtle)]"
                     >
-                      <span className="flex items-center gap-2.5">
-                        <Code2 className="h-4 w-4 text-[var(--accent-purple)]" />
-                        <span>Open-Source &amp; สัญญาอนุญาต</span>
+                      <span className="flex min-w-0 items-center gap-2.5">
+                        <Code2 className="h-4 w-4 shrink-0 text-[var(--accent-purple)]" />
+                        <span className="truncate">Open-Source &amp; สัญญาอนุญาต</span>
                       </span>
-                      <span className="rounded-full bg-[var(--surface-subtle)] px-1.5 py-0.5 text-[9px] font-semibold text-[var(--text-secondary)]">
+                      <span className="shrink-0 whitespace-nowrap rounded-full bg-[var(--surface-subtle)] px-2 py-0.5 text-[10px] font-semibold text-[var(--text-secondary)]">
                         GitHub
                       </span>
                     </Link>
@@ -1113,13 +1113,13 @@ export function PublicHeader({
                         setDrawerOpen(false);
                         setAboutOpen(true);
                       }}
-                      className="flex w-full items-center justify-between rounded-xl px-3 py-2.5 text-xs font-medium text-[var(--text-primary)] transition-colors hover:bg-[var(--surface-subtle)]"
+                      className="flex w-full items-center justify-between gap-2 rounded-xl px-2.5 py-2.5 text-left text-xs font-medium text-[var(--text-primary)] transition-colors hover:bg-[var(--surface-subtle)]"
                     >
-                      <span className="flex items-center gap-2.5">
-                        <Info className="h-4 w-4 text-[var(--accent-purple)]" />
-                        <span>ข้อมูลซอฟต์แวร์ &amp; ติดต่อสภา</span>
+                      <span className="flex min-w-0 items-center gap-2.5">
+                        <Info className="h-4 w-4 shrink-0 text-[var(--accent-purple)]" />
+                        <span className="truncate">ข้อมูลซอฟต์แวร์ &amp; ติดต่อสภา</span>
                       </span>
-                      <span className="tabular-nums text-[10px] text-[var(--text-muted)]">
+                      <span className="tabular-nums shrink-0 whitespace-nowrap text-[10px] text-[var(--text-muted)]">
                         {APP_META.version}
                       </span>
                     </button>
